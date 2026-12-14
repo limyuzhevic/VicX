@@ -52,6 +52,23 @@ input:focus,select:focus,textarea:focus{outline:3px solid #bfe4ff;border-color:v
 .small{color:var(--mut);font-size:14px;line-height:1.55}
 .status{display:none;border-radius:14px;padding:14px 16px;font-weight:700;line-height:1.5}
 .status.show{display:block;background:#e8f6ff;border:1px solid #bfe4ff;color:#075a94}
+
+.flowsteps{display:grid;gap:12px;margin-top:24px}
+.flowstep{display:flex;gap:13px;align-items:flex-start;background:#fff;border:1px solid var(--line);border-radius:16px;padding:15px 17px}
+.flowstep b.num{flex:0 0 auto;width:32px;height:32px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center}
+.flowstep h3{margin:2px 0 4px;font-size:16px}.flowstep p{margin:0;color:var(--mut);line-height:1.5;font-size:14px}
+.steppanel{display:none}.steppanel.active{display:block}
+.stephead{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.stephead .badge{margin-left:auto}
+.uploadbox{border:2px dashed #a9d4f2;background:#f0f8ff;border-radius:16px;padding:20px;text-align:center}
+.uploadbox input{margin-top:12px;background:#fff}
+.proofpreview{display:none;margin-top:14px}.proofpreview.show{display:block}
+.proofpreview img{max-width:100%;max-height:280px;border-radius:14px;border:1px solid var(--line);object-fit:contain;background:#fff}
+.pendingbox{background:#fff8e6;border:1px solid #f3dfae;color:#7a5a12;border-radius:16px;padding:18px;line-height:1.6;font-weight:650;margin-top:18px}
+.approvedbox{background:#e9f9f2;border:1px solid #a9e6cd;color:#0b5c46;border-radius:16px;padding:18px;line-height:1.6;font-weight:650;margin-top:18px}
+.loginbox{border-top:1px solid var(--line);margin-top:26px;padding-top:8px}
+.togglerow{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
+.togglerow .btn{padding:9px 15px;font-size:13px}
 /* Chat preview */
 .app{background:#0b1b2a;border-radius:28px;overflow:hidden;box-shadow:0 30px 70px rgba(11,27,42,.35);display:grid;grid-template-columns:280px 1fr;min-height:620px;color:#eaf4fb}
 .side{background:#0e2438;border-right:1px solid rgba(255,255,255,.08);padding:20px;display:flex;flex-direction:column;gap:14px}
@@ -130,29 +147,73 @@ footer{border-top:1px solid var(--line);padding:34px 20px;text-align:center;colo
     <div class="split">
       <div>
         <div class="kicker">Get an account</div>
-        <h2>Your town starts with an account.</h2>
-        <p class="sub">Create a username and password, verify your email with a 6-digit code, and your chats and videos stay yours.</p>
-        <div class="notice" style="margin-top:22px">Beta preview: account sign-up is not live yet. This form shows exactly how it will work — nothing you type here is sent or stored. Real accounts open when secure sign-in and email verification are switched on.</div>
-        <p class="small" style="margin-top:16px">Planned protections: verified email, one account per person with anti-abuse checks, rate limits, and passwords handled by a proper auth provider — never stored by VicX itself.</p>
+        <h2>Subscribe, apply, get approved.</h2>
+        <p class="sub">VicX accounts are approved by the owner personally. You apply with your Gmail and a picture proving you subscribed — the owner checks both, and only approved accounts can log in and use the chat.</p>
+        <div class="notice" style="margin-top:22px">Beta preview: applications are not live yet. This page shows exactly how applying will work — nothing you type or upload here is sent or stored, and your picture never leaves this device in the preview. Real applications open when secure sign-in, email verification and private picture storage are switched on.</div>
+        <div class="flowsteps">
+          <div class="flowstep"><b class="num">1</b><div><h3>Create your account</h3><p>Pick a username, add your Gmail and a password.</p></div></div>
+          <div class="flowstep"><b class="num">2</b><div><h3>Verify your Gmail</h3><p>Enter the 6-digit code sent to your Gmail so we know it is really yours.</p></div></div>
+          <div class="flowstep"><b class="num">3</b><div><h3>Send subscription proof</h3><p>Upload a picture / screenshot clearly showing you subscribed.</p></div></div>
+          <div class="flowstep"><b class="num">4</b><div><h3>Owner approves you</h3><p>Your Gmail and picture go to the owner, who personally checks them. Your account stays <strong>pending</strong> until the owner approves it — then you can log in.</p></div></div>
+        </div>
+        <p class="small" style="margin-top:16px">Planned protections: verified Gmail, owner approval, anti-abuse checks and rate limits, private storage for proof pictures (deleted after review), and passwords handled by a proper auth provider — never stored by VicX itself.</p>
       </div>
       <div class="card">
-        <h3 style="margin-top:0">Create your VicX account</h3>
-        <form id="signup">
-          <label>Username<input name="username" autocomplete="username" placeholder="e.g. vicfan123" required></label>
-          <label>Email<input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
-          <label>Password<input name="password" type="password" autocomplete="new-password" placeholder="At least 10 characters" required></label>
-          <button class="btn btn-teal" type="submit">Send my verification code</button>
-          <div class="status" id="signupStatus"></div>
-        </form>
-        <form id="verify">
-          <label>Verification code</label>
-          <div class="code">
-            <input inputmode="numeric" maxlength="1" aria-label="Code digit 1"><input inputmode="numeric" maxlength="1" aria-label="Code digit 2"><input inputmode="numeric" maxlength="1" aria-label="Code digit 3"><input inputmode="numeric" maxlength="1" aria-label="Code digit 4"><input inputmode="numeric" maxlength="1" aria-label="Code digit 5"><input inputmode="numeric" maxlength="1" aria-label="Code digit 6">
+        <div class="steppanel active" id="step1">
+          <div class="stephead"><h3 style="margin:0">1. Create your VicX account</h3><span class="badge">Step 1 of 4</span></div>
+          <form id="signup">
+            <label>Username<input name="username" autocomplete="username" placeholder="e.g. vicfan123" required></label>
+            <label>Gmail<input name="email" type="email" autocomplete="email" placeholder="you@gmail.com" required></label>
+            <label>Password<input name="password" type="password" autocomplete="new-password" placeholder="At least 10 characters" minlength="10" required></label>
+            <button class="btn btn-teal" type="submit">Send my verification code</button>
+            <div class="status" id="signupStatus"></div>
+          </form>
+        </div>
+        <div class="steppanel" id="step2">
+          <div class="stephead"><h3 style="margin:0">2. Verify your Gmail</h3><span class="badge">Step 2 of 4</span></div>
+          <form id="verify">
+            <label>Verification code</label>
+            <div class="code">
+              <input inputmode="numeric" maxlength="1" aria-label="Code digit 1"><input inputmode="numeric" maxlength="1" aria-label="Code digit 2"><input inputmode="numeric" maxlength="1" aria-label="Code digit 3"><input inputmode="numeric" maxlength="1" aria-label="Code digit 4"><input inputmode="numeric" maxlength="1" aria-label="Code digit 5"><input inputmode="numeric" maxlength="1" aria-label="Code digit 6">
+            </div>
+            <p class="small">In the live version this code is emailed to your Gmail. In this preview, type any 6 digits to see the next step — no code was really sent.</p>
+            <button class="btn btn-primary" type="submit">Verify my Gmail</button>
+            <div class="status" id="verifyStatus"></div>
+          </form>
+        </div>
+        <div class="steppanel" id="step3">
+          <div class="stephead"><h3 style="margin:0">3. Prove you subscribed</h3><span class="badge">Step 3 of 4</span></div>
+          <form id="proof">
+            <div class="uploadbox">
+              <strong>Upload a picture showing you subscribed</strong>
+              <p class="small">A clear screenshot where the subscribed button / bell is visible. JPG, PNG or WebP, up to 5 MB. Preview only: the picture stays on this device and is not uploaded anywhere.</p>
+              <input id="proofFile" name="proof" type="file" accept="image/png,image/jpeg,image/webp" required>
+              <div class="proofpreview" id="proofPreview"><img id="proofImg" alt="Your subscription proof preview"><p class="small" id="proofName"></p></div>
+            </div>
+            <button class="btn btn-primary" id="proofSubmit" type="submit" disabled>Submit for owner approval</button>
+            <div class="status" id="proofStatus"></div>
+          </form>
+        </div>
+        <div class="steppanel" id="step4">
+          <div class="stephead"><h3 style="margin:0">4. Pending owner approval</h3><span class="badge">Step 4 of 4</span></div>
+          <div class="pendingbox">⏳ Your application is <strong>pending</strong>. In the live version, your Gmail and subscription picture are sent to the owner, who personally checks them. You cannot log in yet — login unlocks only after the owner approves your account. You will get an email when that happens.</div>
+          <p class="small" style="margin-top:14px">Preview only: nothing was actually sent to the owner from this page.</p>
+          <div class="togglerow">
+            <button class="btn btn-ghost" type="button" id="previewPending">Preview: still pending</button>
+            <button class="btn btn-teal" type="button" id="previewApproved">Preview: owner approved ✓</button>
           </div>
-          <button class="btn btn-primary" type="submit">Verify and enter VicX</button>
-          <div class="status" id="verifyStatus"></div>
-          <p class="small">Already have an account? <a href="#app" style="font-weight:800;color:var(--blue2)">Sign in</a> (preview)</p>
-        </form>
+          <div id="approvalPreview"></div>
+        </div>
+        <div class="loginbox">
+          <h3>Already applied? Log in</h3>
+          <form id="login">
+            <label>Username or Gmail<input name="loginId" autocomplete="username" placeholder="vicfan123 or you@gmail.com" required></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" placeholder="Your password" required></label>
+            <button class="btn btn-ghost" type="submit">Log in</button>
+            <div class="status" id="loginStatus"></div>
+            <p class="small">Pending accounts cannot log in. Approved accounts go straight to the chat app below. (Preview — no real login happens here.)</p>
+          </form>
+        </div>
       </div>
     </div>
   </section>
@@ -196,14 +257,23 @@ footer{border-top:1px solid var(--line);padding:34px 20px;text-align:center;colo
     </div>
   </section>
 </main>
-<footer>VicX beta — made with Vic Engine. Accounts, email verification and cloud rendering are rolling out in phases; this page is the live beta preview.</footer>
+<footer>VicX beta — made with Vic Engine. Accounts with owner approval, email verification and cloud rendering are rolling out in phases; this page is the live beta preview.</footer>
 
 <script>
 const $=s=>document.querySelector(s);
 function previewMsg(el,text){el.textContent=text;el.classList.add('show')}
-$('#signup').addEventListener('submit',e=>{e.preventDefault();e.target.password.value='';previewMsg($('#signupStatus'),'Beta preview: sign-up is not live yet, so no code was sent and nothing was stored. When accounts open, your 6-digit code will arrive by email here.');});
-$('#verify').addEventListener('submit',e=>{e.preventDefault();previewMsg($('#verifyStatus'),'Beta preview: verification is not live yet. Scroll down to try the chat app preview instead.');});
+let previewApproval='none'; // none | pending | approved (preview only, nothing is sent or stored)
+function showStep(n){document.querySelectorAll('.steppanel').forEach(p=>p.classList.remove('active'));$('#step'+n).classList.add('active');}
+$('#signup').addEventListener('submit',e=>{e.preventDefault();const f=e.target;const email=f.email.value.trim().toLowerCase();f.password.value='';if(!email.endsWith('@gmail.com')){previewMsg($('#signupStatus'),'Please use a Gmail address (ending in @gmail.com) — the owner checks applications by Gmail.');return;}previewMsg($('#signupStatus'),'Beta preview: no code was really sent and nothing was stored. In the live version a 6-digit code goes to your Gmail now.');showStep(2);});
+$('#verify').addEventListener('submit',e=>{e.preventDefault();const code=[...document.querySelectorAll('.code input')].map(i=>i.value).join('');if(code.length<6){previewMsg($('#verifyStatus'),'Type all 6 digits of the code first.');return;}previewMsg($('#verifyStatus'),'Gmail verified (preview). Now add your subscription picture.');showStep(3);});
 document.querySelectorAll('.code input').forEach((inp,i,all)=>{inp.addEventListener('input',()=>{inp.value=inp.value.replace(/\D/g,'');if(inp.value&&all[i+1])all[i+1].focus();});});
+let proofUrl=null;
+$('#proofFile').addEventListener('change',e=>{const file=e.target.files[0];const okTypes=['image/png','image/jpeg','image/webp'];$('#proofSubmit').disabled=true;$('#proofPreview').classList.remove('show');if(proofUrl){URL.revokeObjectURL(proofUrl);proofUrl=null;}if(!file)return;if(!okTypes.includes(file.type)){previewMsg($('#proofStatus'),'That file is not a JPG, PNG or WebP picture. Please upload a screenshot image.');e.target.value='';return;}if(file.size>5*1024*1024){previewMsg($('#proofStatus'),'That picture is over 5 MB. Please upload a smaller screenshot.');e.target.value='';return;}proofUrl=URL.createObjectURL(file);$('#proofImg').src=proofUrl;$('#proofName').textContent=file.name+' ('+Math.max(1,Math.round(file.size/1024))+' KB) — preview only, not uploaded.';$('#proofPreview').classList.add('show');$('#proofStatus').classList.remove('show');$('#proofSubmit').disabled=false;});
+$('#proof').addEventListener('submit',e=>{e.preventDefault();if($('#proofSubmit').disabled){previewMsg($('#proofStatus'),'Add your subscription picture first.');return;}previewApproval='pending';showStep(4);});
+function setApprovalPreview(state){previewApproval=state;$('#approvalPreview').innerHTML=state==='approved'?'<div class="approvedbox">✅ Approved! In the live version you would now get an approval email and login would unlock the chat app.</div>':'<div class="pendingbox">⏳ Still pending — the owner has not approved this account yet, so login stays locked.</div>';}
+$('#previewPending').onclick=()=>setApprovalPreview('pending');
+$('#previewApproved').onclick=()=>setApprovalPreview('approved');
+$('#login').addEventListener('submit',e=>{e.preventDefault();e.target.password.value='';if(previewApproval==='approved'){previewMsg($('#loginStatus'),'✅ Approved account (preview): welcome back! In the live version you would enter the chat app now — scroll down to try the preview.');}else if(previewApproval==='pending'){previewMsg($('#loginStatus'),'⏳ This account is still pending owner approval, so login is locked. You will get an email once the owner approves you.');}else{previewMsg($('#loginStatus'),'Beta preview: real login is not live yet. Apply above first — accounts only unlock after the owner personally approves them.');}});
 
 let chats=[{id:1,title:'Santa hears you'},{id:2,title:'Backwards Tuesdays'},{id:3,title:'The mayor says quiet'}],active=1;
 function renderChats(){

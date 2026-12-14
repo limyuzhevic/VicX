@@ -1,10 +1,13 @@
 # VicX — architecture and phase plan
 
-Status at Phase 1 (2026-12-14): static beta site live on Vercel. The account
-form, verification-code UI and chat app on the page are a front-end preview.
-No passwords are collected or stored, no verification email is sent, no IP
-limit is enforced, and no video is rendered from the website yet. This file is
-the honest plan for turning each preview into the real thing.
+Status at Phase 1 (2026-12-14): static beta site in the GitHub repo
+`limyuzhevic/VicX` for Vercel import. The account application flow
+(username/Gmail/password, verification code, subscription-proof picture,
+pending owner approval, login) and the chat app on the page are a front-end
+preview. No passwords or pictures are collected, sent or stored, no
+verification or approval email is sent, no IP limit is enforced, and no
+video is rendered from the website yet. This file is the honest plan for
+turning each preview into the real thing.
 
 ## 1. Secure accounts (username / email / password)
 
@@ -27,6 +30,76 @@ it own password hashing, sessions, resets and email confirmation:
 - Decision needed from the user: create the provider account (Supabase
   recommended) and connect it, the same way Vercel/Kaggle were connected.
   No paid plan is needed to start.
+
+
+### Manual owner-approval flow (requested 2026-12-14)
+
+VicX is invite-by-approval, not open sign-up. The owner personally approves
+every account after seeing the applicant's Gmail and a picture proving they
+subscribed. Login/chat/rendering stay locked until approval.
+
+Application flow (real backend):
+
+1. Applicant submits username + Gmail + password. Password goes only to the
+   hosted auth provider (hashed there, never in VicX tables or logs).
+2. Gmail ownership is proven with the 6-digit email code (section 3).
+   Applications without a verified Gmail never reach the owner.
+3. Applicant uploads a subscription-proof picture (screenshot showing
+   subscribed). Server validates type/size (JPG/PNG/WebP, e.g. <= 5 MB),
+   strips EXIF/metadata, and stores it in **private** object storage
+   (e.g. Supabase Storage private bucket / Vercel Blob private) under a
+   random key. It is never publicly listable or guessable; the owner views
+   it through short-lived signed URLs only.
+4. An application record is created: id, username, email (Gmail), auth user
+   id, proof image key, status `pending` (later `approved` / `rejected`),
+   created/decided timestamps, decided-by, optional rejection reason, and
+   anti-abuse signals (salted IP hash, sign-up/code rate-limit counters,
+   user-agent). One pending application per verified Gmail; re-applying
+   after rejection is rate-limited.
+5. Owner is notified with the applicant's Gmail + picture so they can
+   personally review. Options, in order of robustness:
+   - **Admin review page** (owner-only login): queue of pending
+     applications with username, Gmail, proof picture, signals, and
+     Approve / Reject buttons. This is the real source of truth.
+   - **Transactional email to the owner** via the same provider as
+     section 3 (Resend etc.): "New VicX application" with username, Gmail
+     and the proof picture attached or linked via signed URL, plus a link
+     to the admin page. Owner notification address lives only in server
+     environment variables / provider config — never in public front-end
+     code or this repo.
+   - **Muse relay (closed beta only)**: Muse Mail (`vicx@muse.ai`) is
+     not a transactional API and the website backend cannot call it per
+     application. But once a backend/admin queue exists, the owner could
+     ask Muse in chat to list pending applications, and say "approve
+     <username>" in chat for Muse to relay through an authenticated admin
+     API. That matches "once I say approve, then approve the account"
+     without making email the security boundary. Approval actions must
+     still be authenticated server-side, logged, and idempotent — an
+     unauthenticated email saying "approve" must never approve anyone.
+6. Owner approves or rejects. On approval: status flips to `approved`,
+   applicant gets an approval email, and login unlocks (auth session plus
+   a server-side check that profile status is `approved` on every
+   chat/render API call — hiding UI is not enforcement). On rejection:
+   applicant gets a polite rejection email and may re-apply after a
+   cooldown with a better picture.
+7. Proof pictures are deleted after the decision (or within a short
+   retention window, e.g. 7 days) — VicX has no reason to keep people's
+   screenshots. Keep only the decision record (who/when/status).
+
+Abuse and honesty notes:
+
+- A screenshot is a **soft gate**: it can be faked, borrowed or edited, and
+  it does not prove the Gmail owner is the subscriber. It works as a
+  friction/loyalty check for a small beta because a human reviews it, not
+  as strong identity proof. Do not oversell it.
+- Screenshots can contain personal info (names, avatars, notifications).
+  Tell applicants to crop to the subscribed button, store privately,
+  strip metadata, restrict owner-only access, and delete after review.
+- Pending/rejected users must not reach chat/render APIs; enforce status
+  server-side. Rate-limit applications, code sends and uploads per Gmail
+  and per IP-hash; add Turnstile before public opening.
+- Owner review is a bottleneck by design: fine for beta, needs a queue,
+  notifications and eventually trusted moderators if applications grow.
 
 ## 2. "One account per IP" anti-abuse — honest limits
 
@@ -150,9 +223,12 @@ measure wall time and quota use. Only then wire it behind the website queue.
 ## 6. Suggested phases
 
 - **Phase 1 (done)**: VicX beta landing + account/chat UI preview on Vercel.
-- **Phase 2**: Supabase Auth + Postgres, real sign-up/login/email codes via
-  Resend SMTP, per-user chats with rename/delete persisted, rate limits +
-  Turnstile, soft IP anti-abuse signals.
+- **Phase 2**: Supabase Auth + Postgres + private storage, real
+  sign-up/login/email codes via Resend SMTP, subscription-proof upload,
+  owner approval queue (admin page + owner notification email, optional
+  Muse chat relay for approve/reject), login gated on `approved` status,
+  per-user chats with rename/delete persisted, rate limits + Turnstile,
+  soft IP anti-abuse signals.
 - **Phase 3**: Chat engine API (LLM) that interviews for the rule and emits a
   Vic Engine script; render queue with quotas and status in chat.
 - **Phase 4**: Kaggle render worker proof-of-concept, then integration with
