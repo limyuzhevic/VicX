@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>VicX beta — Chat. Pick a rule. Get a town story.</title>
 <link rel="icon" id="favicon">
 <style>
@@ -63,8 +63,70 @@ input,textarea{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,25
 .pic{box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.35);border:1px solid rgba(255,255,255,.18)}
 @media(max-width:760px){.card,.appcard,.videocard,.side,.top,.sendrow{backdrop-filter:blur(15px) saturate(155%);-webkit-backdrop-filter:blur(15px) saturate(155%)}.tryrow button,.engineswitch,.bubble.bot{backdrop-filter:blur(12px) saturate(150%);-webkit-backdrop-filter:blur(12px) saturate(150%)}}
 @media(prefers-reduced-transparency:reduce){.card,.appcard,.videocard,.side,.top,.sendrow,.tryrow button,.engineswitch,.bubble.bot{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
+
+/* ===== Fixed app shell: page never scrolls, chat does + modern sidebar ===== */
+html,body,#root{height:100%}
+body{overscroll-behavior:none}
+.hero{height:100dvh;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.admin{height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.app{position:fixed;inset:0;height:100vh;height:100dvh;height:var(--app-h,100dvh);overflow:hidden;grid-template-rows:minmax(0,1fr)}
+.main{min-height:0;height:100%;overflow:hidden}
+.top,.composer,.charrow{flex:none}
+.msgs{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.22) transparent}
+.msgs::-webkit-scrollbar,.chatlist::-webkit-scrollbar{width:5px}
+.msgs::-webkit-scrollbar-thumb,.chatlist::-webkit-scrollbar-thumb{background:rgba(255,255,255,.20);border-radius:99px}
+.side{display:flex;flex-direction:column;min-height:0;height:100%;overflow:hidden;padding:14px 12px calc(12px + env(safe-area-inset-bottom));
+ background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.035) 45%,rgba(56,189,248,.05));
+ border-right:1px solid rgba(255,255,255,.10);box-shadow:inset -1px 0 0 rgba(255,255,255,.05)}
+.sidehead{display:flex;align-items:center;gap:10px;padding:2px 6px 12px}
+.sidehead img{width:36px;height:36px;border-radius:12px;object-fit:cover;border:1px solid rgba(255,255,255,.20);box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.sidehead .brand{font-size:19px;font-weight:800;letter-spacing:-.4px;line-height:1.05}
+.sidehead .brand small{color:#38bdf8;font-size:11px;font-weight:700}
+.sidehead .brandsub{color:#8a8a8a;font-size:11px;margin-top:2px}
+.sideclose{margin-left:auto;display:none;background:rgba(255,255,255,.08);color:#e5e5e5;border:1px solid rgba(255,255,255,.14);width:32px;height:32px;padding:0;font-size:15px}
+.newchat{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;padding:11px 14px;font-size:14.5px;border-radius:16px;
+ background:linear-gradient(135deg,#fff,rgba(186,230,253,.92));color:#000;box-shadow:inset 0 1px 0 #fff,0 10px 26px rgba(56,189,248,.22)}
+.newchat:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 #fff,0 14px 32px rgba(56,189,248,.30)}
+.newchat .plus{font-size:17px;line-height:1;font-weight:800}
+.sidelabel{color:#737373;font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;padding:16px 8px 7px}
+.chatlist{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent;padding:1px}
+.chat{position:relative;display:flex;gap:8px;align-items:center;padding:10px 10px 10px 12px;border-radius:14px;border:1px solid transparent;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+.chat:hover{background:rgba(255,255,255,.06)}
+.chat.on{background:linear-gradient(135deg,rgba(255,255,255,.15),rgba(255,255,255,.055));border-color:rgba(255,255,255,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 8px 22px rgba(0,0,0,.30);backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%)}
+.chat .dot{flex:none;width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.20)}
+.chat.on .dot{background:#22c55e;box-shadow:0 0 8px rgba(34,197,94,.8)}
+.chat span.title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:#d4d4d4}
+.chat.on span.title{color:#fff;font-weight:650}
+.chat .acts{display:flex;gap:3px;flex:none;opacity:0;transition:opacity .15s}
+.chat:hover .acts,.chat:focus-within .acts{opacity:1}
+.chat .acts button{background:rgba(255,255,255,.08);color:#a3a3a3;border:1px solid rgba(255,255,255,.10);width:27px;height:27px;padding:0;font-size:12px;border-radius:9px;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.chat .acts button:hover{color:#fff;background:rgba(255,255,255,.16);transform:none}
+.sideempty{color:#737373;font-size:13px;line-height:1.55;padding:10px 10px}
+.sidefoot{flex:none;margin-top:10px;padding:11px 8px 0;border-top:1px solid rgba(255,255,255,.09);display:flex;align-items:center;gap:8px}
+.sidefoot .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d4d4d4;font-size:13.5px;font-weight:650}
+.sidefoot .logout{background:rgba(255,255,255,.07);color:#d4d4d4;border:1px solid rgba(255,255,255,.13);padding:7px 13px;font-size:12.5px}
+.scrim{display:none}
+@media(max-width:760px){
+ .side{position:fixed;top:0;bottom:0;left:0;height:100dvh;height:var(--app-h,100dvh);width:min(84vw,320px);z-index:30;
+  transform:translateX(-108%);transition:transform .28s cubic-bezier(.32,.72,.24,1);border-radius:0 26px 26px 0;
+  background:linear-gradient(160deg,rgba(28,28,34,.82),rgba(10,10,14,.78));box-shadow:24px 0 70px rgba(0,0,0,.65)}
+ .side.open{transform:none}
+ .sideclose{display:block}
+ .chat .acts{opacity:.55}
+ .scrim{display:block;position:fixed;inset:0;z-index:29;background:rgba(0,0,0,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .25s}
+ .scrim.on{opacity:1;pointer-events:auto}
+ .msgs{padding:16px 12px}
+}
+@media(prefers-reduced-transparency:reduce){.side,.chat.on{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
 </style></head><body>
 <div id="root"></div>
+
+<script>
+(function(){function setH(){var h=(window.visualViewport?window.visualViewport.height:window.innerHeight);
+document.documentElement.style.setProperty('--app-h',h+'px');}
+setH();window.addEventListener('resize',setH);window.addEventListener('orientationchange',function(){setTimeout(setH,60);});
+if(window.visualViewport){window.visualViewport.addEventListener('resize',setH);window.visualViewport.addEventListener('scroll',setH);}})();
+</script>
 <script src="/config.js"></script>
 <script src="/public/vendor/react.production.min.js"></script>
 <script src="/public/vendor/react-dom.production.min.js"></script>
@@ -196,15 +258,22 @@ function ChatApp({me,unlock}){
     setBusy(false);}
   const chatJobs=jobs.filter(j=>j.chat_id===current);
   return <section className="app">
+    <div className={'scrim'+(side?' on':'')} onClick={()=>setSide(false)}></div>
     <aside className={'side'+(side?' open':'')}>
-      <h2>VicX <small style={{color:'#38bdf8'}}>beta</small></h2>
-      <button style={{width:'100%'}} onClick={newChat}>+ New chat</button>
-      <div style={{marginTop:12}}>{chats.map(c=><div key={c.id} className={'chat'+(c.id===current?' on':'')}>
-        <span onClick={()=>openChat(c.id)}>{c.title}</span>
-        <button className="alt" onClick={async()=>{const t=promptRename();if(t){await post(`/api/chats/${c.id}/rename`,{title:t});loadChats();}}}>✎</button>
-        <button className="alt" onClick={async()=>{if(confirm('Delete this chat?')){await post(`/api/chats/${c.id}/delete`);setCurrent(null);setMsgs([]);loadChats();}}}>🗑</button>
+      <div className="sidehead"><img src={HERO} alt=""/><div><div className="brand">VicX <small>beta</small></div><div className="brandsub">Town story videos</div></div>
+        <button className="sideclose" aria-label="Close chats" onClick={()=>setSide(false)}>✕</button></div>
+      <button className="newchat" onClick={newChat}><span className="plus">+</span> New chat</button>
+      <div className="sidelabel">Your chats</div>
+      <div className="chatlist">{chats.length===0&&<div className="sideempty">No chats yet.<br/>Start one and tell VicX your town rule.</div>}
+        {chats.map(c=><div key={c.id} className={'chat'+(c.id===current?' on':'')} onClick={()=>openChat(c.id)}>
+        <span className="dot"></span><span className="title">{c.title}</span>
+        <span className="acts">
+        <button aria-label="Rename chat" onClick={async e=>{e.stopPropagation();const t=promptRename();if(t){await post(`/api/chats/${c.id}/rename`,{title:t});loadChats();}}}>✎</button>
+        <button aria-label="Delete chat" onClick={async e=>{e.stopPropagation();if(confirm('Delete this chat?')){await post(`/api/chats/${c.id}/delete`);if(current===c.id){setCurrent(null);setMsgs([]);}loadChats();}}}>🗑</button>
+        </span>
       </div>)}</div>
-      <button className="alt" style={{width:'100%',marginTop:16}} onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button>
+      <div className="sidefoot"><span className="who">@{me.username}{me.is_owner?' 👑':me.priority?' ⚡':''}</span>
+      <button className="logout" onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button></div>
     </aside>
     <div className="main">
       <div className="top"><button className="iconbtn" id="menuBtn" onClick={()=>setSide(!side)}>☰</button>
@@ -237,7 +306,7 @@ function ChatApp({me,unlock}){
       <div className="composer"><div className="inner">
         {suggestions.length>0&&<div className="tryrow"><span className="trylabel">Try:</span>{suggestions.map((s,i)=><button key={i} disabled={busy} onClick={()=>send(s)}>{s}</button>)}</div>}
         <div className="sendrow"><textarea rows="1" placeholder="Tell VicX your town rule…"
-          value={prompt} onChange={e=>setPrompt(e.target.value)}
+          value={prompt} onChange={e=>setPrompt(e.target.value)} onFocus={()=>setTimeout(()=>{if(msgsRef.current)msgsRef.current.scrollTop=1e9;},300)}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}/>
           <button className="sendbtn" disabled={busy||!prompt.trim()} onClick={()=>send()}>{busy?'…':'Send'}</button></div>
         <div className="under">
