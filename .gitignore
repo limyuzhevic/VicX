@@ -1,0 +1,21 @@
+# VicX runtime data — NEVER commit (database, admin password, proofs, codes, jobs)
+data/
+*.db
+*.sqlite*
+ADMIN.txt
+verification_outbox.jsonl
+server.log
+*.log
+# secrets / env
+.env
+.env.*
+keys.env
+*.pem
+*.key
+# python / node
+__pycache__/
+*.pyc
+node_modules/
+# local binaries / media outputs
+public/hero.png
+*.mp4
