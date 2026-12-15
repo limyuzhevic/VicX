@@ -34,13 +34,35 @@ h1{font-size:48px;letter-spacing:-1px;margin:16px 0 2px;text-align:center}h1 spa
 .videocard .row{justify-content:center;margin-top:11px}
 .charrow{display:flex;gap:8px;flex-wrap:wrap;padding:0 18px 10px}.char{display:flex;gap:8px;align-items:center;background:#0a0a0a;border:1.5px solid #262626;color:#fff;border-radius:999px;padding:5px 12px 5px 5px}.char.on{border-color:#22c55e}.char img{width:32px;height:32px;border-radius:50%}
 .jobline{max-width:780px;margin:8px auto;font-size:13px;color:#a3a3a3;background:#0a0a0a;border:1px solid #222;border-radius:14px;padding:9px 12px}
-.composer{padding:10px 16px calc(14px + env(safe-area-inset-bottom));background:#000}.composer .inner{width:min(820px,100%);margin:0 auto}.sendrow{display:flex;gap:8px;align-items:flex-end;background:#0d0d0d;border:1px solid #222;border-radius:24px;padding:6px 6px 6px 16px}.sendrow textarea{flex:1;resize:none;margin:0;border:0;background:transparent;padding:9px 0;max-height:120px}.sendrow textarea:focus{outline:none}.sendbtn{background:#fff;color:#000;padding:11px 22px;border-radius:999px}.sendbtn:disabled{opacity:.45;transform:none}.under{display:flex;gap:8px;align-items:center;margin-top:8px;padding:0 4px}.under .sp{flex:1}.engineswitch{display:flex;background:#0d0d0d;border:1px solid #1d1d1d;border-radius:999px;padding:3px}.engineswitch button{background:transparent;color:#8a8a8a;padding:5px 12px;font-size:12px}.engineswitch button.on{background:#262626;color:#fff}.suggest{color:#737373;font-size:12px}.suggest button{background:transparent;color:#a3a3a3;border:1px solid #222;padding:4px 10px;font-size:12px;margin-left:6px}
+.composer{padding:8px 16px calc(12px + env(safe-area-inset-bottom));background:#000}.composer .inner{width:min(820px,100%);margin:0 auto}.tryrow{display:flex;gap:6px;align-items:center;margin:0 2px 8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.tryrow::-webkit-scrollbar{display:none}.tryrow .trylabel{color:#737373;font-size:12px;font-weight:600;flex:none}.tryrow button{flex:none;background:#0d0d0d;color:#d4d4d4;border:1px solid #262626;padding:6px 12px;font-size:12.5px;font-weight:600;min-height:30px;white-space:nowrap}.tryrow button:hover{background:#1a1a1a}.tryrow button:disabled{opacity:.45;transform:none}.sendrow{display:flex;gap:8px;align-items:flex-end;background:#0d0d0d;border:1px solid #222;border-radius:24px;padding:6px 6px 6px 16px}.sendrow textarea{flex:1;resize:none;margin:0;border:0;background:transparent;padding:9px 0;max-height:120px}.sendrow textarea:focus{outline:none}.sendbtn{background:#fff;color:#000;padding:11px 22px;border-radius:999px}.sendbtn:disabled{opacity:.45;transform:none}.under{display:flex;gap:8px;align-items:center;margin-top:6px;padding:0 4px;flex-wrap:wrap}.under .sp{flex:1}.engineswitch{display:inline-flex;background:#0d0d0d;border:1px solid #1d1d1d;border-radius:999px;padding:2px;flex:none}.engineswitch button{background:transparent;color:#8a8a8a;padding:3px 10px;font-size:11px;line-height:1.25;min-height:24px;font-weight:600;white-space:nowrap}.engineswitch button.on{background:#262626;color:#fff}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:9px}.chips button{background:#111;color:#bae6fd;border:1px solid #1e3a5f;padding:8px 13px}
 .row{display:flex;gap:8px}.row textarea{flex:1;resize:none;margin:0}
 #menuBtn{display:none}
 .admin{max-width:920px;margin:0 auto;padding:26px}.appcard{background:#0a0a0a;border:1px solid #262626;border-radius:18px;padding:15px;margin:12px 0}
 .appcard img{max-width:330px;border-radius:14px;display:block;margin:11px 0}
-@media(max-width:760px){.app{grid-template-columns:1fr}.side{position:fixed;inset:0 auto 0 0;width:84vw;z-index:5;transform:translateX(-106%);transition:.2s}.side.open{transform:none;box-shadow:0 0 70px #000}#menuBtn{display:block}h1{font-size:38px}.videocard{max-width:100%}}
+@media(max-width:760px){.composer{padding:7px 10px calc(10px + env(safe-area-inset-bottom))}.tryrow{margin-bottom:7px}.tryrow button{padding:5px 11px;font-size:12px;min-height:29px}.engineswitch button{padding:3px 8px;font-size:11px;min-height:24px}.under{margin-top:5px}.app{grid-template-columns:1fr}.side{position:fixed;inset:0 auto 0 0;width:84vw;z-index:5;transform:translateX(-106%);transition:.2s}.side.open{transform:none;box-shadow:0 0 70px #000}#menuBtn{display:block}h1{font-size:38px}.videocard{max-width:100%}}
+
+/* ===== Liquid Glass (iOS-style) over modern black ===== */
+:root{--glass:rgba(255,255,255,.07);--glass2:rgba(255,255,255,.11);--edge:rgba(255,255,255,.16);--spec:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.05),0 18px 50px rgba(0,0,0,.45)}
+body{background:radial-gradient(900px 560px at 15% -10%,rgba(14,165,233,.20),transparent 60%),radial-gradient(800px 520px at 90% 0%,rgba(34,197,94,.13),transparent 55%),radial-gradient(700px 600px at 50% 115%,rgba(168,85,247,.12),transparent 60%),#000;background-attachment:fixed}
+.card,.appcard,.videocard,.msg,.jobline{background:linear-gradient(135deg,rgba(255,255,255,.13),rgba(255,255,255,.045) 42%,rgba(56,189,248,.06));border:1px solid var(--edge);box-shadow:var(--spec);backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%)}
+.side{background:rgba(10,10,12,.55);border-right:1px solid rgba(255,255,255,.09);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%)}
+.top{background:rgba(8,8,10,.52);border-bottom:1px solid rgba(255,255,255,.09);backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%)}
+.composer{background:linear-gradient(180deg,transparent,rgba(0,0,0,.35) 30%)}
+.sendrow{background:linear-gradient(135deg,rgba(255,255,255,.13),rgba(255,255,255,.05));border:1px solid var(--edge);box-shadow:var(--spec);backdrop-filter:blur(22px) saturate(170%);-webkit-backdrop-filter:blur(22px) saturate(170%)}
+.tryrow button,.engineswitch,.iconbtn,button.alt,.tabs,.chat.on,.char{background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.05));border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 8px 24px rgba(0,0,0,.30);backdrop-filter:blur(16px) saturate(165%);-webkit-backdrop-filter:blur(16px) saturate(165%)}
+.tryrow button:hover,.iconbtn:hover,button.alt:hover{background:linear-gradient(135deg,rgba(255,255,255,.20),rgba(255,255,255,.08))}
+.engineswitch button{border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.engineswitch button.on{background:linear-gradient(135deg,rgba(255,255,255,.30),rgba(255,255,255,.14));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 4px 14px rgba(0,0,0,.35)}
+.bubble.bot{background:linear-gradient(135deg,rgba(255,255,255,.11),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 10px 30px rgba(0,0,0,.32);backdrop-filter:blur(16px) saturate(155%);-webkit-backdrop-filter:blur(16px) saturate(155%)}
+.bubble.me{background:linear-gradient(135deg,#fff,rgba(224,242,254,.88));box-shadow:inset 0 1px 0 #fff,0 10px 28px rgba(56,189,248,.18)}
+.sendbtn,button.green{background:linear-gradient(135deg,#fff,rgba(186,230,253,.9));box-shadow:inset 0 1px 0 #fff,0 8px 24px rgba(56,189,248,.25)}
+input,textarea{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
+.sendrow textarea{background:transparent;border:0;box-shadow:none}
+.hero{background:radial-gradient(900px 560px at 50% -10%,rgba(14,165,233,.24),transparent 60%),radial-gradient(700px 500px at 85% 110%,rgba(34,197,94,.14),transparent 55%),#000}
+.pic{box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.35);border:1px solid rgba(255,255,255,.18)}
+@media(max-width:760px){.card,.appcard,.videocard,.side,.top,.sendrow{backdrop-filter:blur(15px) saturate(155%);-webkit-backdrop-filter:blur(15px) saturate(155%)}.tryrow button,.engineswitch,.bubble.bot{backdrop-filter:blur(12px) saturate(150%);-webkit-backdrop-filter:blur(12px) saturate(150%)}}
+@media(prefers-reduced-transparency:reduce){.card,.appcard,.videocard,.side,.top,.sendrow,.tryrow button,.engineswitch,.bubble.bot{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
 </style></head><body>
 <div id="root"></div>
 <script src="/config.js"></script>
@@ -147,14 +169,17 @@ function ChatApp({me,unlock}){
   const [engines,setEngines]=useState([]),[rules,setRules]=useState([]),[engine,setEngine]=useState('vic');
   const [prompt,setPrompt]=useState(''),[jobs,setJobs]=useState([]),[side,setSide]=useState(false),[busy,setBusy]=useState(false),[showMenu,setShowMenu]=useState(false);
   const [quota,setQuota]=useState(null);
+  const [suggestions,setSuggestions]=useState(['Give me video ideas','A funny Christmas rule','A school rule gone wrong','Surprise me with a rule']);
+  const suggestSeq=useRef(0);
   const [chars,setChars]=useState([]),[charId,setCharId]=useState(null),[importLink,setImportLink]=useState(''),[showImport,setShowImport]=useState(false),[importMsg,setImportMsg]=useState('');
   const msgsRef=useRef(null);
   async function loadChats(openFirst){const d=await api('/api/chats');setChats(d.chats);
     if(openFirst&&d.chats.length&&!current)openChat(d.chats[0].id);}
-  async function openChat(id){setCurrent(id);setSide(false);const d=await api(`/api/chats/${id}/messages`);setMsgs(d.messages);loadJobs();}
+  async function loadSuggestions(id){const seq=++suggestSeq.current;try{const d=await api(id?`/api/chats/${id}/suggestions`:'/api/suggestions');if(seq===suggestSeq.current&&d.suggestions&&d.suggestions.length)setSuggestions(d.suggestions);}catch(e){}}
+  async function openChat(id){setCurrent(id);setSide(false);const d=await api(`/api/chats/${id}/messages`);setMsgs(d.messages);loadJobs();loadSuggestions(id);}
   async function loadJobs(){try{const d=await api('/api/jobs');setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);}catch(e){}}
   async function loadChars(){try{const d=await api('/api/characters');setChars(d.characters);}catch(e){}}
-  useEffect(()=>{loadChars();api('/api/engines').then(d=>{setEngines(d.engines);setRules(d.rules)});loadChats(true);loadJobs();},[]);
+  useEffect(()=>{loadChars();api('/api/engines').then(d=>{setEngines(d.engines);setRules(d.rules)});loadChats(true);loadJobs();loadSuggestions(null);},[]);
   useEffect(()=>{if(msgsRef.current)msgsRef.current.scrollTop=1e9;},[msgs,jobs]);
   useEffect(()=>{if(!jobs.some(j=>['queued','running','queued_colab_gpu','rendering_colab_gpu','running_cpu'].includes(j.status)))return;
     const t=setTimeout(()=>{loadJobs();if(current)api(`/api/chats/${current}/messages`).then(d=>setMsgs(d.messages));},3500);
@@ -210,6 +235,7 @@ function ChatApp({me,unlock}){
         {chatJobs.filter(j=>j.status==='done'&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
       </div>
       <div className="composer"><div className="inner">
+        {suggestions.length>0&&<div className="tryrow"><span className="trylabel">Try:</span>{suggestions.map((s,i)=><button key={i} disabled={busy} onClick={()=>send(s)}>{s}</button>)}</div>}
         <div className="sendrow"><textarea rows="1" placeholder="Tell VicX your town rule…"
           value={prompt} onChange={e=>setPrompt(e.target.value)}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}/>
@@ -221,7 +247,6 @@ function ChatApp({me,unlock}){
           </div>
           {charId&&<span className="quota">👤 {(chars.find(c=>c.id===charId)||{}).username||''}</span>}
           <span className="sp"></span>
-          {msgs.length<=1&&<span className="suggest">Try:{rules.map(r=><button key={r.id} onClick={()=>send(r.title,r.id)}>{r.title}</button>)}</span>}
         </div>
       </div></div>
     </div>
@@ -242,11 +267,11 @@ function Admin(){
   useEffect(()=>{if(apps)loadSec();},[apps]);
   async function load(){try{const d=await api('/api/admin/applications');setApps(d.applications);}catch(e){}}
   useEffect(load,[]);
-  async function decide(id,what){await post(`/api/admin/applications/${id}/${what}`);load();}
+  async function decide(id,what){try{await post(`/api/admin/applications/${id}/${what}`);load();loadUsers();}catch(e){alert(e.message);}}
   return <section className="admin"><h1 style={{textAlign:'left'}}>VicX owner admin</h1>
     <p className="sub" style={{textAlign:'left'}}>Pending applications: check Gmail + subscription picture, then approve. Login stays locked until you approve.</p>
     {!apps&&<form onSubmit={async e=>{e.preventDefault();try{await post('/api/admin/login',{password:pw});load();}catch(err){alert(err.message);}}}>
-      <input type="password" placeholder="Admin password" value={pw} onChange={e=>setPw(e.target.value)}/><button>Admin log in</button></form>}
+      <p className="steps">Tip: log in as <b>vic</b> on the main page first, then open /admin — no second password needed. Or use the admin password:</p><input type="password" placeholder="Admin password" value={pw} onChange={e=>setPw(e.target.value)}/><button>Admin log in</button></form>}
     {apps&&apps.map(a=><div key={a.id} className="appcard"><b>@{a.username}</b> · {a.email} · <b>{a.status}</b>
       {a.has_proof&&<img src={API_BASE+`/api/admin/proof/${a.id}`}/>}
       {a.status==='pending'&&<div className="row"><button className="green" onClick={()=>decide(a.id,'approve')}>✅ Approve</button>

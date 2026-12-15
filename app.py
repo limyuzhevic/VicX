@@ -542,7 +542,12 @@ class H(BaseHTTPRequestHandler):
         if not s or not s["user_id"]: return None
         return db().execute("SELECT * FROM users WHERE id=?", (s["user_id"],)).fetchone()
     def is_admin(self):
-        s = self.session(); return bool(s and s["is_admin"])
+        # Admin-password session OR the logged-in owner account (vic):
+        # logging in as vic and opening /admin just works, no second password.
+        s = self.session()
+        if s and s["is_admin"]: return True
+        usr = self.user()
+        return bool(usr and usr["is_owner"] and usr["status"] == "approved")
     def gate(self):
         """None if unlocked, else (state) for locked response. Admin bypasses."""
         usr = self.user()
@@ -663,6 +668,27 @@ class H(BaseHTTPRequestHandler):
             if not chat: return self.send_json({"error": "no such chat"}, 404)
             msgs = c.execute("SELECT role,text,created_at FROM messages WHERE chat_id=? ORDER BY id", (chat["id"],)).fetchall()
             return self.send_json({"chat": dict(chat), "messages": [dict(x) for x in msgs]})
+        if p == "/api/suggestions" or re.match(r"/api/chats/\d+/suggestions", p):
+            usr = self.user()
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            history, engine = [], "vic"
+            m = re.match(r"/api/chats/(\d+)/suggestions", p)
+            if m:
+                chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?",
+                                 (m.group(1), usr["id"])).fetchone()
+                if not chat: return self.send_json({"error": "no such chat"}, 404)
+                engine = chat["engine"] or "vic"
+                history = [dict(x) for x in c.execute(
+                    "SELECT role,text FROM messages WHERE chat_id=? "
+                    "ORDER BY id DESC LIMIT 12", (chat["id"],)).fetchall()][::-1]
+            # AI chips are a nicety: over the hourly budget, serve defaults
+            # instead of erroring, so the Try row never breaks the chat.
+            if rate_ok(f"u{usr['id']}", "suggest", 120, 3600):
+                suggestions, source = features.kilo_suggestions(history, engine=engine)
+            else:
+                suggestions, source = features.fallback_suggestions(history), "fallback"
+            return self.send_json({"suggestions": suggestions, "source": source})
         if p == "/api/jobs":
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
