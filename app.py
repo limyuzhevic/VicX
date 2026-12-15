@@ -291,10 +291,17 @@ def run_job(job_id):
                       (status, stage, log, out, time.time(), job_id)); c.commit()
         upd("running", "writing script")
         jdir = DATA / "jobs" / str(job_id); jdir.mkdir(parents=True, exist_ok=True)
-        title, script = RULES.get(job["rule"], (job["prompt"][:60] or "My town story",
-            f"In this town, {job['prompt'].strip() or 'something strange happens every morning'}. "
-            "At first nobody believes it. Then it happens to the Mayor in front of the whole town. "
-            "Everyone works together, and by sunset the strange rule becomes the town's favourite tradition."))
+        # AI jobs carry the real script: "TITLE: ...\nSCRIPT: ..." in prompt.
+        _m = re.match(r"TITLE:\s*(.+)\nSCRIPT:\s*(.+)", job["prompt"] or "", re.S)
+        if job["rule"] in RULES:
+            title, script = RULES[job["rule"]]
+        elif _m:
+            title, script = _m.group(1).strip()[:80], _m.group(2).strip()
+        else:
+            title, script = (job["prompt"][:60] or "My town story",
+                f"In this town, {job['prompt'].strip() or 'something strange happens every morning'}. "
+                "At first nobody believes it. Then it happens to the Mayor in front of the whole town. "
+                "Everyone works together, and by sunset the strange rule becomes the town's favourite tradition.")
         character = None
         try: character = json.loads(job["character_json"]) if job["character_json"] else None
         except Exception: character = None
@@ -465,6 +472,26 @@ def rate_ok(ip, bucket, limit=20, window=600):
     RATE[k] = [t for t in RATE.get(k, []) if now - t < window]
     if len(RATE[k]) >= limit: return False
     RATE[k].append(now); return True
+
+def last_ai_script(history, reply=""):
+    """Find the most recent full script the AI showed (for direct
+    'make the video' without an action block). Returns (title, script)|None.
+    Idea lists (numbered 1/2/3) are not scripts."""
+    for cand in [reply] + [m["text"] for m in reversed(history)
+                           if m.get("role") == "assistant"]:
+        t = (cand or "").strip()
+        if not t or re.search(r"(?m)^\s*1[.)]\s", t) and re.search(r"(?m)^\s*2[.)]\s", t):
+            continue
+        m = re.search(r"[Ss]cript(?: ready)?:\s*(.+)", t, re.S)
+        body = (m.group(1) if m else t).strip()
+        body = re.sub(r"\s*Say \"make the video\".*$", "", body, flags=re.S).strip()
+        # script-like: starts In this town / several sentences, enough words
+        sents = [s for s in re.findall(r"[^.!?]+[.!?]", body) if len(s.split()) >= 3]
+        if len(body.split()) >= 18 and len(sents) >= 3:
+            title_m = re.search(r"[“\"]([^”\"]{3,60})[”\"]", t)
+            title = title_m.group(1) if title_m else body.split(".")[0][:60]
+            return title.strip(), re.sub(r"\s+", " ", body)[:2000]
+    return None
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -892,7 +919,7 @@ class H(BaseHTTPRequestHandler):
                  d.get("engine") if d.get("engine") in ("vic", "light") else "vic",
                  time.time(), time.time())); c.commit()
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
-                (cur.lastrowid, "assistant", "Tell me your town rule idea — I'll write the script. Say \"make the video\" when you're ready. (Vic Engine Blender is on by default.)", time.time())); c.commit()
+                (cur.lastrowid, "assistant", "Hey! I'm the VicX AI 🎬 Ask me for video ideas, pick one, and I'll write the script — then say \"make the video\" and I'll render it in the cloud. (Vic Engine Blender is on by default.)", time.time())); c.commit()
             return self.send_json({"ok": True, "chat_id": cur.lastrowid})
         m = re.match(r"/api/chats/(\d+)/(rename|delete|message)", p)
         if m:
@@ -916,27 +943,42 @@ class H(BaseHTTPRequestHandler):
             c.execute("UPDATE chats SET engine=?,updated_at=? WHERE id=?", (engine, time.time(), chat["id"])); c.commit()
             title, script = RULES.get(d.get("rule", ""), (None, None))
             history = [dict(x) for x in c.execute(
-                "SELECT role,text FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 12",
+                "SELECT role,text FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 20",
                 (chat["id"],)).fetchall()][::-1]
-            ai, ai_model = False, None
+            ai, ai_model, action = False, None, None
             if script:
                 reply = f"Love it — “{title}”. Script ready: {script} Say \"make the video\" and I'll render it."
             elif not rate_ok(f"u{usr['id']}", "ai", 30, 3600):
                 reply = "AI limit for this hour — wait a bit, then send again. Your idea is saved in this chat."
             else:
                 try:
-                    reply, info = features.kilo_chat(history, engine=engine)
+                    raw, info = features.kilo_chat(history, engine=engine)
                     ai, ai_model = True, info.get("model")
+                    reply, action = features.parse_vicx_action(raw)
+                    if not reply:
+                        reply = "On it! 🎬" if action else "Hmm, say that again?"
                 except RuntimeError as e:
                     reply = (f"{e}. Your idea is saved — send again to retry, or say "
                              f"\"make the video\" and I'll render from your words.")
-            # "make the video" -> queue a render on the chosen engine (default Blender/vic)
+            # "make the video" = queue cloud render. Server guard: only when
+            # the user clearly asked AND a real script is ready (AI action
+            # block, rule script, or last AI script in this chat).
             job_id, quota = None, video_quota(c, usr)
             wants_video = bool(re.search(
                 r"\b(make|create|render|generate|start)\b[^.]{0,40}\b(video|it|this)\b"
-                r"|\bmake the video\b|\brender it\b", text, re.I))
+                r"|\bmake the video\b|\brender it\b|\bgo ahead\b|\byes[, ]+(make|render)\b",
+                text, re.I))
             if wants_video:
-                if not quota["exempt"] and quota["remaining"] <= 0:
+                if action:
+                    title, script, engine = action["title"], action["script"], action["engine"]
+                elif not script:
+                    found = last_ai_script(history, reply if ai else "")
+                    if found: title, script = found
+                if not script:
+                    reply += ("\n\nPick an idea first (or tell me your town rule) "
+                              "and I'll write the script — then say \"make the video\" "
+                              "and I'll render it in the cloud. 🎬")
+                elif not quota["exempt"] and quota["remaining"] <= 0:
                     reply += (f"\n\nDaily limit reached: {DAILY_VIDEO_LIMIT} videos per day — "
                               "your next slot opens within 24h of your oldest video today.")
                 else:
@@ -945,7 +987,7 @@ class H(BaseHTTPRequestHandler):
                         row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
                                         (d["character_id"], usr["id"])).fetchone()
                         if row: character = json.loads(row["set_json"])
-                    prompt = (script or reply)[:2000]
+                    prompt = f"TITLE: {title or 'My town story'}\nSCRIPT: {script}"[:2200]
                     cur = c.execute("INSERT INTO render_jobs(user_id,chat_id,engine,rule,prompt,status,stage,backend,backend_message,log,character_id,character_name,character_json,created_at,updated_at) VALUES(?,?,?,?,?,'queued_colab_gpu','Queued for Colab GPU (one render at a time)','colab_gpu','Queued for Colab GPU','',?,?,?,?,?)",
                         (usr["id"], chat["id"], engine, d.get("rule", ""), prompt,
                          d.get("character_id") or None, character["name"] if character else None,
@@ -953,10 +995,11 @@ class H(BaseHTTPRequestHandler):
                     job_id = cur.lastrowid
                     enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
                     quota = video_quota(c, usr)
-                    reply += (f"\n\n🎬 Job #{job_id} queued on "
+                    reply += (f"\n\n🎬 Job #{job_id} queued for Colab GPU cloud render on "
                               f"{'Vic Engine (Blender)' if engine == 'vic' else 'Vic Engine Light'}"
                               f"{' — priority 👑' if (usr['priority'] or usr['is_owner']) else ''}. "
-                              "Finished video appears below this chat. If the GPU is full: "
+                              "I'll post here when it starts/finishes — finished video appears "
+                              "below this chat. If the GPU is full: "
                               "GPU on queue — using CPU cores.")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "assistant", reply, time.time()))
             c.execute("UPDATE chats SET updated_at=? WHERE id=?", (time.time(), chat["id"])); c.commit()
