@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Admin analytics (owner-only, live DB numbers) + verification
-anti-abuse: one pending code per email (supersede), 5-min resend
-cooldown, max 3 codes/day per email/IP, atomic claim/mark-sent."""
+anti-abuse: one pending code per email (supersede), 30-min resend
+cooldown, max 3 codes/day per email, atomic claim/mark-sent."""
 import http.cookiejar, json, os, shutil, sqlite3, subprocess, sys
 import tempfile, time, urllib.request, urllib.error
 from pathlib import Path
@@ -39,13 +39,14 @@ try:
     rows = db.execute("SELECT * FROM verification_outbox").fetchall()
     assert len(rows) == 1 and rows[0]["status"] == "pending_send", rows
     print("signup queues one code OK")
-    # immediate resend blocked by 5-min cooldown, no new entry
+    # immediate resend blocked by 30-min cooldown, no new entry
     s, d = call(user, "/api/resend-code", {"pending_token": token})
-    assert s == 429 and d["retry_after"] > 0, (s, d)
+    assert s == 429 and d["retry_after"] > 1500 and "check your email" in d["error"].lower(), (s, d)
     assert db.execute("SELECT COUNT(*) FROM verification_outbox").fetchone()[0] == 1
     print("resend cooldown OK")
     # age the entry past cooldown -> resend supersedes old, one pending
-    db.execute("UPDATE verification_outbox SET created_at=created_at-400"); db.commit()
+    db.execute("UPDATE verification_outbox SET created_at=created_at-400")
+    db.execute("UPDATE verification_guard SET cooldown_until=0,locked_until=NULL,strikes=0"); db.commit()
     s, d = call(user, "/api/resend-code", {"pending_token": token})
     assert s == 200, d
     st = [r[0] for r in db.execute("SELECT status FROM verification_outbox ORDER BY id")]
@@ -53,6 +54,7 @@ try:
     print("new code supersedes old, one pending OK")
     # daily cap: fake 3 codes today for this email -> resend + signup blocked
     db.execute("UPDATE verification_outbox SET created_at=?", (time.time() - 400,))
+    db.execute("UPDATE verification_guard SET cooldown_until=0,locked_until=NULL,strikes=0")
     db.execute("INSERT INTO verification_outbox(user_id,username,email,code,status,created_at,expires_at)"
                " VALUES(1,'x','abuseuser@gmail.com','000000','sent',?,?)",
                (time.time() - 400, time.time() + 500)); db.commit()

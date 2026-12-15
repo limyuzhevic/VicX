@@ -265,8 +265,9 @@ const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 function Auth({onLogin}){
   const [tab,setTab]=useState('login'),[msg,setMsg]=useState(''),[step,setStep]=useState(1),[token,setToken]=useState(null);
   const [id,setId]=useState(''),[pw,setPw]=useState(''),[user,setUser]=useState(''),[email,setEmail]=useState(''),[code,setCode]=useState(''),[proof,setProof]=useState(null);
+  const [website,setWebsite]=useState(''); const formStart=useRef(Date.now());
   async function login(e){e.preventDefault();try{await post('/api/login',{identifier:id,password:pw});onLogin()}catch(err){setMsg(err.message)}}
-  async function signup(e){e.preventDefault();try{const d=await post('/api/signup',{username:user,email,password:pw});
+  async function signup(e){e.preventDefault();try{const d=await post('/api/signup',{username:user,email,password:pw,website,form_age_ms:Date.now()-formStart.current});
     setToken(d.pending_token);setStep(2);setMsg(d.message)}catch(err){setMsg(err.message)}}
   async function verify(){try{await post('/api/verify',{pending_token:token,code});setStep(3);
     setMsg('Gmail verified ✓ Now upload your subscription-proof picture.')}catch(err){setMsg(err.message)}}
@@ -289,11 +290,12 @@ function Auth({onLogin}){
           {step===1&&<form onSubmit={signup}><input placeholder="Username" value={user} onChange={e=>setUser(e.target.value)} required/>
             <input placeholder="Your Gmail" type="email" value={email} onChange={e=>setEmail(e.target.value)} required/>
             <input type="password" placeholder="Password (8+ characters)" value={pw} onChange={e=>setPw(e.target.value)} required/>
+            <input name="website" tabIndex="-1" autoComplete="off" aria-hidden="true" style={{position:'absolute',left:'-9999px',width:1,height:1,opacity:0}} value={website} onChange={e=>setWebsite(e.target.value)}/>
             <button style={{width:'100%'}}>Create account — atlas emails my code</button></form>}
-          {step===2&&<div><p className="steps">atlas will personally email your code from <b>vicx@muse.ai</b>. It expires in 15 minutes.</p>
+          {step===2&&<div><p className="steps">atlas will personally email your code from <b>vicx@muse.ai</b>. It expires in 30 minutes.</p>
             <input placeholder="6-digit code" inputMode="numeric" maxLength="6" value={code} onChange={e=>setCode(e.target.value)}/>
             <button style={{width:'100%'}} onClick={verify}>Verify code</button>
-            <button style={{width:'100%',marginTop:8}} onClick={async()=>{try{const d=await post('/api/resend-code',{pending_token:token});setMsg(d.message)}catch(err){setMsg(err.message)}}}>Resend code</button></div>}
+            <button style={{width:'100%',marginTop:8}} onClick={async()=>{try{const d=await post('/api/resend-code',{pending_token:token});setMsg(d.message)}catch(err){setMsg(err.message)}}}>Resend code (one at a time)</button></div>}
           {step===3&&<div><label className="steps">Picture proving you subscribed (PNG/JPG/WebP, max 5 MB)</label>
             <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setProof(e.target.files[0])}/>
             {proof&&<img src={URL.createObjectURL(proof)} style={{maxWidth:'100%',borderRadius:14}}/>}

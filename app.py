@@ -113,6 +113,30 @@ def db():
     for col,typ in (("ip_hash","TEXT"),("claimed_at","REAL")):
         if col not in vcols:
             c.execute(f"ALTER TABLE verification_outbox ADD COLUMN {col} {typ}")
+    c.execute('''CREATE TABLE IF NOT EXISTS verification_guard(
+      key TEXT PRIMARY KEY, kind TEXT, strikes INTEGER DEFAULT 0,
+      cooldown_until REAL, locked_until REAL, last_send_at REAL,
+      last_attempt_at REAL, updated_at REAL)''')
+    # Existing repeat offenders: >=3 codes queued in 24h for one email
+    # (or >=5 from one IP) start locked for 24h from their last code.
+    # Generic rule, no account named. Verify still works with the code
+    # already emailed; only asking for MORE codes is locked.
+    _now=time.time()
+    for _em,_last in c.execute(
+        "SELECT lower(email),MAX(created_at) FROM verification_outbox "
+        "WHERE created_at>? GROUP BY lower(email) HAVING COUNT(*)>=3",(_now-86400,)):
+        c.execute("INSERT OR IGNORE INTO verification_guard"
+                  "(key,kind,strikes,cooldown_until,locked_until,last_send_at,updated_at) "
+                  "VALUES(?,?,?,?,?,?,?)",
+                  ("email:"+_em,"email",2,_last+86400,_last+86400,_last,_now))
+    for _ip,_last in c.execute(
+        "SELECT ip_hash,MAX(created_at) FROM verification_outbox "
+        "WHERE created_at>? AND ip_hash IS NOT NULL "
+        "GROUP BY ip_hash HAVING COUNT(*)>=5",(_now-86400,)):
+        c.execute("INSERT OR IGNORE INTO verification_guard"
+                  "(key,kind,strikes,cooldown_until,locked_until,last_send_at,updated_at) "
+                  "VALUES(?,?,?,?,?,?,?)",
+                  ("ip:"+_ip,"ip",3,_last+86400,_last+86400,_last,_now))
     # Anti-abuse dedupe: only the LATEST pending code per email may be sent.
     c.execute('''UPDATE verification_outbox SET status='superseded'
       WHERE status IN ('pending_send','sending') AND id NOT IN
@@ -157,26 +181,107 @@ def pw_ok(pw, stored):
 def email_configured():
     return True  # personal-send mode: atlas emails from vicx@muse.ai (Muse Mail)
 
-CODE_COOLDOWN_SEC = int(os.environ.get("VICX_CODE_COOLDOWN_SEC", "300"))   # 5 min
-CODE_MAX_PER_DAY = int(os.environ.get("VICX_CODE_MAX_PER_DAY", "3"))        # per email + per IP
+CODE_COOLDOWN_SEC = int(os.environ.get("VICX_CODE_COOLDOWN_SEC", "1800"))  # 30 min after a send
+CODE_LOCK_SEC = int(os.environ.get("VICX_CODE_LOCK_SEC", "86400"))          # 24h spam lock
+CODE_LOCK_STRIKES = int(os.environ.get("VICX_CODE_LOCK_STRIKES", "2"))      # blocked asks -> lock
+CODE_MAX_PER_DAY = int(os.environ.get("VICX_CODE_MAX_PER_DAY", "3"))        # sends/24h per email
+CODE_IP_SENDS_PER_HOUR = int(os.environ.get("VICX_CODE_IP_SENDS_PER_HOUR", "5"))
+CODE_TTL_SEC = int(os.environ.get("VICX_CODE_TTL_SEC", "1800"))             # code valid 30 min
+
+def _fmt_wait(sec):
+    sec=max(1,int(sec))
+    if sec>=3600: return f"{sec//3600}h {(sec%3600)//60}m"
+    if sec>=60: return f"{(sec+59)//60} min"
+    return f"{sec}s"
+
+def code_block_message(retry, level):
+    if level=="locked":
+        return ("Too many code requests \u2014 your code was already sent. "
+                "Check your email \U0001f4e7 (and the spam folder). "
+                f"Locked \u2014 try again in {_fmt_wait(retry)}.")
+    return ("Code already sent \u2014 check your email \U0001f4e7 "
+            "(and the spam folder). "
+            f"Try again in {_fmt_wait(retry)}.")
+
+def _guard_row(c, key, kind, now):
+    c.execute("INSERT OR IGNORE INTO verification_guard(key,kind,updated_at) VALUES(?,?,?)",
+              (key, kind, now))
+    return c.execute("SELECT * FROM verification_guard WHERE key=?", (key,)).fetchone()
+
+def code_attempt(c, email, ip_hash, now=None):
+    """One code per signup, auto-sent once by the sender loop. Asking again
+    during the 30-min cooldown = strike; CODE_LOCK_STRIKES strikes = 24h
+    lock for that email (and IP at a higher threshold). Blocked asks never
+    queue a new code and never invalidate the code already emailed.
+    Returns (ok, retry_after_sec, level) level in ok|cooldown|locked|daily."""
+    now = now or time.time(); email=(email or "").lower()
+    keys=[("email:"+email,"email")]
+    if ip_hash: keys.append(("ip:"+ip_hash,"ip"))
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        rows={k:_guard_row(c,k,kind,now) for k,kind in keys}
+        # daily send cap backstop (email)
+        sent=c.execute("SELECT created_at FROM verification_outbox WHERE lower(email)=? "
+                       "AND created_at>? ORDER BY created_at",(email,now-86400)).fetchall()
+        if len(sent)>=CODE_MAX_PER_DAY:
+            retry=int(sent[0]["created_at"]+86400-now)+1
+            c.execute("UPDATE verification_guard SET locked_until=MAX(COALESCE(locked_until,0),?),"
+                      "cooldown_until=MAX(COALESCE(cooldown_until,0),?),last_attempt_at=?,updated_at=? "
+                      "WHERE key=?",(now+retry,now+retry,now,now,keys[0][0]))
+            c.commit(); return False,retry,"locked"
+        blocked=None
+        for key,kind in keys:
+            r=rows[key]
+            if r["locked_until"] and r["locked_until"]>now:
+                blocked=(key,kind,int(r["locked_until"]-now)+1,"locked"); break
+            if r["cooldown_until"] and r["cooldown_until"]>now:
+                blocked=(key,kind,int(r["cooldown_until"]-now)+1,"cooldown"); break
+        if blocked:
+            key,kind,retry,level=blocked
+            strikes=(rows[key]["strikes"] or 0)+1
+            need=CODE_LOCK_STRIKES if kind=="email" else CODE_LOCK_STRIKES+1
+            if level!="locked" and strikes>=need:
+                retry=CODE_LOCK_SEC; level="locked"
+                c.execute("UPDATE verification_guard SET strikes=?,locked_until=?,"
+                          "cooldown_until=?,last_attempt_at=?,updated_at=? WHERE key=?",
+                          (strikes,now+CODE_LOCK_SEC,now+CODE_LOCK_SEC,now,now,key))
+            else:
+                c.execute("UPDATE verification_guard SET strikes=?,last_attempt_at=?,"
+                          "updated_at=? WHERE key=?",(strikes,now,now,key))
+            # mirror a strike on the email key too when IP blocked the ask
+            if kind=="ip":
+                ek=keys[0][0]; es=(rows[ek]["strikes"] or 0)+1
+                c.execute("UPDATE verification_guard SET strikes=?,last_attempt_at=?,"
+                          "updated_at=? WHERE key=?",(es,now,now,ek))
+            c.commit(); return False,retry,level
+        c.commit(); return True,0,"ok"
+    except Exception:
+        c.rollback(); raise
+
+def code_mark_sent(c, email, ip_hash, now=None):
+    """After a code is queued: 30-min email cooldown, strikes reset.
+    IP only cools down after many sends/hour (shared IPs stay usable)."""
+    now=now or time.time(); email=(email or "").lower()
+    c.execute("BEGIN IMMEDIATE")
+    _guard_row(c,"email:"+email,"email",now)
+    c.execute("UPDATE verification_guard SET strikes=0,cooldown_until=?,"
+              "last_send_at=?,last_attempt_at=?,updated_at=? WHERE key=?",
+              (now+CODE_COOLDOWN_SEC,now,now,now,"email:"+email))
+    if ip_hash:
+        _guard_row(c,"ip:"+ip_hash,"ip",now)
+        n=c.execute("SELECT COUNT(*) n FROM verification_outbox WHERE ip_hash=? "
+                    "AND created_at>?",(ip_hash,now-3600)).fetchone()["n"]
+        cd=now+CODE_COOLDOWN_SEC if n>=CODE_IP_SENDS_PER_HOUR else None
+        c.execute("UPDATE verification_guard SET strikes=0,"
+                  "cooldown_until=COALESCE(?,cooldown_until),last_send_at=?,"
+                  "last_attempt_at=?,updated_at=? WHERE key=?",
+                  (cd,now,now,now,"ip:"+ip_hash))
+    c.commit()
 
 def code_send_allowed(c, email, ip_hash, now=None):
-    """Anti-abuse: 5-min cooldown + max 3 codes/rolling-24h per email and
-    per IP. Counts every queued code (superseded ones were still sends
-    waiting to happen). Returns (ok, retry_after_sec)."""
-    now = now or time.time(); email = (email or "").lower()
-    last = c.execute("SELECT MAX(created_at) t FROM verification_outbox WHERE lower(email)=?",
-                     (email,)).fetchone()["t"]
-    if last and now - last < CODE_COOLDOWN_SEC:
-        return False, int(CODE_COOLDOWN_SEC - (now - last)) + 1
-    for col, val in (("lower(email)", email), ("ip_hash", ip_hash)):
-        if not val: continue
-        rows = c.execute(f"SELECT created_at FROM verification_outbox WHERE {col}=? "
-                         "AND created_at>? ORDER BY created_at",
-                         (val, now - 86400)).fetchall()
-        if len(rows) >= CODE_MAX_PER_DAY:
-            return False, int(rows[0]["created_at"] + 86400 - now) + 1
-    return True, 0
+    """Back-compat wrapper (check only, records the attempt)."""
+    ok,retry,_level=code_attempt(c,email,ip_hash,now)
+    return ok,retry
 
 def queue_verification(user_id, username, email, code, ip_hash=None):
     """Queue code for atlas to personally send via Muse Mail. Never auto-sent
@@ -189,14 +294,14 @@ def queue_verification(user_id, username, email, code, ip_hash=None):
               "WHERE status IN ('pending_send','sending') AND (user_id=? OR lower(email)=?)",
               (user_id, email.lower()))
     cur = c.execute("INSERT INTO verification_outbox(user_id,username,email,code,status,created_at,expires_at,ip_hash) VALUES(?,?,?,?,?,?,?,?)",
-                    (user_id, username, email, code, "pending_send", now, now + 900, ip_hash))
+                    (user_id, username, email, code, "pending_send", now, now + CODE_TTL_SEC, ip_hash))
     c.commit()
     entry = {"id": cur.lastrowid, "user_id": user_id, "username": username, "email": email,
-             "code": code, "status": "pending_send", "created_at": now, "expires_at": now + 900,
+             "code": code, "status": "pending_send", "created_at": now, "expires_at": now + CODE_TTL_SEC,
              "from": "vicx@muse.ai",
              "email_subject": "Your VicX verification code",
              "email_text": f"Hi {username}, your VicX verification code is {code}. "
-                           "It expires in 15 minutes. Enter it on VicX, then upload your "
+                           "It expires in 30 minutes. Enter it on VicX, then upload your "
                            "subscription-proof picture — the owner personally approves every account. — atlas"}
     with open(DATA / "verification_outbox.jsonl", "a") as f:
         f.write(json.dumps(entry) + "\n")
@@ -1075,40 +1180,47 @@ class H(BaseHTTPRequestHandler):
         except Exception: return self.send_json({"error": "bad json"}, 400)
         if p == "/api/signup":
             if not rate_ok(ip, "signup", 10): return self.send_json({"error": "too many signups, wait a bit"}, 429)
+            if str(d.get("website", "")).strip():
+                return self.send_json({"error": "slow down \u2014 try again in a bit"}, 429)
+            try: _age=float(d.get("form_age_ms") or 0)
+            except Exception: _age=0
+            if 0 < _age < 1200:
+                return self.send_json({"error": "slow down \u2014 take a breath and try again"}, 429)
             username, email, pw = d.get("username", "").strip(), d.get("email", "").strip().lower(), d.get("password", "")
             if not re.fullmatch(r"[A-Za-z0-9_]{3,24}", username): return self.send_json({"error": "username: 3-24 letters/numbers/_"}, 400)
             if not re.fullmatch(r"[^@\s]+@gmail\.com", email): return self.send_json({"error": "use a Gmail address"}, 400)
             if len(pw) < 8: return self.send_json({"error": "password at least 8 characters"}, 400)
-            ok_code, retry = code_send_allowed(c, email, h(ip))
+            ok_code, retry, level = code_attempt(c, email, h(ip))
             if not ok_code:
-                return self.send_json({"error": "verification code limit reached — "
-                    f"try again in {max(1, retry//60)} min", "retry_after": retry}, 429)
+                return self.send_json({"error": code_block_message(retry, level),
+                    "retry_after": retry, "cooldown_level": level}, 429)
             if c.execute("SELECT 1 FROM users WHERE username=? OR email=?", (username, email)).fetchone():
                 return self.send_json({"error": "username or Gmail already has an account"}, 409)
             same_ip = c.execute("SELECT COUNT(*) n FROM users WHERE ip_hash=?", (h(ip),)).fetchone()["n"]
             code = f"{secrets.randbelow(900000)+100000:06d}"; token = secrets.token_urlsafe(32)
             cur = c.execute("INSERT INTO users(username,email,pw_hash,status,ip_hash,code_hash,code_expires,pending_token_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (username, email, pw_hash(pw), "unverified", h(ip), h(code), time.time()+900, h(token), time.time())); c.commit()
+                (username, email, pw_hash(pw), "unverified", h(ip), h(code), time.time()+CODE_TTL_SEC, h(token), time.time())); c.commit()
             outbox_id = queue_verification(cur.lastrowid, username, email, code, ip_hash=h(ip))
+            code_mark_sent(c, email, h(ip))
             return self.send_json({"ok": True, "pending_token": token, "delivery": "pending_personal_send",
                 "outbox_id": outbox_id, "same_ip_accounts": same_ip,
                 "message": "atlas will personally email your code from vicx@muse.ai. "
-                           "It expires in 15 minutes — check your Gmail, then enter it here."})
+                           "It expires in 30 minutes — check your Gmail, then enter it here."})
         if p == "/api/resend-code":
             if not rate_ok(ip, "resend", 5): return self.send_json({"error": "too many resends, wait a bit"}, 429)
             usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(d.get("pending_token", "")),)).fetchone()
             if not usr or usr["status"] != "unverified":
                 return self.send_json({"error": "no unverified signup for this session"}, 401)
-            ok_code, retry = code_send_allowed(c, usr["email"], h(ip))
+            ok_code, retry, level = code_attempt(c, usr["email"], h(ip))
             if not ok_code:
-                return self.send_json({"error": "one code at a time — wait "
-                    f"{max(1, retry//60)} min before asking for another "
-                    f"(max {CODE_MAX_PER_DAY} codes per day)", "retry_after": retry}, 429)
+                return self.send_json({"error": code_block_message(retry, level),
+                    "retry_after": retry, "cooldown_level": level}, 429)
             code = f"{secrets.randbelow(900000)+100000:06d}"
-            c.execute("UPDATE users SET code_hash=?,code_expires=? WHERE id=?", (h(code), time.time()+900, usr["id"])); c.commit()
+            c.execute("UPDATE users SET code_hash=?,code_expires=? WHERE id=?", (h(code), time.time()+CODE_TTL_SEC, usr["id"])); c.commit()
             outbox_id = queue_verification(usr["id"], usr["username"], usr["email"], code, ip_hash=h(ip))
+            code_mark_sent(c, usr["email"], h(ip))
             return self.send_json({"ok": True, "outbox_id": outbox_id,
-                "message": "New code queued — atlas will personally email it from vicx@muse.ai. It expires in 15 minutes."})
+                "message": "New code queued — atlas will personally email it from vicx@muse.ai. It expires in 30 minutes."})
         if p in ("/api/verify", "/api/proof"):
             if not rate_ok(ip, "verify", 15): return self.send_json({"error": "too many tries, wait a bit"}, 429)
             usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(d.get("pending_token", "")),)).fetchone()

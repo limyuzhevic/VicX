@@ -256,15 +256,24 @@ Colab has no delete API).
   GPU vs CPU jobs, work.ink unlocks today/total (logged in
   `unlock_events` on every successful verify), AI messages, imports,
   top users, 14-day bar chart, backend-address status.
-- **One code per signup**: a new code supersedes any older pending one
-  for that account/email in the same transaction; existing duplicates
-  are deduped to the latest. Resend cooldown 5 min
-  (`VICX_CODE_COOLDOWN_SEC`), max 3 codes per rolling 24h per email
-  and per IP (`VICX_CODE_MAX_PER_DAY`), enforced on signup + resend.
-  The sender claims atomically (`pending_send -> sending` in
+- **One code per signup, auto-sent once**: a new code supersedes any
+  older pending one for that account/email in the same transaction;
+  existing duplicates are deduped to the latest. The code is valid
+  30 min. Asking again during the 30-min cooldown
+  (`VICX_CODE_COOLDOWN_SEC`) gets "Code already sent — check your
+  email 📧 (and the spam folder)"; asking again while cooling down
+  (2 blocked asks, `VICX_CODE_LOCK_STRIKES`) locks that email for
+  24h (`VICX_CODE_LOCK_SEC`), max 3 sends per rolling 24h per email
+  (`VICX_CODE_MAX_PER_DAY`), IP guard at a higher threshold so shared
+  IPs stay usable. Blocked asks queue nothing and never invalidate
+  the code already emailed. Repeat offenders already in the DB
+  (>=3 codes/24h for one email) start locked. Signup also has a
+  honeypot field + too-fast-form timing check. The sender claims
+  atomically (`pending_send -> sending` in
   `tools/check_verification_outbox.py`; `mark_verification_sent.py`
   only transitions pending/claimed), so two sender runs cannot email
-  the same code twice. Tests: `tests/test_analytics_abuse.py`.
+  the same code twice. Tests: `tests/test_analytics_abuse.py`,
+  `tests/test_verification_spam.py`.
 
 ## Stable backend address
 

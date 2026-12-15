@@ -9,7 +9,7 @@ Anti-duplicate: only the LATEST pending code per email is claimable
 runs can never email the same code twice. Send each claimed entry
 with Muse Mail, then run tools/mark_verification_sent.py <id>.
 A claim older than 10 minutes is released back to pending_send.
-Codes expire 15 min after signup. --all lists without claiming."""
+Codes expire 30 min after signup. --all lists without claiming."""
 import json, os, sqlite3, sys, time
 from pathlib import Path
 
@@ -48,7 +48,7 @@ for r in rows:
     r["from"] = "vicx@muse.ai"
     r["email_subject"] = "Your VicX verification code"
     r["email_text"] = (f"Hi {r['username']}, your VicX verification code is {r['code']}. "
-                       "It expires in 15 minutes. Enter it on VicX, then upload your "
+                       "It expires in 30 minutes. Enter it on VicX, then upload your "
                        "subscription-proof picture \u2014 the owner personally approves every account. \u2014 atlas")
     r["expires_in_sec"] = max(0, int(r["expires_at"] - now))
 print(json.dumps(rows, indent=2))
