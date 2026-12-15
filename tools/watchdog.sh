@@ -1,11 +1,19 @@
 #!/bin/bash
 # VicX watchdog: keeps backend + tunnel running in the background,
 # no chat needs to be open. Auto-restarts either on crash.
-# Tunnel URL changes on tunnel restart: run_tunnel.sh rewrites
-# deploy-vercel/vercel.json, but pushing that to GitHub/Vercel still
-# needs the owner's approval card — it cannot auto-deploy.
+# Tunnel: ngrok (stable free dev domain) if an authtoken is saved in
+# Admin settings AND the ngrok binary exists; else Tunnelmole free
+# (URL changes on restart — run_tunnel.sh rewrites deploy-vercel/
+# vercel.json locally, but pushing that still needs owner approval).
+# The watchdog detects tunnel-address changes + live-site mismatch and
+# flags data/NEEDS_REDEPLOY.txt + logs it; it cannot auto-deploy.
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$APP/data"; mkdir -p "$DATA"
+# single instance
+if [ -f "$DATA/watchdog.pid" ] && kill -0 "$(cat "$DATA/watchdog.pid")" 2>/dev/null \
+   && [ "$(cat "$DATA/watchdog.pid")" != "$$" ]; then
+  echo "watchdog already running (pid $(cat "$DATA/watchdog.pid"))"; exit 0
+fi
 echo $$ > "$DATA/watchdog.pid"
 log(){ echo "$(date -Is) $*" >> "$DATA/watchdog.log"; }
 backend_ok(){ curl -s -m 4 http://127.0.0.1:8765/api/health | grep -q '"ok": true'; }
@@ -13,6 +21,23 @@ tunnel_ok(){
   local url; url=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
   [ -n "$url" ] && curl -s -m 8 "$url/api/health" | grep -q '"ok": true'
 }
+live_ok(){ curl -s -m 8 "${VICX_LIVE_URL:-https://vicx-pi.vercel.app}/api/health" | grep -q '"ok": true'; }
+ngrok_ready(){
+  python3 -c "
+import json,pathlib,sys
+try: sys.exit(0 if json.loads(pathlib.Path('$DATA/secrets.json').read_text()).get('ngrok_authtoken') else 1)
+except Exception: sys.exit(1)" 2>/dev/null \
+  && { [ -x "$HOME/workspace/tools/ngrok" ] || command -v ngrok >/dev/null; }
+}
+start_tunnel(){
+  if ngrok_ready; then
+    log "starting ngrok stable tunnel"
+    (cd "$APP" && nohup tools/run_ngrok.sh >> "$DATA/tunnel.log" 2>&1 &)
+  else
+    (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 &)
+  fi
+}
+LAST_URL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
 while true; do
   if ! backend_ok; then
     log "backend down, restarting"
@@ -24,15 +49,32 @@ while true; do
   if backend_ok && ! tunnel_ok; then
     # give a fresh tunnel a grace period before killing it
     if [ -f "$DATA/tunnel-url.txt" ] && [ $(( $(date +%s) - $(stat -c %Y "$DATA/tunnel-url.txt") )) -gt 60 ]; then
-      log "tunnel down, restarting (URL will change; vercel.json auto-updated locally, push needs owner approval)"
-      pkill -f run_tunnel.sh 2>/dev/null; pkill -f tunnelmole 2>/dev/null; sleep 2
-      (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 &)
-      sleep 12
+      log "tunnel down, restarting"
+      pkill -f run_tunnel.sh 2>/dev/null; pkill -f run_ngrok.sh 2>/dev/null
+      pkill -f tunnelmole 2>/dev/null; sleep 2
+      start_tunnel; sleep 12
       tunnel_ok && log "tunnel recovered: $(cat $DATA/tunnel-url.txt)" || log "tunnel still down"
     elif [ ! -f "$DATA/tunnel-url.txt" ]; then
-      (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 &)
-      sleep 12
+      start_tunnel; sleep 12
     fi
+  fi
+  # tunnel address change detection + live-site self-check
+  CUR_URL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
+  if [ -n "$CUR_URL" ] && [ "$CUR_URL" != "$LAST_URL" ]; then
+    log "TUNNEL ADDRESS CHANGED: $LAST_URL -> $CUR_URL (vercel.json updated locally; push needed to redeploy)"
+    echo "{\"old\":\"$LAST_URL\",\"new\":\"$CUR_URL\",\"at\":\"$(date -Is)\"}" > "$DATA/tunnel-changed.json"
+    LAST_URL="$CUR_URL"
+  fi
+  if backend_ok && tunnel_ok; then
+    if live_ok; then
+      [ -f "$DATA/NEEDS_REDEPLOY.txt" ] && { rm -f "$DATA/NEEDS_REDEPLOY.txt"; log "live site healthy again"; }
+    else
+      if [ ! -f "$DATA/NEEDS_REDEPLOY.txt" ]; then
+        log "LIVE SITE DOWN but backend+tunnel ok — deployed rewrite is stale, push vercel.json to redeploy"
+        echo "Live site cannot reach backend. Tunnel: $CUR_URL. Push deploy-vercel/vercel.json (owner approval) to redeploy. $(date -Is)" > "$DATA/NEEDS_REDEPLOY.txt"
+      fi
+    fi
+    "$APP/tools/health_check.sh" >/dev/null 2>&1
   fi
   sleep 20
 done

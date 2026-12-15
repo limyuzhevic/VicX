@@ -596,6 +596,9 @@ function Admin(){
   const [apps,setApps]=useState(null);
   const [sec,setSec]=useState(null),[form,setForm]=useState({}),[secMsg,setSecMsg]=useState('');
   const [users,setUsers]=useState([]),[actions,setActions]=useState([]);
+  const [an,setAn]=useState(null);
+  async function loadAnalytics(){try{const d=await api('/api/admin/analytics');setAn(d.analytics);}catch(e){}}
+  useEffect(()=>{if(apps)loadAnalytics();},[apps]);
   async function loadUsers(){try{const d=await api('/api/admin/users');setUsers(d.users);
     const a=await api('/api/admin/actions');setActions(a.actions);}catch(e){}}
   useEffect(()=>{if(apps)loadUsers();},[apps]);
@@ -609,6 +612,33 @@ function Admin(){
   return <section className="admin"><h1 style={{textAlign:'left'}}>Admin</h1>
     <p className="sub" style={{textAlign:'left'}}>Pending applications: check Gmail + subscription picture, then approve. Login stays locked until you approve.</p>
     {!apps&&<p className="steps">Admin is server-sided: log in with the owner account on the main page, then open Admin from inside your account.</p>}
+    {apps&&an&&<div className="appcard"><h2>📊 Analytics</h2>
+      <div className="steps">Live from the dataset · today = Asia/Seoul · updated {new Date(an.generated_at*1000).toLocaleTimeString()} <button className="alt" onClick={loadAnalytics}>↻ Refresh</button></div>
+      {[['👥 Users',an.users.total,'approved '+an.users.approved+' · pending '+an.users.pending+' · banned '+an.users.banned],
+        ['🆕 Signups today',an.users.signups_today,'7 days: '+an.users.signups_7d+' · active 7d: '+an.users.active_7d],
+        ['🎬 Videos today',an.videos.today,'total '+an.videos.total+' · done '+an.videos.done+' · failed '+an.videos.failed],
+        ['⏳ Render queue',an.videos.queue_length,'GPU jobs '+an.videos.gpu_jobs+' · CPU fallback '+an.videos.cpu_jobs],
+        ['🔑 work.ink unlocks today',an.unlocks.today,'total '+an.unlocks.total+' · unlocked now '+an.unlocks.currently_unlocked],
+        ['🤖 AI messages',an.activity.ai_messages,'today '+an.activity.ai_messages_today+' · chats '+an.activity.chats],
+        ['⬇ Imports',an.activity.imports,'today '+an.activity.imports_today+' · items downloaded '+an.activity.import_items_downloaded+' · pending '+an.activity.import_items_pending],
+        ['📥 Waiting on you',an.users.pending_applications,'pending applications · '+an.users.pending_verification_emails+' verification emails to send']
+      ].map(([label,val,sub])=><div key={label} style={{display:'inline-block',verticalAlign:'top',width:'47%',margin:'6px 1%',padding:'12px',borderRadius:16,background:'rgba(127,127,127,.12)'}}>
+        <div className="steps">{label}</div><div style={{fontSize:30,fontWeight:800}}>{val}</div><div className="steps">{sub}</div></div>)}
+      <h3>Last 14 days</h3>
+      <div className="steps">🟩 signups · 🟦 videos · 🟪 work.ink unlocks · 🟧 AI messages</div>
+      {an.last_14_days.map(d=>{const mx=Math.max(1,...an.last_14_days.map(x=>Math.max(x.signups,x.videos,x.unlocks,x.ai_messages)));
+        return <div key={d.date} style={{display:'flex',alignItems:'center',gap:6,margin:'3px 0'}}>
+          <span className="steps" style={{width:42}}>{d.date}</span>
+          {[['#22c55e',d.signups],['#38bdf8',d.videos],['#a855f7',d.unlocks],['#f97316',d.ai_messages]].map(([col,v],i)=>
+            <span key={i} title={String(v)} style={{height:10,borderRadius:5,background:col,width:Math.max(v?6:2,v/mx*90)}}/>)}
+          <span className="steps">{d.signups}/{d.videos}/{d.unlocks}/{d.ai_messages}</span></div>;})}
+      <h3>Top users</h3>
+      {an.top_users.map(u=><div key={u.username} className="steps">@{u.username} — 🎬 {u.videos} videos ({u.videos_done} done) · 💬 {u.messages} · ⬇ {u.imports} imports · 🔑 {u.unlocks} unlocks</div>)}
+      <h3>Backend address</h3>
+      <div className="steps">Tunnel: {an.system.tunnel_url||'—'}<br/>Vercel points at: {an.system.deployed_backend_url||'—'}<br/>
+      {an.system.needs_redeploy?<b>⚠️ Tunnel changed — vercel.json updated locally, push needed to redeploy.</b>:<b>✅ Live site points at the running backend.</b>}
+      <br/>{an.system.stable_backend?'ngrok authtoken saved — stable dev domain mode.':'Not stable yet: free tunnel URL changes on restart. Add a free ngrok authtoken below for a stable address.'}</div>
+    </div>}
     {apps&&apps.map(a=><div key={a.id} className="appcard"><b>@{a.username}</b> · {a.email} · <b>{a.status}</b>
       {a.has_proof&&<img src={API_BASE+`/api/admin/proof/${a.id}`}/>}
       {a.status==='pending'&&<div className="row"><button className="green" onClick={()=>decide(a.id,'approve')}>✅ Approve</button>
@@ -642,19 +672,22 @@ function Admin(){
         work.ink link: <b>{sec.workink_configured?'✅ configured':'❌ not set'}</b> ·
         work.ink API key: <b>{sec.workink_api_key_configured?'✅ configured':'— optional'}</b> ·
         Kilo Code AI: <b>{sec.kilo_api_key_configured?'✅ key saved':'free no-key mode'}</b> ({sec.kilo_model}) ·
+        ngrok stable address: <b>{sec.ngrok_authtoken_configured?'✅ authtoken saved':'❌ not set'}</b> ·
         owner bypass: <b>{sec.owner_bypass?'ON':'OFF'}</b></p>}
       <label className="steps" style={{fontSize:15}}><b>🤖 Kilo Code API key</b> — powers the VicX AI chat (legacy gateway api.kilo.ai/api/gateway, model <b>kilo-auto/free</b>). Paste your key here and press Save keys. Leave blank to keep free no-key mode.</label>
       <input type="password" placeholder="Paste Kilo Code API key here" onChange={e=>setForm({...form,kilo_api_key:e.target.value})}/>
       <label className="steps">Kilo model (default kilo-auto/free)</label>
       <input placeholder="kilo-auto/free" defaultValue={sec?sec.kilo_model:''} onChange={e=>setForm({...form,kilo_model:e.target.value})}/>
-      <label className="steps">Roblox Open Cloud API key (legacy-asset:manage, from create.roblox.com/dashboard/credentials)</label>
-      <input type="password" placeholder="Paste Open Cloud key" onChange={e=>setForm({...form,roblox_open_cloud_api_key:e.target.value})}/>
+      <label className="steps" style={{fontSize:15}}><b>🧱 Roblox Open Cloud API key</b> — powers Import item downloads (needs <b>legacy-asset:manage</b>, from create.roblox.com/dashboard/credentials). Paste your key here and press Save keys, then Test Open Cloud.</label>
+      <input type="password" placeholder="Paste Open Cloud API key here" onChange={e=>setForm({...form,roblox_open_cloud_api_key:e.target.value})}/>
       <label className="steps">work.ink key-system link (destination = VicX unlock page with ?hash={'{TOKEN}'})</label>
       <input placeholder="https://work.ink/…" defaultValue={sec?sec.workink_link_url:''} onChange={e=>setForm({...form,workink_link_url:e.target.value})}/>
       <label className="steps">work.ink link ID (optional, checks keys are for your link)</label>
       <input placeholder="link id" defaultValue={sec?sec.workink_link_id:''} onChange={e=>setForm({...form,workink_link_id:e.target.value})}/>
       <label className="steps">work.ink API key (optional)</label>
       <input type="password" placeholder="Paste work.ink API key" onChange={e=>setForm({...form,workink_api_key:e.target.value})}/>
+      <label className="steps"><b>🌐 ngrok authtoken (stable backend address)</b> — free account at ngrok.com, copy your authtoken, paste here, Save keys. Your free dev domain never changes, so the site survives restarts.</label>
+      <input type="password" placeholder="Paste ngrok authtoken here" onChange={e=>setForm({...form,ngrok_authtoken:e.target.value})}/>
       <label className="steps">Bypass usernames (skip the 24h key, comma separated)</label>
       <input placeholder="your VicX username" defaultValue={sec?sec.owner_usernames.join(','):''} onChange={e=>setForm({...form,owner_usernames:e.target.value.split(',')})}/>
       <label className="steps"><input type="checkbox" style={{width:'auto'}} defaultChecked={sec?sec.owner_bypass:true} onChange={e=>setForm({...form,owner_bypass:e.target.checked})}/> Bypass the 24h key for the accounts above</label>

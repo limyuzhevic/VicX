@@ -247,3 +247,46 @@ queued/rendering jobs are cancelled, local job dirs and notebook files
 removed, Kaggle kernels deleted, and Colab Drive notebooks queued in
 `notebook_deletions` for the operator (`tools/check_notebook_deletions.py`,
 Colab has no delete API).
+
+## Admin analytics + verification anti-abuse (2026-12-16)
+
+- **Analytics** (`GET /api/admin/analytics`, owner session only, shown at
+  the top of Admin): users total/approved/pending/banned, signups
+  today/7d (Asia/Seoul), videos today/total/done/failed, queue length,
+  GPU vs CPU jobs, work.ink unlocks today/total (logged in
+  `unlock_events` on every successful verify), AI messages, imports,
+  top users, 14-day bar chart, backend-address status.
+- **One code per signup**: a new code supersedes any older pending one
+  for that account/email in the same transaction; existing duplicates
+  are deduped to the latest. Resend cooldown 5 min
+  (`VICX_CODE_COOLDOWN_SEC`), max 3 codes per rolling 24h per email
+  and per IP (`VICX_CODE_MAX_PER_DAY`), enforced on signup + resend.
+  The sender claims atomically (`pending_send -> sending` in
+  `tools/check_verification_outbox.py`; `mark_verification_sent.py`
+  only transitions pending/claimed), so two sender runs cannot email
+  the same code twice. Tests: `tests/test_analytics_abuse.py`.
+
+## Stable backend address
+
+Current free Tunnelmole URL changes on tunnel restart. The watchdog
+now detects address changes, self-checks local/tunnel/live health
+(`tools/health_check.sh` -> `data/health-status.json`), and flags
+`data/NEEDS_REDEPLOY.txt` when the live site points at a stale
+tunnel — but pushing `vercel.json` still needs owner approval, so
+this is **not** fully stable yet.
+
+Truly stable free route: **ngrok free dev domain** (assigned to the
+account, never changes; limits 20k requests/mo + 1GB/mo, browser
+warning page for direct visits — API rewrites unaffected). Owner
+action: create a free account at ngrok.com, copy the authtoken,
+paste it in Admin -> Settings -> ngrok authtoken, Save. Then
+`tools/run_ngrok.sh` (watchdog prefers it automatically) serves the
+backend on the static domain; one final `vercel.json` push, then
+restarts no longer break the site. Note: ngrok binary download was
+proxy-blocked (403) on this VM when checked 2026-12-16, so the
+binary may need another install route; the script exits honestly
+if it is missing. Alternatives evaluated: Cloudflare named tunnel
+(free but needs your own domain on Cloudflare DNS), Tunnelmole
+reserved subdomain (paid, ~$9.99/mo), Vercel serverless migration
+(would move dataset/secrets off this computer and break the
+Colab/Kaggle operator + personal-email loops — not done).

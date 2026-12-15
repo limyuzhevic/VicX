@@ -33,7 +33,7 @@ def pw(p):
     return f"pbkdf2$240000${s.hex()}${d.hex()}"
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
                     "0000000a49444154789c6360000000020001e221bc330000000049454e44ae426082")
-GETS = ["/api/admin/users", "/api/admin/actions", "/api/admin/secrets",
+GETS = ["/api/admin/users", "/api/admin/actions", "/api/admin/secrets", "/api/admin/analytics",
         "/api/admin/applications", "/api/admin/proof/1", "/api/admin/anything"]
 POSTS = ["/api/admin/login", "/api/admin/applications/1/approve",
          "/api/admin/applications/1/reject"] + \

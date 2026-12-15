@@ -107,6 +107,23 @@ def db():
       detail TEXT, created_at REAL)''')
     c.execute('''CREATE TABLE IF NOT EXISTS admin_actions(id INTEGER PRIMARY KEY,
       action TEXT, target_user_id INTEGER, target_username TEXT, detail TEXT, created_at REAL)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS unlock_events(id INTEGER PRIMARY KEY,
+      user_id INTEGER, created_at REAL, unlock_until REAL)''')
+    vcols=[r[1] for r in c.execute("PRAGMA table_info(verification_outbox)")]
+    for col,typ in (("ip_hash","TEXT"),("claimed_at","REAL")):
+        if col not in vcols:
+            c.execute(f"ALTER TABLE verification_outbox ADD COLUMN {col} {typ}")
+    # Anti-abuse dedupe: only the LATEST pending code per email may be sent.
+    c.execute('''UPDATE verification_outbox SET status='superseded'
+      WHERE status IN ('pending_send','sending') AND id NOT IN
+        (SELECT MAX(id) FROM verification_outbox
+          WHERE status IN ('pending_send','sending') GROUP BY lower(email))''')
+    # Backfill once: a user with a stored work.ink key hash + unlock_until
+    # unlocked at (unlock_until - 24h). Only when no event exists yet.
+    c.execute('''INSERT INTO unlock_events(user_id,created_at,unlock_until)
+      SELECT id, unlock_until-86400, unlock_until FROM users
+      WHERE workink_key_hash IS NOT NULL AND unlock_until IS NOT NULL
+        AND id NOT IN (SELECT user_id FROM unlock_events)''')
     cols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
     for col in ("video_path","kaggle_slug","kaggle_status","backend","backend_message",
                 "colab_notebook_path","colab_status","character_name","character_json"):
@@ -140,11 +157,40 @@ def pw_ok(pw, stored):
 def email_configured():
     return True  # personal-send mode: atlas emails from vicx@muse.ai (Muse Mail)
 
-def queue_verification(user_id, username, email, code):
-    """Queue code for atlas to personally send via Muse Mail. Never auto-sent here."""
+CODE_COOLDOWN_SEC = int(os.environ.get("VICX_CODE_COOLDOWN_SEC", "300"))   # 5 min
+CODE_MAX_PER_DAY = int(os.environ.get("VICX_CODE_MAX_PER_DAY", "3"))        # per email + per IP
+
+def code_send_allowed(c, email, ip_hash, now=None):
+    """Anti-abuse: 5-min cooldown + max 3 codes/rolling-24h per email and
+    per IP. Counts every queued code (superseded ones were still sends
+    waiting to happen). Returns (ok, retry_after_sec)."""
+    now = now or time.time(); email = (email or "").lower()
+    last = c.execute("SELECT MAX(created_at) t FROM verification_outbox WHERE lower(email)=?",
+                     (email,)).fetchone()["t"]
+    if last and now - last < CODE_COOLDOWN_SEC:
+        return False, int(CODE_COOLDOWN_SEC - (now - last)) + 1
+    for col, val in (("lower(email)", email), ("ip_hash", ip_hash)):
+        if not val: continue
+        rows = c.execute(f"SELECT created_at FROM verification_outbox WHERE {col}=? "
+                         "AND created_at>? ORDER BY created_at",
+                         (val, now - 86400)).fetchall()
+        if len(rows) >= CODE_MAX_PER_DAY:
+            return False, int(rows[0]["created_at"] + 86400 - now) + 1
+    return True, 0
+
+def queue_verification(user_id, username, email, code, ip_hash=None):
+    """Queue code for atlas to personally send via Muse Mail. Never auto-sent
+    here. ONE pending code per account/email: any older pending/claimed
+    entry is superseded in the same transaction, so the sender can never
+    email two codes for one signup."""
     c = db(); now = time.time()
-    cur = c.execute("INSERT INTO verification_outbox(user_id,username,email,code,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",
-                    (user_id, username, email, code, "pending_send", now, now + 900)); c.commit()
+    c.execute("BEGIN IMMEDIATE")
+    c.execute("UPDATE verification_outbox SET status='superseded' "
+              "WHERE status IN ('pending_send','sending') AND (user_id=? OR lower(email)=?)",
+              (user_id, email.lower()))
+    cur = c.execute("INSERT INTO verification_outbox(user_id,username,email,code,status,created_at,expires_at,ip_hash) VALUES(?,?,?,?,?,?,?,?)",
+                    (user_id, username, email, code, "pending_send", now, now + 900, ip_hash))
+    c.commit()
     entry = {"id": cur.lastrowid, "user_id": user_id, "username": username, "email": email,
              "code": code, "status": "pending_send", "created_at": now, "expires_at": now + 900,
              "from": "vicx@muse.ai",
@@ -516,6 +562,109 @@ def usage_of(c, usr):
             "total_videos": total, "videos_done": done,
             "ai_messages": ai, "my_messages": mine}
 
+# ---------- admin analytics (owner-only, live from DB) ----------
+def analytics(c):
+    """All numbers computed server-side from SQLite at request time.
+    'Today' = Asia/Seoul calendar day. No emails/secrets in the output
+    except usernames in top_users (admin-only endpoint anyway)."""
+    from datetime import datetime, timedelta
+    try:
+        from zoneinfo import ZoneInfo; tz = ZoneInfo("Asia/Seoul")
+    except Exception:
+        tz = None
+    now = time.time()
+    today0 = datetime.now(tz).replace(hour=0, minute=0, second=0,
+                                      microsecond=0).timestamp()
+    def n(sql, args=()):
+        return c.execute(sql, args).fetchone()["n"]
+    users = {
+        "total": n("SELECT COUNT(*) n FROM users"),
+        "approved": n("SELECT COUNT(*) n FROM users WHERE status='approved'"),
+        "pending": n("SELECT COUNT(*) n FROM users WHERE status='pending'"),
+        "verified_waiting_proof": n("SELECT COUNT(*) n FROM users WHERE status='verified'"),
+        "banned": n("SELECT COUNT(*) n FROM users WHERE banned=1"),
+        "timed_out": n("SELECT COUNT(*) n FROM users WHERE timeout_until>?", (now,)),
+        "priority": n("SELECT COUNT(*) n FROM users WHERE priority=1 AND is_owner=0"),
+        "signups_today": n("SELECT COUNT(*) n FROM users WHERE created_at>=?", (today0,)),
+        "signups_7d": n("SELECT COUNT(*) n FROM users WHERE created_at>=?", (now - 7*86400,)),
+        "active_7d": n("SELECT COUNT(*) n FROM users WHERE last_login>=?", (now - 7*86400,)),
+        "pending_applications": n("SELECT COUNT(*) n FROM applications WHERE status='pending'"),
+        "pending_verification_emails": n(
+            "SELECT COUNT(*) n FROM verification_outbox WHERE status='pending_send'"),
+    }
+    queue_statuses = ("queued_colab_gpu", "rendering_colab_gpu", "queued", "running")
+    videos = {
+        "today": n("SELECT COUNT(*) n FROM render_jobs WHERE created_at>=?", (today0,)),
+        "total": n("SELECT COUNT(*) n FROM render_jobs"),
+        "done": n("SELECT COUNT(*) n FROM render_jobs WHERE status='done'"),
+        "failed": n("SELECT COUNT(*) n FROM render_jobs WHERE status='failed'"),
+        "queue_length": n("SELECT COUNT(*) n FROM render_jobs WHERE status IN (%s)"
+                          % ",".join("?"*len(queue_statuses)), queue_statuses),
+        "gpu_jobs": n("SELECT COUNT(*) n FROM render_jobs WHERE backend='colab_gpu'"),
+        "cpu_jobs": n("SELECT COUNT(*) n FROM render_jobs WHERE backend='cpu_fallback'"),
+        "by_engine": {r["engine"] or "?": r["n"] for r in c.execute(
+            "SELECT engine,COUNT(*) n FROM render_jobs GROUP BY engine")},
+        "by_status": {r["status"] or "?": r["n"] for r in c.execute(
+            "SELECT status,COUNT(*) n FROM render_jobs GROUP BY status")},
+    }
+    unlocks = {
+        "today": n("SELECT COUNT(*) n FROM unlock_events WHERE created_at>=?", (today0,)),
+        "total": n("SELECT COUNT(*) n FROM unlock_events"),
+        "currently_unlocked": n(
+            "SELECT COUNT(*) n FROM users WHERE unlock_until>? AND is_owner=0", (now,)),
+    }
+    activity = {
+        "ai_messages": n("SELECT COUNT(*) n FROM messages WHERE role='assistant'"),
+        "ai_messages_today": n("SELECT COUNT(*) n FROM messages WHERE role='assistant' AND created_at>=?", (today0,)),
+        "user_messages": n("SELECT COUNT(*) n FROM messages WHERE role='user'"),
+        "chats": n("SELECT COUNT(*) n FROM chats"),
+        "imports": n("SELECT COUNT(*) n FROM imported_characters"),
+        "imports_today": n("SELECT COUNT(*) n FROM imported_characters WHERE created_at>=?", (today0,)),
+        "import_items_downloaded": n("SELECT COALESCE(SUM(items_downloaded),0) n FROM imported_characters"),
+        "import_items_pending": n("SELECT COALESCE(SUM(items_pending),0) n FROM imported_characters"),
+    }
+    top_users = [dict(r) for r in c.execute(
+        """SELECT u.username,
+             (SELECT COUNT(*) FROM render_jobs j WHERE j.user_id=u.id) videos,
+             (SELECT COUNT(*) FROM render_jobs j WHERE j.user_id=u.id AND j.status='done') videos_done,
+             (SELECT COUNT(*) FROM messages m JOIN chats ch ON ch.id=m.chat_id
+               WHERE ch.user_id=u.id AND m.role='user') messages,
+             (SELECT COUNT(*) FROM imported_characters ic WHERE ic.user_id=u.id) imports,
+             (SELECT COUNT(*) FROM unlock_events ue WHERE ue.user_id=u.id) unlocks
+           FROM users u ORDER BY videos DESC, messages DESC LIMIT 10""")]
+    # last 14 KST days, simple bar-chart series
+    days = []
+    base = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    for i in range(13, -1, -1):
+        d0 = (base - timedelta(days=i)).timestamp(); d1 = d0 + 86400
+        days.append({
+            "date": (base - timedelta(days=i)).strftime("%m-%d"),
+            "signups": n("SELECT COUNT(*) n FROM users WHERE created_at>=? AND created_at<?", (d0, d1)),
+            "videos": n("SELECT COUNT(*) n FROM render_jobs WHERE created_at>=? AND created_at<?", (d0, d1)),
+            "unlocks": n("SELECT COUNT(*) n FROM unlock_events WHERE created_at>=? AND created_at<?", (d0, d1)),
+            "ai_messages": n("SELECT COUNT(*) n FROM messages WHERE role='assistant' AND created_at>=? AND created_at<?", (d0, d1)),
+        })
+    # backend address status (admin-only): is the deployed rewrite pointing
+    # at the tunnel that is actually running?
+    tunnel_url = ""
+    try: tunnel_url = (DATA / "tunnel-url.txt").read_text().strip()
+    except Exception: pass
+    deployed = ""
+    try:
+        vj = json.loads((ROOT / "deploy-vercel/vercel.json").read_text())
+        for r in vj.get("rewrites", []):
+            if r.get("source", "").startswith("/api"):
+                deployed = r.get("destination", "").split("/api/")[0]
+    except Exception: pass
+    system = {"tunnel_url": tunnel_url, "deployed_backend_url": deployed,
+              "backend_address_match": bool(tunnel_url) and tunnel_url == deployed,
+              "needs_redeploy": bool(tunnel_url) and tunnel_url != deployed,
+              "stable_backend": bool(features.load_secrets().get("ngrok_authtoken")),
+              "render_backend": os.environ.get("VICX_RENDER_BACKEND", "colab")}
+    return {"generated_at": now, "timezone": "Asia/Seoul", "users": users,
+            "videos": videos, "unlocks": unlocks, "activity": activity,
+            "top_users": top_users, "last_14_days": days, "system": system}
+
 # ---------- daily video limit (server-side, rolling 24h) ----------
 def video_quota(c, usr):
     """5 videos per rolling 24h for normal+priority users; owner exempt.
@@ -790,6 +939,9 @@ class H(BaseHTTPRequestHandler):
                 (SELECT COUNT(*) FROM imported_characters ic WHERE ic.user_id=u.id) characters_count
                 FROM users u ORDER BY u.is_owner DESC, u.id''').fetchall()
             return self.send_json({"users": [dict(r) for r in rows]})
+        if p == "/api/admin/analytics":
+            if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            return self.send_json({"analytics": analytics(c)})
         if p == "/api/admin/actions":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             rows = c.execute("SELECT * FROM admin_actions ORDER BY id DESC LIMIT 100").fetchall()
@@ -927,13 +1079,17 @@ class H(BaseHTTPRequestHandler):
             if not re.fullmatch(r"[A-Za-z0-9_]{3,24}", username): return self.send_json({"error": "username: 3-24 letters/numbers/_"}, 400)
             if not re.fullmatch(r"[^@\s]+@gmail\.com", email): return self.send_json({"error": "use a Gmail address"}, 400)
             if len(pw) < 8: return self.send_json({"error": "password at least 8 characters"}, 400)
+            ok_code, retry = code_send_allowed(c, email, h(ip))
+            if not ok_code:
+                return self.send_json({"error": "verification code limit reached — "
+                    f"try again in {max(1, retry//60)} min", "retry_after": retry}, 429)
             if c.execute("SELECT 1 FROM users WHERE username=? OR email=?", (username, email)).fetchone():
                 return self.send_json({"error": "username or Gmail already has an account"}, 409)
             same_ip = c.execute("SELECT COUNT(*) n FROM users WHERE ip_hash=?", (h(ip),)).fetchone()["n"]
             code = f"{secrets.randbelow(900000)+100000:06d}"; token = secrets.token_urlsafe(32)
             cur = c.execute("INSERT INTO users(username,email,pw_hash,status,ip_hash,code_hash,code_expires,pending_token_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 (username, email, pw_hash(pw), "unverified", h(ip), h(code), time.time()+900, h(token), time.time())); c.commit()
-            outbox_id = queue_verification(cur.lastrowid, username, email, code)
+            outbox_id = queue_verification(cur.lastrowid, username, email, code, ip_hash=h(ip))
             return self.send_json({"ok": True, "pending_token": token, "delivery": "pending_personal_send",
                 "outbox_id": outbox_id, "same_ip_accounts": same_ip,
                 "message": "atlas will personally email your code from vicx@muse.ai. "
@@ -943,9 +1099,14 @@ class H(BaseHTTPRequestHandler):
             usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(d.get("pending_token", "")),)).fetchone()
             if not usr or usr["status"] != "unverified":
                 return self.send_json({"error": "no unverified signup for this session"}, 401)
+            ok_code, retry = code_send_allowed(c, usr["email"], h(ip))
+            if not ok_code:
+                return self.send_json({"error": "one code at a time — wait "
+                    f"{max(1, retry//60)} min before asking for another "
+                    f"(max {CODE_MAX_PER_DAY} codes per day)", "retry_after": retry}, 429)
             code = f"{secrets.randbelow(900000)+100000:06d}"
             c.execute("UPDATE users SET code_hash=?,code_expires=? WHERE id=?", (h(code), time.time()+900, usr["id"])); c.commit()
-            outbox_id = queue_verification(usr["id"], usr["username"], usr["email"], code)
+            outbox_id = queue_verification(usr["id"], usr["username"], usr["email"], code, ip_hash=h(ip))
             return self.send_json({"ok": True, "outbox_id": outbox_id,
                 "message": "New code queued — atlas will personally email it from vicx@muse.ai. It expires in 15 minutes."})
         if p in ("/api/verify", "/api/proof"):
@@ -1057,7 +1218,9 @@ class H(BaseHTTPRequestHandler):
             ok, info = features.verify_workink_token(token, client_ip=ip)
             if not ok: return self.send_json({"error": info}, 400)
             until = time.time() + 24*3600
-            c.execute("UPDATE users SET unlock_until=?,workink_key_hash=? WHERE id=?", (until, h(token), usr["id"])); c.commit()
+            c.execute("UPDATE users SET unlock_until=?,workink_key_hash=? WHERE id=?", (until, h(token), usr["id"]))
+            c.execute("INSERT INTO unlock_events(user_id,created_at,unlock_until) VALUES(?,?,?)",
+                      (usr["id"], time.time(), until)); c.commit()
             usr = c.execute("SELECT * FROM users WHERE id=?", (usr["id"],)).fetchone()
             return self.send_json({"ok": True, "unlock": features.unlock_state(usr, is_admin=self.is_admin()),
                 "message": "Unlocked for 24 hours 🎉"})

@@ -12,13 +12,15 @@ ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
 
 SECRET_FIELDS = ("roblox_open_cloud_api_key", "workink_api_key",
-                 "workink_link_url", "workink_link_id", "kilo_api_key", "kilo_model")
+                 "workink_link_url", "workink_link_id", "kilo_api_key", "kilo_model",
+                 "ngrok_authtoken")
 ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_API_KEY"),
            "workink_api_key": ("WORKINK_API_KEY",),
            "workink_link_url": ("WORKINK_LINK_URL",),
            "workink_link_id": ("WORKINK_LINK_ID",),
            "kilo_api_key": ("KILO_API_KEY",),
-           "kilo_model": ("KILO_MODEL",)}
+           "kilo_model": ("KILO_MODEL",),
+           "ngrok_authtoken": ("NGROK_AUTHTOKEN",)}
 
 def _secrets_path(): return DATA / "secrets.json"
 
@@ -68,6 +70,7 @@ def secrets_status():
             "kilo_api_key_configured": bool(cfg.get("kilo_api_key")),
             "kilo_model": cfg.get("kilo_model") or "kilo-auto/free",
             "kilo_ai": os.environ.get("VICX_AI", "1") != "0",
+            "ngrok_authtoken_configured": bool(cfg.get("ngrok_authtoken")),
             "owner_bypass": bool(cfg.get("owner_bypass", True)),
             "owner_usernames": cfg.get("owner_usernames") or []}
 
