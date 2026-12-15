@@ -64,6 +64,34 @@ input,textarea{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,25
 @media(max-width:760px){.card,.appcard,.videocard,.side,.top,.sendrow{backdrop-filter:blur(15px) saturate(155%);-webkit-backdrop-filter:blur(15px) saturate(155%)}.tryrow button,.engineswitch,.bubble.bot{backdrop-filter:blur(12px) saturate(150%);-webkit-backdrop-filter:blur(12px) saturate(150%)}}
 @media(prefers-reduced-transparency:reduce){.card,.appcard,.videocard,.side,.top,.sendrow,.tryrow button,.engineswitch,.bubble.bot{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
 
+
+/* ===== AI activity: thinking / thought / commands ===== */
+.activity{max-width:780px;margin:10px auto;border-radius:20px;overflow:hidden;
+ background:linear-gradient(135deg,rgba(255,255,255,.12),rgba(255,255,255,.04) 45%,rgba(56,189,248,.07));
+ border:1px solid var(--edge);box-shadow:var(--spec);backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%)}
+.acthead{width:100%;display:flex;align-items:center;gap:9px;background:transparent;color:#fff;
+ padding:11px 15px;font-size:13.5px;font-weight:700;text-align:left;border-radius:0}
+.acthead:hover{transform:none;background:rgba(255,255,255,.05)}
+.acthead .chev{margin-left:auto;color:#a3a3a3;font-size:12px}
+.acthead .elapsed{color:#7dd3fc;font-variant-numeric:tabular-nums;font-weight:600}
+.thinkdots{display:inline-flex;gap:3px}.thinkdots i{width:6px;height:6px;border-radius:50%;background:#38bdf8;animation:thinkpulse 1.1s infinite}
+.thinkdots i:nth-child(2){animation-delay:.18s}.thinkdots i:nth-child(3){animation-delay:.36s}
+@keyframes thinkpulse{0%,100%{opacity:.25;transform:translateY(0)}50%{opacity:1;transform:translateY(-3px)}}
+.actbody{padding:2px 15px 13px}
+.thought{background:rgba(56,189,248,.08);border:1px solid rgba(125,211,252,.22);border-radius:14px;
+ padding:10px 12px;margin:4px 0 10px;color:#dbeafe;font-size:13.5px;line-height:1.55;white-space:pre-wrap}
+.thought b{display:block;color:#7dd3fc;font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
+.cmdlog{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;
+ background:rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.10);border-radius:14px;padding:9px 12px;overflow-x:auto}
+.cmdline{display:flex;gap:8px;align-items:baseline;padding:2.5px 0;color:#d4d4d4;white-space:nowrap}
+.cmdline .st{flex:none;width:15px;text-align:center}
+.cmdline .tm{flex:none;color:#737373;font-size:11px}
+.cmdline .dt{color:#8a8a8a;overflow:hidden;text-overflow:ellipsis}
+.spin{display:inline-block;width:11px;height:11px;border:2px solid rgba(125,211,252,.3);border-top-color:#38bdf8;border-radius:50%;animation:actspin .7s linear infinite;vertical-align:-1px}
+@keyframes actspin{to{transform:rotate(360deg)}}
+@media(max-width:760px){.activity{backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%)}.cmdline{white-space:normal}.cmdline .dt{white-space:normal}}
+@media(prefers-reduced-transparency:reduce){.activity{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
+
 /* ===== Fixed app shell: page never scrolls, chat does + modern sidebar ===== */
 html,body,#root{height:100%}
 body{overscroll-behavior:none}
@@ -164,7 +192,7 @@ function Auth({onLogin}){
       ? <form onSubmit={login}><input placeholder="Username or Gmail" value={id} onChange={e=>setId(e.target.value)} required/>
           <input type="password" placeholder="Password" value={pw} onChange={e=>setPw(e.target.value)} required/>
           <button style={{width:'100%'}}>Log in</button></form>
-      : <div><p className="steps"><b>1</b> Create account → <b>2</b> Verify Gmail code → <b>3</b> Subscription-proof picture → <b>4</b> Owner personally approves → login unlocks.</p>
+      : <div><p className="steps"><b>1</b> Create account → <b>2</b> Verify Gmail code → <b>3</b> Subscription-proof picture → <b>4</b> Approval check → login unlocks.</p>
           {step===1&&<form onSubmit={signup}><input placeholder="Username" value={user} onChange={e=>setUser(e.target.value)} required/>
             <input placeholder="Your Gmail" type="email" value={email} onChange={e=>setEmail(e.target.value)} required/>
             <input type="password" placeholder="Password (8+ characters)" value={pw} onChange={e=>setPw(e.target.value)} required/>
@@ -176,10 +204,9 @@ function Auth({onLogin}){
           {step===3&&<div><label className="steps">Picture proving you subscribed (PNG/JPG/WebP, max 5 MB)</label>
             <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setProof(e.target.files[0])}/>
             {proof&&<img src={URL.createObjectURL(proof)} style={{maxWidth:'100%',borderRadius:14}}/>}
-            <button style={{width:'100%'}} onClick={upload}>Send application for owner approval</button></div>}
+            <button style={{width:'100%'}} onClick={upload}>Send application for approval</button></div>}
         </div>}
     {msg&&<div className="msg">{msg}</div>}
-    <p className="steps" style={{textAlign:'center'}}>Owner? <a href="/admin">Admin approval page</a></p>
   </div></section>;
 }
 
@@ -220,10 +247,41 @@ function Locked({unlock,onUnlocked}){
         <p className="steps">Do the work.ink steps, copy your key, paste it here. One key = 24 hours unlocked.</p>
         <input placeholder="Paste your work.ink key" value={key} onChange={e=>setKey(e.target.value)}/>
         <button style={{width:'100%'}} onClick={verify}>Unlock VicX for 24 hours</button></div>
-      : <div className="msg">work.ink is not set up yet — the owner needs to add the key-system link in Admin settings. No fake unlocks here.</div>}
+      : <div className="msg">work.ink is not set up yet. No fake unlocks here.</div>}
     {msg&&<div className="msg">{msg}</div>}
     <button className="alt" style={{width:'100%',marginTop:10}} onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button>
   </div></section>;
+}
+
+function ActivityPanel({events,busy,elapsed}){
+  const [open,setOpen]=useState(true);
+  useEffect(()=>{if(busy)setOpen(true);},[busy]);
+  if(!events||!events.length)return null;
+  const latestRun=[...events].reverse().find(e=>e.run_id&&!e.run_id.startsWith('job-'));
+  const runEvents=latestRun?events.filter(e=>e.run_id===latestRun.run_id||(e.id>latestRun.id)):events.slice(-20);
+  const thought=[...runEvents].reverse().find(e=>e.kind==='thought');
+  const cmds=runEvents.filter(e=>e.kind==='command');
+  const lastCmd=cmds[cmds.length-1];
+  const active=busy||(lastCmd&&lastCmd.status==='running');
+  const fmt=ts=>new Date(ts*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  return <div className="activity">
+    <button className="acthead" onClick={()=>setOpen(!open)} aria-expanded={open}>
+      {active?<span className="thinkdots"><i/><i/><i/></span>:<span>✦</span>}
+      <span>{busy?'Thinking…':active?'AI is working…':'AI activity'}</span>
+      {busy&&<span className="elapsed">{elapsed}s</span>}
+      {!busy&&lastCmd&&<span style={{color:'#a3a3a3',fontWeight:500,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{lastCmd.title}</span>}
+      <span className="chev">{open?'▾':'▸'}</span>
+    </button>
+    {open&&<div className="actbody">
+      {thought&&<div className="thought"><b>{thought.title}</b>{thought.detail}</div>}
+      {cmds.length>0&&<div className="cmdlog">{cmds.map(e=><div key={e.id} className="cmdline">
+        <span className="st">{e.status==='running'&&active?<span className="spin"/>:e.status==='error'?'✕':'✓'}</span>
+        <span className="tm">{fmt(e.created_at)}</span>
+        <span>$ {e.title}</span>
+        {e.detail&&<span className="dt">— {e.detail}</span>}
+      </div>)}</div>}
+    </div>}
+  </div>;
 }
 
 function ChatApp({me,unlock}){
@@ -231,6 +289,7 @@ function ChatApp({me,unlock}){
   const [engines,setEngines]=useState([]),[rules,setRules]=useState([]),[engine,setEngine]=useState('vic');
   const [prompt,setPrompt]=useState(''),[jobs,setJobs]=useState([]),[side,setSide]=useState(false),[busy,setBusy]=useState(false),[showMenu,setShowMenu]=useState(false);
   const [quota,setQuota]=useState(null);
+  const [activity,setActivity]=useState([]),[elapsed,setElapsed]=useState(0);
   const [suggestions,setSuggestions]=useState(['Give me video ideas','A funny Christmas rule','A school rule gone wrong','Surprise me with a rule']);
   const suggestSeq=useRef(0);
   const [chars,setChars]=useState([]),[charId,setCharId]=useState(null),[importLink,setImportLink]=useState(''),[showImport,setShowImport]=useState(false),[importMsg,setImportMsg]=useState('');
@@ -238,24 +297,29 @@ function ChatApp({me,unlock}){
   async function loadChats(openFirst){const d=await api('/api/chats');setChats(d.chats);
     if(openFirst&&d.chats.length&&!current)openChat(d.chats[0].id);}
   async function loadSuggestions(id){const seq=++suggestSeq.current;try{const d=await api(id?`/api/chats/${id}/suggestions`:'/api/suggestions');if(seq===suggestSeq.current&&d.suggestions&&d.suggestions.length)setSuggestions(d.suggestions);}catch(e){}}
-  async function openChat(id){setCurrent(id);setSide(false);const d=await api(`/api/chats/${id}/messages`);setMsgs(d.messages);loadJobs();loadSuggestions(id);}
+  async function loadActivity(id){try{const d=await api(`/api/chats/${id}/activity`);setActivity(d.events||[]);}catch(e){}}
+  async function openChat(id){setCurrent(id);setSide(false);const d=await api(`/api/chats/${id}/messages`);setMsgs(d.messages);loadJobs();loadSuggestions(id);loadActivity(id);}
   async function loadJobs(){try{const d=await api('/api/jobs');setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);}catch(e){}}
   async function loadChars(){try{const d=await api('/api/characters');setChars(d.characters);}catch(e){}}
   useEffect(()=>{loadChars();api('/api/engines').then(d=>{setEngines(d.engines);setRules(d.rules)});loadChats(true);loadJobs();loadSuggestions(null);},[]);
-  useEffect(()=>{if(msgsRef.current)msgsRef.current.scrollTop=1e9;},[msgs,jobs]);
+  useEffect(()=>{if(msgsRef.current)msgsRef.current.scrollTop=1e9;},[msgs,jobs,activity]);
   useEffect(()=>{if(!jobs.some(j=>['queued','running','queued_colab_gpu','rendering_colab_gpu','running_cpu'].includes(j.status)))return;
-    const t=setTimeout(()=>{loadJobs();if(current)api(`/api/chats/${current}/messages`).then(d=>setMsgs(d.messages));},3500);
+    const t=setTimeout(()=>{loadJobs();if(current){api(`/api/chats/${current}/messages`).then(d=>setMsgs(d.messages));loadActivity(current);}},3500);
     return ()=>clearTimeout(t);},[jobs]);
   async function newChat(){const d=await post('/api/chats',{engine});await loadChats();openChat(d.chat_id);}
   async function send(textArg,ruleArg){const text=(textArg!==undefined?textArg:prompt).trim();if(!text||busy)return;
-    setBusy(true);setPrompt('');
+    setBusy(true);setPrompt('');setElapsed(0);
+    const runId='run-'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+    const t0=Date.now();const tick=setInterval(()=>setElapsed(Math.round((Date.now()-t0)/1000)),250);
+    let poll=null;
     try{let id=current;if(!id){const d=await post('/api/chats',{engine});id=d.chat_id;setCurrent(id);}
-      setMsgs(m=>[...m,{role:'user',text},{role:'assistant',text:'…'}]);
-      const d=await post(`/api/chats/${id}/message`,{text,engine,rule:ruleArg||'',character_id:charId});
+      setMsgs(m=>[...m,{role:'user',text}]);
+      poll=setInterval(()=>loadActivity(id),700);loadActivity(id);
+      const d=await post(`/api/chats/${id}/message`,{text,engine,rule:ruleArg||'',character_id:charId,run_id:runId});
       if(d.video_quota)setQuota(d.video_quota);
       await openChat(id);loadJobs();
     }catch(e){alert(e.message);if(current)openChat(current);}
-    setBusy(false);}
+    if(poll)clearInterval(poll);clearInterval(tick);setBusy(false);}
   const chatJobs=jobs.filter(j=>j.chat_id===current);
   return <section className="app">
     <div className={'scrim'+(side?' on':'')} onClick={()=>setSide(false)}></div>
@@ -272,20 +336,20 @@ function ChatApp({me,unlock}){
         <button aria-label="Delete chat" onClick={async e=>{e.stopPropagation();if(confirm('Delete this chat?')){await post(`/api/chats/${c.id}/delete`);if(current===c.id){setCurrent(null);setMsgs([]);}loadChats();}}}>🗑</button>
         </span>
       </div>)}</div>
-      <div className="sidefoot"><span className="who">@{me.username}{me.is_owner?' 👑':me.priority?' ⚡':''}</span>
+      <div className="sidefoot"><span className="who">@{me.username}{me.priority?' ⚡':''}</span>
       <button className="logout" onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button></div>
     </aside>
     <div className="main">
       <div className="top"><button className="iconbtn" id="menuBtn" onClick={()=>setSide(!side)}>☰</button>
-        <img src={HERO}/><b>VicX</b><span className="quota">@{me.username}{me.is_owner?' 👑':me.priority?' ⚡':''}</span>
+        <img src={HERO}/><b>VicX</b><span className="quota">@{me.username}{me.priority?' ⚡':''}</span>
         <span className="sp"></span>
         <span className="quota">{unlock&&unlock.owner_bypass?'':unlock&&unlock.seconds_left>0?'🔓 '+Math.floor(unlock.seconds_left/3600)+'h left':''}
         {quota&&!quota.exempt?' 🎬 '+quota.remaining+'/'+quota.limit:''}</span>
         <button className="iconbtn" onClick={()=>setShowImport(!showImport)}>Import</button>
-        {(me.is_owner)&&<a href="/admin"><button className="iconbtn">Admin</button></a>}</div>
+</div>
       {showImport&&<div style={{padding:'13px 18px',borderBottom:'1px solid #1c1c1c',background:'#050505'}}>
         <b>Import your Roblox character</b>
-        <p className="steps">Paste your Roblox avatar/profile link (roblox.com/users/…/profile) or username. We fetch your avatar with the owner's Open Cloud API and save it to your account.</p>
+        <p className="steps">Paste your Roblox avatar/profile link (roblox.com/users/…/profile) or username. We fetch your avatar and save it to your account.</p>
         <div className="row"><input placeholder="https://www.roblox.com/users/123/profile or username" value={importLink} onChange={e=>setImportLink(e.target.value)}/>
         <button className="green" onClick={async()=>{setImportMsg('Importing…');try{const d=await post('/api/import',{link:importLink});setImportMsg(d.message);setCharId(d.character_id);loadChars();}catch(e){setImportMsg(e.message);}}}>Import</button></div>
         {importMsg&&<div className="msg">{importMsg}</div>}
@@ -300,6 +364,7 @@ function ChatApp({me,unlock}){
       </div>}
       <div className="msgs" ref={msgsRef}>
         {msgs.map((m,i)=><div key={i} className={'bubble '+(m.role==='user'?'me':'bot')}>{m.text}</div>)}
+        <ActivityPanel events={activity} busy={busy} elapsed={elapsed}/>
         {chatJobs.filter(j=>j.status!=='done').map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · {j.engine} · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}</div>)}
         {chatJobs.filter(j=>j.status==='done'&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
       </div>
@@ -337,10 +402,10 @@ function Admin(){
   async function load(){try{const d=await api('/api/admin/applications');setApps(d.applications);}catch(e){}}
   useEffect(load,[]);
   async function decide(id,what){try{await post(`/api/admin/applications/${id}/${what}`);load();loadUsers();}catch(e){alert(e.message);}}
-  return <section className="admin"><h1 style={{textAlign:'left'}}>VicX owner admin</h1>
+  return <section className="admin"><h1 style={{textAlign:'left'}}>Admin</h1>
     <p className="sub" style={{textAlign:'left'}}>Pending applications: check Gmail + subscription picture, then approve. Login stays locked until you approve.</p>
     {!apps&&<form onSubmit={async e=>{e.preventDefault();try{await post('/api/admin/login',{password:pw});load();}catch(err){alert(err.message);}}}>
-      <p className="steps">Tip: log in as <b>vic</b> on the main page first, then open /admin — no second password needed. Or use the admin password:</p><input type="password" placeholder="Admin password" value={pw} onChange={e=>setPw(e.target.value)}/><button>Admin log in</button></form>}
+      <p className="steps">Log in on the main page first, then return here. Or use the admin password:</p><input type="password" placeholder="Admin password" value={pw} onChange={e=>setPw(e.target.value)}/><button>Admin log in</button></form>}
     {apps&&apps.map(a=><div key={a.id} className="appcard"><b>@{a.username}</b> · {a.email} · <b>{a.status}</b>
       {a.has_proof&&<img src={API_BASE+`/api/admin/proof/${a.id}`}/>}
       {a.status==='pending'&&<div className="row"><button className="green" onClick={()=>decide(a.id,'approve')}>✅ Approve</button>
@@ -348,9 +413,9 @@ function Admin(){
     {apps&&!apps.length&&<p>No applications yet.</p>}
     {apps&&<div className="appcard"><h2>All users</h2>
       {users.map(u=><div key={u.id} style={{borderTop:'1px solid #222',padding:'10px 0'}}>
-        <b>@{u.username}</b>{u.is_owner?' 👑 owner':''}{u.priority&&!u.is_owner?' ⚡ priority':''} · {u.email} · <b>{u.status}</b>
+        <b>@{u.username}</b>{u.is_owner?' · main account':''}{u.priority&&!u.is_owner?' ⚡ priority':''} · {u.email} · <b>{u.status}</b>
         {u.banned?' · 🚫 banned':''}{u.timeout_until&&u.timeout_until*1000>Date.now()?' · ⏳ timed out':''}
-        <div className="steps">unlock: {u.is_owner?'always (owner)':u.unlock_until&&u.unlock_until*1000>Date.now()?new Date(u.unlock_until*1000).toLocaleString():'locked'} ·
+        <div className="steps">unlock: {u.is_owner?'always':u.unlock_until&&u.unlock_until*1000>Date.now()?new Date(u.unlock_until*1000).toLocaleString():'locked'} ·
           jobs: {u.jobs_count} · characters: {u.characters_count} · last login: {u.last_login?new Date(u.last_login*1000).toLocaleString():'never'}</div>
         {!u.is_owner&&<div className="row" style={{flexWrap:'wrap',marginTop:6}}>
           {u.banned?<button className="alt" onClick={()=>uact(u,'unban')}>Unban</button>
@@ -368,7 +433,7 @@ function Admin(){
       <h3>Admin actions log</h3>
       {actions.slice(0,20).map(a=><div key={a.id} className="steps">{new Date(a.created_at*1000).toLocaleString()} — {a.action} @{a.target_username} {a.detail}</div>)}
     </div>}
-    {apps&&<div className="appcard"><h2>Owner settings — API keys</h2><p className="steps"><b>Put your Kilo Code API key in the first box below, then Save keys.</b></p>
+    {apps&&<div className="appcard"><h2>Settings — API keys</h2><p className="steps"><b>Put your Kilo Code API key in the first box below, then Save keys.</b></p>
       <p className="steps">Saved only in data/secrets.json on this computer (chmod 600, never pushed, never shown back). Leave a field blank to keep the saved key, type CLEAR to remove it.</p>
       {sec&&<p className="steps">Open Cloud API: <b>{sec.roblox_open_cloud_configured?'✅ configured':'❌ not set'}</b> ·
         work.ink link: <b>{sec.workink_configured?'✅ configured':'❌ not set'}</b> ·
@@ -387,9 +452,9 @@ function Admin(){
       <input placeholder="link id" defaultValue={sec?sec.workink_link_id:''} onChange={e=>setForm({...form,workink_link_id:e.target.value})}/>
       <label className="steps">work.ink API key (optional)</label>
       <input type="password" placeholder="Paste work.ink API key" onChange={e=>setForm({...form,workink_api_key:e.target.value})}/>
-      <label className="steps">Owner usernames (bypass the 24h key, comma separated)</label>
+      <label className="steps">Bypass usernames (skip the 24h key, comma separated)</label>
       <input placeholder="your VicX username" defaultValue={sec?sec.owner_usernames.join(','):''} onChange={e=>setForm({...form,owner_usernames:e.target.value.split(',')})}/>
-      <label className="steps"><input type="checkbox" style={{width:'auto'}} defaultChecked={sec?sec.owner_bypass:true} onChange={e=>setForm({...form,owner_bypass:e.target.checked})}/> Owner/admin bypass (so you never lock yourself out)</label>
+      <label className="steps"><input type="checkbox" style={{width:'auto'}} defaultChecked={sec?sec.owner_bypass:true} onChange={e=>setForm({...form,owner_bypass:e.target.checked})}/> Bypass the 24h key for the accounts above</label>
       <div className="row" style={{marginTop:10}}>
         <button className="green" onClick={async()=>{const d=await post('/api/admin/secrets',form);setSec(d.secrets);setSecMsg('Saved securely ✓');}}>Save keys</button>
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-roblox');setSecMsg(d.message);}}>Test Open Cloud</button>

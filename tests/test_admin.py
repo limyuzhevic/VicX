@@ -111,11 +111,13 @@ try:
     # UI: /admin page + glass + sections present
     html = (ROOT / "public/index.html").read_text()
     for needle in ("Liquid Glass", "backdrop-filter:blur(20px)",
-                   "prefers-reduced-transparency", "VicX owner admin",
-                   "Pending applications", "✅ Approve", "All users",
-                   "Owner settings — API keys", "log in as <b>vic</b>"):
+                   "prefers-reduced-transparency", "Pending applications", "✅ Approve", "All users",
+                   "Settings — API keys"):
         assert needle in html, needle
     assert (ROOT / "deploy-vercel/index.html").read_text() == html
+    for banned in ("Admin approval page", "VicX owner admin", 'href="/admin"',
+                   "log in as <b>vic</b>"):
+        assert banned not in html, banned  # admin direct-URL only, not advertised
     print("liquid glass + admin UI present, deploy copy synced OK")
     print("ALL ADMIN TESTS PASSED")
 finally:

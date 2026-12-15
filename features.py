@@ -340,7 +340,22 @@ def _kilo_content(data):
         return "".join(str(x.get("text") or "") for x in c if isinstance(x, dict)).strip()
     return ""  # reasoning-only reply (content null) -> caller retries/falls back
 
-def kilo_chat(history, engine="vic"):
+def _kilo_reasoning(data):
+    """Visible reasoning text IF the provider returns it (never encrypted
+    blobs). Returns '' when the model exposes no reasoning."""
+    try:
+        msg = (data.get("choices") or [{}])[0].get("message") or {}
+    except Exception:
+        return ""
+    for k in ("reasoning", "reasoning_content", "thinking"):
+        v = msg.get(k)
+        if isinstance(v, str) and v.strip():
+            # strip any secret-looking tokens, cap length
+            s = re.sub(r"\b[A-Za-z0-9_\-]{40,}\b", "…", v.strip())
+            return re.sub(r"\s+", " ", s)[:900]
+    return ""
+
+def kilo_chat(history, engine="vic", on_event=None):
     """history: [{role:user|assistant, text}] oldest first. Returns (reply, info).
     Raises RuntimeError with a user-safe message on failure."""
     if os.environ.get("VICX_AI", "1") == "0":
@@ -360,6 +375,11 @@ def kilo_chat(history, engine="vic"):
     if cfg.get("kilo_api_key"):
         headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
     last = "AI did not answer"
+    started = time.time()
+    def emit(kind, title, detail="", status="done"):
+        if on_event:
+            try: on_event(kind, title, detail, status)
+            except Exception: pass
     for attempt in range(2):
         payload = {"model": model, "messages": msgs,
                    "max_tokens": 2000 if attempt == 0 else 3000,
@@ -370,23 +390,38 @@ def kilo_chat(history, engine="vic"):
         req = urllib.request.Request(
             kilo_base() + "/api/gateway/chat/completions",
             data=json.dumps(payload).encode(), headers=headers)
+        emit("command", f"POST api.kilo.ai/api/gateway/chat/completions",
+             f"model={model} · {len(msgs)} messages · max_tokens={payload['max_tokens']}"
+             + (" · retry" if attempt else ""), "running")
         try:
             with urllib.request.urlopen(req, timeout=75) as r:
                 data = json.loads(r.read().decode("utf8", "replace"))
         except urllib.error.HTTPError as e:
             last = ("AI is busy right now (rate limit) — try again in a minute"
                     if e.code == 429 else f"AI service refused the request (HTTP {e.code})")
+            emit("command", "Kilo request failed", last, "error")
             if e.code == 429 and attempt == 0:
                 time.sleep(2); continue
             raise RuntimeError(last)
         except Exception as e:
             last = f"Could not reach the AI ({type(e).__name__}) — try again"
+            emit("command", "Kilo request failed", last, "error")
             if attempt == 0: continue
             raise RuntimeError(last)
         reply = _kilo_content(data)
+        elapsed = round(time.time() - started, 1)
         if reply:
+            usage = data.get("usage") or {}
+            toks = usage.get("total_tokens") or usage.get("completion_tokens")
+            emit("command", "AI replied",
+                 f"model={data.get('model') or model} · {elapsed}s"
+                 + (f" · {toks} tokens" if toks else ""), "done")
             return reply[:6000], {"model": data.get("model") or model,
-                                   "key_configured": bool(cfg.get("kilo_api_key"))}
+                                   "key_configured": bool(cfg.get("kilo_api_key")),
+                                   "reasoning": _kilo_reasoning(data),
+                                   "usage": usage, "elapsed_sec": elapsed}
+        emit("command", "AI sent an empty reply — retrying with more room",
+             f"{elapsed}s", "error")
         last = "AI sent an empty reply — try again"
     raise RuntimeError(last)
 

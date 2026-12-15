@@ -90,6 +90,9 @@ def db():
                     ("timeout_reason","TEXT"),("priority","INTEGER DEFAULT 0"),
                     ("is_owner","INTEGER DEFAULT 0"),("last_login","REAL")):
         if col not in ucols: c.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
+    c.execute("""CREATE TABLE IF NOT EXISTS ai_activity(id INTEGER PRIMARY KEY,
+      chat_id INTEGER, user_id INTEGER, run_id TEXT, job_id INTEGER,
+      kind TEXT, status TEXT, title TEXT, detail TEXT, created_at REAL)""")
     c.execute('''CREATE TABLE IF NOT EXISTS admin_actions(id INTEGER PRIMARY KEY,
       action TEXT, target_user_id INTEGER, target_username TEXT, detail TEXT, created_at REAL)''')
     cols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
@@ -171,6 +174,40 @@ def admin_log(action, target=None, detail=""):
     c.execute("INSERT INTO admin_actions(action,target_user_id,target_username,detail,created_at) VALUES(?,?,?,?,?)",
               (action, target["id"] if target else None,
                target["username"] if target else None, str(detail)[:300], time.time())); c.commit()
+
+# ---------- AI activity (thinking / thought / commands, persisted) ----------
+def log_activity(chat_id, user_id, run_id, kind, title, detail="", status="done", job_id=None):
+    """Record one real server step. Never pass secrets/keys here."""
+    try:
+        detail = re.sub(r"\b[A-Za-z0-9_\-]{48,}\b", "…", str(detail or ""))[:600]
+        c = db()
+        cur = c.execute("INSERT INTO ai_activity(chat_id,user_id,run_id,job_id,kind,status,title,detail,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (chat_id, user_id, run_id, job_id, kind, status,
+                         str(title)[:200], detail, time.time())); c.commit()
+        return cur.lastrowid
+    except Exception:
+        return None
+
+def plan_summary(text, reply, action, wants_video):
+    """Honest visible plan when the model exposes no reasoning."""
+    low = (text or "").lower()
+    if action:
+        return (f"Script is ready (“{action['title']}”). Plan: check your daily "
+                f"quota, queue the cloud render on "
+                f"{'Vic Engine (Blender)' if action['engine']=='vic' else 'Vic Engine Light'}, "
+                "then post the finished video below this chat.")
+    if wants_video:
+        return ("You asked to make the video. Plan: find the ready script in "
+                "this chat, check quota/unlock, then queue the Colab GPU "
+                "cloud render — no script yet means no fake queue.")
+    if re.search(r"(?m)^\s*1[.)]\s", reply or "") and "idea" in low:
+        return ("Plan: invent 3 different town rules, each with a cast and a "
+                "funny hook, then let you pick a number before writing the script.")
+    if low.strip() in ("1","2","3") or "idea" in low and "pick" in low:
+        return ("Plan: take your picked idea and expand it into a 25–30s "
+                "script with scenes and dialogue — render only when you say so.")
+    return ("Plan: understand your message in context, answer as the VicX "
+            "story assistant, and only queue a render if you clearly ask.")
 
 def user_blocked(usr):
     """Return message if banned/timed out, else None. Owner never blocked."""
@@ -289,6 +326,10 @@ def run_job(job_id):
         def upd(status, stage, log="", out=None):
             c.execute("UPDATE render_jobs SET status=?,stage=?,log=log||?,output_path=COALESCE(?,output_path),updated_at=? WHERE id=?",
                       (status, stage, log, out, time.time(), job_id)); c.commit()
+            log_activity(job["chat_id"], job["user_id"], f"job-{job_id}", "command",
+                f"job #{job_id} → {status}", stage,
+                "error" if status == "failed" else "running" if status not in ("done",) else "done",
+                job_id=job_id)
         upd("running", "writing script")
         jdir = DATA / "jobs" / str(job_id); jdir.mkdir(parents=True, exist_ok=True)
         # AI jobs carry the real script: "TITLE: ...\nSCRIPT: ..." in prompt.
@@ -317,6 +358,11 @@ def run_job(job_id):
         if backend_pref == "colab" and os.environ.get("VICX_COLAB_RENDER", "1") != "0":
             import colab_render
             nb = colab_render.build_notebook(job_id, job["engine"], title, script, job["prompt"], jdir, character=character)
+            log_activity(job["chat_id"], job["user_id"], f"job-{job_id}", "command",
+                "Colab notebook generated", f"job #{job_id} · {job['engine']} · Cycles GPU (T4)", "done", job_id=job_id)
+            log_activity(job["chat_id"], job["user_id"], f"job-{job_id}", "command",
+                "Waiting for cloud operator to run notebook on Colab GPU",
+                "GPU full / long queue → CPU-cores fallback", "running", job_id=job_id)
             wait = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
             c.execute("""UPDATE render_jobs SET backend='colab_gpu', colab_notebook_path=?,
                          colab_status='queued', colab_queued_at=?,
@@ -666,8 +712,22 @@ class H(BaseHTTPRequestHandler):
             if self.locked(): return
             chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (m.group(1), usr["id"])).fetchone()
             if not chat: return self.send_json({"error": "no such chat"}, 404)
-            msgs = c.execute("SELECT role,text,created_at FROM messages WHERE chat_id=? ORDER BY id", (chat["id"],)).fetchall()
+            msgs = c.execute("SELECT id,role,text,created_at FROM messages WHERE chat_id=? ORDER BY id", (chat["id"],)).fetchall()
             return self.send_json({"chat": dict(chat), "messages": [dict(x) for x in msgs]})
+        m = re.match(r"/api/chats/(\d+)/activity", p)
+        if m:
+            usr = self.user()
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (m.group(1), usr["id"])).fetchone()
+            if not chat: return self.send_json({"error": "no such chat"}, 404)
+            q = parse_qs(u.query)
+            after = int(q.get("after", ["0"])[0] or 0)
+            rows = c.execute("SELECT id,run_id,job_id,kind,status,title,detail,created_at FROM ai_activity WHERE chat_id=? AND id>? ORDER BY id DESC LIMIT 200",
+                             (chat["id"], after)).fetchall()
+            events = [dict(r) for r in rows][::-1]
+            return self.send_json({"events": events,
+                                   "latest_id": events[-1]["id"] if events else after})
         if p == "/api/suggestions" or re.match(r"/api/chats/\d+/suggestions", p):
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
@@ -958,6 +1018,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if m.group(2) == "delete":
                 c.execute("DELETE FROM messages WHERE chat_id=?", (chat["id"],))
+                c.execute("DELETE FROM ai_activity WHERE chat_id=?", (chat["id"],))
                 c.execute("DELETE FROM chats WHERE id=?", (chat["id"],)); c.commit()
                 return self.send_json({"ok": True})
             if m.group(2) == "message" and not rate_ok(f"u{usr['id']}", "message", 60, 3600):
@@ -965,25 +1026,39 @@ class H(BaseHTTPRequestHandler):
             text = d.get("text", "").strip()[:2000]
             if not text: return self.send_json({"error": "empty message"}, 400)
             engine = d.get("engine") if d.get("engine") in ("vic", "light") else "vic"
+            run_id = re.sub(r"[^A-Za-z0-9\-]", "", str(d.get("run_id") or ""))[:40] or f"run-{int(time.time()*1000)}"
+            log_activity(chat["id"], usr["id"], run_id, "thinking", "Thinking…",
+                f"engine={'Vic Engine (Blender)' if engine=='vic' else 'Vic Engine Light'}", "running")
+            log_activity(chat["id"], usr["id"], run_id, "command", "Received your message",
+                f"{len(text.split())} words", "done")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "user", text, time.time()))
             c.execute("UPDATE chats SET engine=?,updated_at=? WHERE id=?", (engine, time.time(), chat["id"])); c.commit()
             title, script = RULES.get(d.get("rule", ""), (None, None))
             history = [dict(x) for x in c.execute(
                 "SELECT role,text FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 20",
                 (chat["id"],)).fetchall()][::-1]
-            ai, ai_model, action = False, None, None
+            ai, ai_model, action, ai_info = False, None, None, {}
+            log_activity(chat["id"], usr["id"], run_id, "command", "Loading chat context",
+                f"{len(history)} messages · ai_skill.md persona", "done")
             if script:
                 reply = f"Love it — “{title}”. Script ready: {script} Say \"make the video\" and I'll render it."
             elif not rate_ok(f"u{usr['id']}", "ai", 30, 3600):
+                log_activity(chat["id"], usr["id"], run_id, "command", "AI hourly limit hit", "30/hour per user", "error")
                 reply = "AI limit for this hour — wait a bit, then send again. Your idea is saved in this chat."
             else:
                 try:
-                    raw, info = features.kilo_chat(history, engine=engine)
-                    ai, ai_model = True, info.get("model")
+                    raw, info = features.kilo_chat(
+                        history, engine=engine,
+                        on_event=lambda kind, title, detail, status:
+                            log_activity(chat["id"], usr["id"], run_id, kind, title, detail, status))
+                    ai, ai_model, ai_info = True, info.get("model"), info
                     reply, action = features.parse_vicx_action(raw)
+                    log_activity(chat["id"], usr["id"], run_id, "command", "Parsing AI reply",
+                        "make_video action found" if action else "chat reply (no render action)", "done")
                     if not reply:
                         reply = "On it! 🎬" if action else "Hmm, say that again?"
                 except RuntimeError as e:
+                    log_activity(chat["id"], usr["id"], run_id, "command", "AI call failed", str(e), "error")
                     reply = (f"{e}. Your idea is saved — send again to retry, or say "
                              f"\"make the video\" and I'll render from your words.")
             # "make the video" = queue cloud render. Server guard: only when
@@ -994,17 +1069,30 @@ class H(BaseHTTPRequestHandler):
                 r"\b(make|create|render|generate|start)\b[^.]{0,40}\b(video|it|this)\b"
                 r"|\bmake the video\b|\brender it\b|\bgo ahead\b|\byes[, ]+(make|render)\b",
                 text, re.I))
+            thought = (ai_info.get("reasoning") or
+                       plan_summary(text, reply, action, wants_video))
+            log_activity(chat["id"], usr["id"], run_id, "thought",
+                "Thought / plan" + (" (from model reasoning)" if ai_info.get("reasoning") else ""),
+                thought, "done")
             if wants_video:
+                log_activity(chat["id"], usr["id"], run_id, "command",
+                    "Checking unlock + daily quota",
+                    "owner exempt" if quota["exempt"] else
+                    f"{quota['remaining']}/{quota['limit']} videos left today", "done")
                 if action:
                     title, script, engine = action["title"], action["script"], action["engine"]
                 elif not script:
                     found = last_ai_script(history, reply if ai else "")
                     if found: title, script = found
                 if not script:
+                    log_activity(chat["id"], usr["id"], run_id, "command",
+                        "No ready script — not queueing a render", "pick an idea first", "error")
                     reply += ("\n\nPick an idea first (or tell me your town rule) "
                               "and I'll write the script — then say \"make the video\" "
                               "and I'll render it in the cloud. 🎬")
                 elif not quota["exempt"] and quota["remaining"] <= 0:
+                    log_activity(chat["id"], usr["id"], run_id, "command",
+                        "Daily video limit reached", f"{DAILY_VIDEO_LIMIT}/day", "error")
                     reply += (f"\n\nDaily limit reached: {DAILY_VIDEO_LIMIT} videos per day — "
                               "your next slot opens within 24h of your oldest video today.")
                 else:
@@ -1019,6 +1107,10 @@ class H(BaseHTTPRequestHandler):
                          d.get("character_id") or None, character["name"] if character else None,
                          json.dumps(character) if character else None, time.time(), time.time())); c.commit()
                     job_id = cur.lastrowid
+                    log_activity(chat["id"], usr["id"], run_id, "command",
+                        f"Queueing cloud render job #{job_id}",
+                        f"{'Vic Engine (Blender)' if engine=='vic' else 'Vic Engine Light'} · Colab GPU"
+                        + (" · priority" if (usr["priority"] or usr["is_owner"]) else ""), "done", job_id=job_id)
                     enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
                     quota = video_quota(c, usr)
                     reply += (f"\n\n🎬 Job #{job_id} queued for Colab GPU cloud render on "
@@ -1029,8 +1121,11 @@ class H(BaseHTTPRequestHandler):
                               "GPU on queue — using CPU cores.")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "assistant", reply, time.time()))
             c.execute("UPDATE chats SET updated_at=? WHERE id=?", (time.time(), chat["id"])); c.commit()
+            log_activity(chat["id"], usr["id"], run_id, "thinking", "Done thinking",
+                f"job #{job_id} queued" if job_id else "reply sent", "done", job_id=job_id)
             return self.send_json({"ok": True, "reply": reply, "ai": ai, "ai_model": ai_model,
-                                   "engine": engine, "job_id": job_id, "video_quota": quota})
+                                   "engine": engine, "job_id": job_id, "video_quota": quota,
+                                   "run_id": run_id})
         if p == "/api/jobs":
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
@@ -1056,6 +1151,9 @@ class H(BaseHTTPRequestHandler):
                 (usr["id"], chat["id"], engine, d.get("rule", ""), d.get("prompt", "")[:2000],
                  d.get("character_id") or None, character["name"] if character else None,
                  json.dumps(character) if character else None, time.time(), time.time())); c.commit()
+            log_activity(chat["id"], usr["id"], f"job-{cur.lastrowid}", "command",
+                f"Queueing cloud render job #{cur.lastrowid}",
+                f"{engine} · Colab GPU", "done", job_id=cur.lastrowid)
             enqueue_job(cur.lastrowid, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
             return self.send_json({"ok": True, "job_id": cur.lastrowid, "status": "queued_colab_gpu",
                 "video_quota": video_quota(c, usr),
