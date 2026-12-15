@@ -381,9 +381,7 @@ function ActivityPanel({events,busy,elapsed}){
             {chev(co)}
           </button>
           <div className={'ranwrap'+(co?' open':'')}><div className="ranout">
-            <pre>{'$ '+e.title+(e.detail?'
-'+e.detail:'')+'
-['+fmt(e.created_at)+' · '+(running?'running':e.status)+']'}</pre>
+            <pre>{['$ '+e.title,e.detail,'['+fmt(e.created_at)+' · '+(running?'running':e.status)+']'].filter(Boolean).join(String.fromCharCode(10))}</pre>
           </div></div>
         </div>;})}
     </div></div>
