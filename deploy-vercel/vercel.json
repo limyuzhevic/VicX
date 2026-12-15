@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://kimqtx-ip-87-81-233-38.tunnelmole.net/api/:path*"
+      "destination": "https://uzfhds-ip-87-81-226-88.tunnelmole.net/api/:path*"
     },
     {
       "source": "/admin",
