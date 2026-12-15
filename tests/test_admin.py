@@ -123,11 +123,11 @@ try:
         assert banned not in html, banned  # admin direct-URL only, not advertised
     # Admin lives inside the owner's account only: owner-gated buttons in
     # sidebar footer + top bar; login/home (Auth) has no admin link at all.
-    assert html.count("{me.is_owner&&<button className=\"adminbtn\"") == 2
+    assert html.count("is_owner&&<button") >= 2  # profile menu + top bar, owner only
     auth = html[html.index("function Auth"):html.index("function VideoCard")]
     assert "admin" not in auth.lower(), "login page must not mention admin"
     chat = html[html.index("function ChatApp"):html.index("function promptRename")]
-    assert chat.count("adminbtn") == 2 and "me.is_owner" in chat
+    assert "profile.is_owner" in chat and "me.is_owner" in chat
     print("owner-only in-account Admin button, login page clean OK")
     print("liquid glass + admin UI present, deploy copy synced OK")
     print("ALL ADMIN TESTS PASSED")

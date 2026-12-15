@@ -93,6 +93,15 @@ def db():
     c.execute("""CREATE TABLE IF NOT EXISTS ai_activity(id INTEGER PRIMARY KEY,
       chat_id INTEGER, user_id INTEGER, run_id TEXT, job_id INTEGER,
       kind TEXT, status TEXT, title TEXT, detail TEXT, created_at REAL)""")
+    c.execute('''CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY,
+      user_id INTEGER, name TEXT, collapsed INTEGER DEFAULT 0,
+      created_at REAL, updated_at REAL)''')
+    ccols=[r[1] for r in c.execute("PRAGMA table_info(chats)")]
+    if "folder_id" not in ccols:
+        c.execute("ALTER TABLE chats ADD COLUMN folder_id INTEGER")
+    for col,typ in (("display_name","TEXT"),("avatar_color","TEXT"),
+                    ("theme","TEXT DEFAULT 'black'"),("accent","TEXT DEFAULT 'sky'")):
+        if col not in ucols: c.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
     c.execute('''CREATE TABLE IF NOT EXISTS notebook_deletions(id INTEGER PRIMARY KEY,
       job_id INTEGER, chat_id INTEGER, kind TEXT, ref TEXT, status TEXT,
       detail TEXT, created_at REAL)''')
@@ -481,6 +490,32 @@ def run_job(job_id):
         except Exception as e:
             upd("failed", f"error: {e}", log)
 
+def profile_of(usr):
+    if not usr: return None
+    name = (usr["display_name"] if "display_name" in usr.keys() else None) or usr["username"]
+    return {"username": usr["username"], "email": usr["email"],
+            "display_name": name, "avatar_letter": (name[:1] or "?").upper(),
+            "avatar_color": (usr["avatar_color"] if "avatar_color" in usr.keys() else None) or "#0ea5e9",
+            "theme": (usr["theme"] if "theme" in usr.keys() else None) or "black",
+            "accent": (usr["accent"] if "accent" in usr.keys() else None) or "sky",
+            "status": usr["status"], "is_owner": bool(usr["is_owner"]),
+            "priority": bool(usr["priority"])}
+
+def usage_of(c, usr):
+    q = video_quota(c, usr)
+    total = c.execute("SELECT COUNT(*) n FROM render_jobs WHERE user_id=?",
+                      (usr["id"],)).fetchone()["n"]
+    done = c.execute("SELECT COUNT(*) n FROM render_jobs WHERE user_id=? AND status='done'",
+                     (usr["id"],)).fetchone()["n"]
+    ai = c.execute("SELECT COUNT(*) n FROM messages m JOIN chats ch ON ch.id=m.chat_id "
+                   "WHERE ch.user_id=? AND m.role='assistant'", (usr["id"],)).fetchone()["n"]
+    mine = c.execute("SELECT COUNT(*) n FROM messages m JOIN chats ch ON ch.id=m.chat_id "
+                     "WHERE ch.user_id=? AND m.role='user'", (usr["id"],)).fetchone()["n"]
+    return {"videos_today": q["used"], "video_limit": q["limit"],
+            "videos_remaining": q["remaining"], "exempt": q["exempt"],
+            "total_videos": total, "videos_done": done,
+            "ai_messages": ai, "my_messages": mine}
+
 # ---------- daily video limit (server-side, rolling 24h) ----------
 def video_quota(c, usr):
     """5 videos per rolling 24h for normal+priority users; owner exempt.
@@ -729,9 +764,7 @@ class H(BaseHTTPRequestHandler):
             [{"id": k, "title": v[0]} for k, v in RULES.items()]})
         if p == "/api/me":
             usr = self.user()
-            return self.send_json({"user": ({"username": usr["username"], "email": usr["email"],
-                "status": usr["status"], "is_owner": bool(usr["is_owner"]),
-                "priority": bool(usr["priority"])} if usr else None), "admin": self.is_admin(),
+            return self.send_json({"user": profile_of(usr), "admin": self.is_admin(),
                 "unlock": features.unlock_state(usr, is_admin=self.is_admin()) if usr else None,
                 "is_owner": bool(usr["is_owner"]) if usr else False,
                 "priority": bool(usr["priority"]) if usr else False,
@@ -764,6 +797,16 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/admin/secrets":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             return self.send_json({"secrets": features.secrets_status()})
+        if p == "/api/folders":
+            usr = self.user()
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            rows = c.execute("SELECT * FROM folders WHERE user_id=? ORDER BY created_at", (usr["id"],)).fetchall()
+            return self.send_json({"folders": [dict(r) for r in rows]})
+        if p == "/api/settings":
+            usr = self.user()
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            return self.send_json({"profile": profile_of(usr), "usage": usage_of(c, usr),
+                "unlock": features.unlock_state(usr, is_admin=self.is_admin())})
         if p == "/api/chats":
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
@@ -1058,13 +1101,72 @@ class H(BaseHTTPRequestHandler):
             cur = c.execute("DELETE FROM imported_characters WHERE id=? AND user_id=?", (m.group(1), usr["id"])); c.commit()
             if not cur.rowcount: return self.send_json({"error": "no such character"}, 404)
             return self.send_json({"ok": True})
+        if p == "/api/settings":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            name = str(d.get("display_name", "")).strip()[:40]
+            color = str(d.get("avatar_color", "")).strip()
+            theme = d.get("theme") if d.get("theme") in ("black", "white") else None
+            accent = d.get("accent") if d.get("accent") in ("sky","green","purple","pink","orange") else None
+            if name: c.execute("UPDATE users SET display_name=? WHERE id=?", (name, usr["id"]))
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                c.execute("UPDATE users SET avatar_color=? WHERE id=?", (color, usr["id"]))
+            if theme: c.execute("UPDATE users SET theme=? WHERE id=?", (theme, usr["id"]))
+            if accent: c.execute("UPDATE users SET accent=? WHERE id=?", (accent, usr["id"]))
+            c.commit()
+            usr = c.execute("SELECT * FROM users WHERE id=?", (usr["id"],)).fetchone()
+            return self.send_json({"ok": True, "profile": profile_of(usr), "usage": usage_of(c, usr)})
+        if p == "/api/folders":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            name = str(d.get("name", "")).strip()[:60] or "New folder"
+            cur = c.execute("INSERT INTO folders(user_id,name,created_at,updated_at) VALUES(?,?,?,?)",
+                            (usr["id"], name, time.time(), time.time())); c.commit()
+            return self.send_json({"ok": True, "folder_id": cur.lastrowid, "name": name})
+        m = re.match(r"/api/folders/(\d+)/(rename|delete|collapse)", p)
+        if m:
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            folder = c.execute("SELECT * FROM folders WHERE id=? AND user_id=?",
+                               (m.group(1), usr["id"])).fetchone()
+            if not folder: return self.send_json({"error": "no such folder"}, 404)
+            if m.group(2) == "rename":
+                name = str(d.get("name", "")).strip()[:60]
+                if name: c.execute("UPDATE folders SET name=?,updated_at=? WHERE id=?",
+                                   (name, time.time(), folder["id"]))
+            elif m.group(2) == "collapse":
+                c.execute("UPDATE folders SET collapsed=? WHERE id=?",
+                          (1 if d.get("collapsed") else 0, folder["id"]))
+            else:  # delete folder, chats move back to unfiled (not deleted)
+                c.execute("UPDATE chats SET folder_id=NULL WHERE folder_id=? AND user_id=?",
+                          (folder["id"], usr["id"]))
+                c.execute("DELETE FROM folders WHERE id=?", (folder["id"],))
+            c.commit(); return self.send_json({"ok": True})
+        m = re.match(r"/api/chats/(\d+)/move", p)
+        if m:
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?",
+                             (m.group(1), usr["id"])).fetchone()
+            if not chat: return self.send_json({"error": "no such chat"}, 404)
+            fid = d.get("folder_id")
+            if fid is not None:
+                if not c.execute("SELECT 1 FROM folders WHERE id=? AND user_id=?",
+                                 (fid, usr["id"])).fetchone():
+                    return self.send_json({"error": "no such folder"}, 404)
+            c.execute("UPDATE chats SET folder_id=?,updated_at=? WHERE id=?",
+                      (fid, time.time(), chat["id"])); c.commit()
+            return self.send_json({"ok": True, "folder_id": fid})
         if p == "/api/chats":
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
-            cur = c.execute("INSERT INTO chats(user_id,title,engine,created_at,updated_at) VALUES(?,?,?,?,?)",
+            fid = d.get("folder_id")
+            if fid is not None and not c.execute(
+                    "SELECT 1 FROM folders WHERE id=? AND user_id=?", (fid, usr["id"])).fetchone():
+                return self.send_json({"error": "no such folder"}, 404)
+            cur = c.execute("INSERT INTO chats(user_id,title,engine,folder_id,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                 (usr["id"], d.get("title", "New town story")[:80],
                  d.get("engine") if d.get("engine") in ("vic", "light") else "vic",
-                 time.time(), time.time())); c.commit()
+                 fid, time.time(), time.time())); c.commit()
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                 (cur.lastrowid, "assistant", "Hey! I'm the VicX AI 🎬 Ask me for video ideas, pick one, and I'll write the script — then say \"make the video\" and I'll render it in the cloud. (Vic Engine Blender is on by default.)", time.time())); c.commit()
             return self.send_json({"ok": True, "chat_id": cur.lastrowid})
