@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 tmp = tempfile.mkdtemp(prefix="vicx-host-test-")
 env = {**os.environ, "VICX_DATA_DIR": tmp, "VICX_PORT": "8879",
-       "VICX_ADMIN_PASSWORD": "test-admin-pw", "VICX_COLAB_GPU_WAIT": "600",
+       "VICX_ADMIN_PASSWORD": "test-admin-pw", "VICX_AI": "0", "VICX_COLAB_GPU_WAIT": "600",
        "VICX_SEED_OWNER_PASSWORD": "owner-test-pw-123",
        "VICX_CORS_ORIGINS": "https://vicx.example.vercel.app,http://127.0.0.1:8879",
        "VICX_COOKIE_SAMESITE": "none", "VICX_TRUST_PROXY": "1"}

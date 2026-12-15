@@ -44,6 +44,14 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`, `VICX_VIC_LIG
 - **Owner approval:** subscription-proof picture upload (PNG/JPG/WebP, ≤5 MB,
   magic-byte checked) → status `pending`, login blocked (403) until the owner
   approves/rejects at `/admin` seeing Gmail + picture.
+- **Kilo Code AI chat:** real AI replies via Kilo legacy gateway
+  `https://api.kilo.ai/api/gateway/chat/completions`, model `kilo-auto/free`
+  (server-side only). Works with no key (free limit); owner can paste a Kilo
+  Code API key at **login as vic → Admin → Owner settings → Kilo Code API key
+  → Save keys** (masked, `data/secrets.json` chmod 600, or env `KILO_API_KEY`;
+  model env `KILO_MODEL`). Decluttered black chat: one input, only Send;
+  Vic Engine (Blender) is default, small switch to Light; say "make the
+  video" to queue a render. AI rate limit 30/hour/user.
 - **Chat app:** mobile (hamburger sidebar) + desktop; chats rename/delete/new,
   persisted; rule ideas (Santa hears you / Backwards Tuesdays / mayor says
   quiet) + free-text "tell it what to make".

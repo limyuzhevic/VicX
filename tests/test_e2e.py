@@ -6,7 +6,7 @@ import base64, http.cookiejar, json, os, shutil, sqlite3, subprocess, sys, tempf
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 tmp = tempfile.mkdtemp(prefix="vicx-test-")
-env = {**os.environ, "VICX_DATA_DIR": tmp, "VICX_PORT": "8877", "VICX_ADMIN_PASSWORD": "test-admin-pw", "VICX_KAGGLE_RENDER": "0", "VICX_COLAB_GPU_WAIT": "120", "VICX_OWNER_USERNAMES": "testvic"}
+env = {**os.environ, "VICX_DATA_DIR": tmp, "VICX_PORT": "8877", "VICX_ADMIN_PASSWORD": "test-admin-pw", "VICX_KAGGLE_RENDER": "0", "VICX_AI": "0", "VICX_COLAB_GPU_WAIT": "120", "VICX_OWNER_USERNAMES": "testvic"}
 proc = subprocess.Popen([sys.executable, str(ROOT / "app.py")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 cj = http.cookiejar.CookieJar(); op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
 acj = http.cookiejar.CookieJar(); aop = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(acj))

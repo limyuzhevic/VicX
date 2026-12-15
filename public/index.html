@@ -16,25 +16,25 @@ h1{font-size:48px;letter-spacing:-1px;margin:16px 0 2px;text-align:center}h1 spa
 .tabs{display:flex;gap:8px;background:#111;padding:5px;border-radius:999px}.tabs button{flex:1;background:transparent;color:#a3a3a3}.tabs button.on{background:#fff;color:#000}
 .msg{white-space:pre-wrap;background:#111;border:1px solid #262626;border-radius:14px;padding:11px 13px;margin:12px 0;color:#d4d4d4;font-size:14px;line-height:1.5}
 .steps{font-size:13px;color:#8a8a8a;line-height:1.6}.steps b{color:#fff}
-.app{display:grid;height:100svh;grid-template-columns:285px 1fr;background:#000}
-.side{background:#050505;border-right:1px solid #1c1c1c;padding:18px;overflow:auto}
+.app{display:grid;height:100svh;grid-template-columns:260px 1fr;background:#000}
+.side{background:#000;border-right:1px solid #161616;padding:16px;overflow:auto}
 .chat{display:flex;gap:6px;align-items:center;padding:9px 10px;border-radius:14px}.chat:hover,.chat.on{background:#151515}
 .chat span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}.chat button{padding:4px 9px;font-size:12px}
 .main{display:flex;flex-direction:column;min-width:0;background:#000}
-.top{padding:13px 18px;border-bottom:1px solid #1c1c1c;display:flex;gap:11px;align-items:center;flex-wrap:wrap;background:#050505}
-.top img{width:42px;height:42px;border-radius:12px;object-fit:cover}
+.top{padding:10px 16px;border-bottom:1px solid #161616;display:flex;gap:10px;align-items:center;background:#000}
+.top img{width:34px;height:34px;border-radius:10px;object-fit:cover}.top .sp{flex:1}.iconbtn{background:#111;color:#d4d4d4;border:1px solid #222;padding:8px 13px;font-size:13px}.iconbtn:hover{background:#1a1a1a}.quota{color:#737373;font-size:12px;white-space:nowrap}
 .engines{display:flex;gap:10px;flex-wrap:wrap;padding:13px 18px}
 .engine{flex:1;min-width:230px;text-align:left;background:#0a0a0a;color:#f5f5f5;border:1.5px solid #262626;border-radius:18px;padding:14px}
 .engine.on{border-color:#22c55e;box-shadow:0 0 0 1px #22c55e55}.engine small{display:block;font-weight:400;color:#8a8a8a;margin-top:5px;line-height:1.45}
-.msgs{flex:1;overflow:auto;padding:16px 18px}
-.bubble{max-width:780px;padding:12px 15px;border-radius:18px;margin:8px 0;white-space:pre-wrap;line-height:1.55}
-.me{background:#14532d;margin-left:auto;border-bottom-right-radius:6px}.bot{background:#141414;border:1px solid #222;border-bottom-left-radius:6px}
+.msgs{flex:1;overflow:auto;padding:22px 18px;width:min(820px,100%);margin:0 auto}
+.bubble{max-width:88%;width:fit-content;padding:11px 15px;border-radius:20px;margin:7px 0;white-space:pre-wrap;line-height:1.55;font-size:15px}
+.me{background:#f5f5f5;color:#000;margin-left:auto;border-bottom-right-radius:6px}.bot{background:#101010;border:1px solid #1d1d1d;color:#e5e5e5;border-bottom-left-radius:6px}
 .videocard{max-width:430px;margin:14px auto;background:#0a0a0a;border:1px solid #262626;border-radius:22px;padding:14px;text-align:center}
 .videocard video{width:100%;max-height:62svh;border-radius:16px;background:#000}
 .videocard .row{justify-content:center;margin-top:11px}
 .charrow{display:flex;gap:8px;flex-wrap:wrap;padding:0 18px 10px}.char{display:flex;gap:8px;align-items:center;background:#0a0a0a;border:1.5px solid #262626;color:#fff;border-radius:999px;padding:5px 12px 5px 5px}.char.on{border-color:#22c55e}.char img{width:32px;height:32px;border-radius:50%}
 .jobline{max-width:780px;margin:8px auto;font-size:13px;color:#a3a3a3;background:#0a0a0a;border:1px solid #222;border-radius:14px;padding:9px 12px}
-.composer{padding:12px 18px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #1c1c1c;background:#050505}
+.composer{padding:10px 16px calc(14px + env(safe-area-inset-bottom));background:#000}.composer .inner{width:min(820px,100%);margin:0 auto}.sendrow{display:flex;gap:8px;align-items:flex-end;background:#0d0d0d;border:1px solid #222;border-radius:24px;padding:6px 6px 6px 16px}.sendrow textarea{flex:1;resize:none;margin:0;border:0;background:transparent;padding:9px 0;max-height:120px}.sendrow textarea:focus{outline:none}.sendbtn{background:#fff;color:#000;padding:11px 22px;border-radius:999px}.sendbtn:disabled{opacity:.45;transform:none}.under{display:flex;gap:8px;align-items:center;margin-top:8px;padding:0 4px}.under .sp{flex:1}.engineswitch{display:flex;background:#0d0d0d;border:1px solid #1d1d1d;border-radius:999px;padding:3px}.engineswitch button{background:transparent;color:#8a8a8a;padding:5px 12px;font-size:12px}.engineswitch button.on{background:#262626;color:#fff}.suggest{color:#737373;font-size:12px}.suggest button{background:transparent;color:#a3a3a3;border:1px solid #222;padding:4px 10px;font-size:12px;margin-left:6px}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:9px}.chips button{background:#111;color:#bae6fd;border:1px solid #1e3a5f;padding:8px 13px}
 .row{display:flex;gap:8px}.row textarea{flex:1;resize:none;margin:0}
 #menuBtn{display:none}
@@ -71,7 +71,7 @@ function Auth({onLogin}){
   return <section className="hero"><div className="card">
     <img className="pic" src={HERO} alt="VicX character"/>
     <h1>VicX <span>beta</span></h1>
-    <p className="sub">Chat. Pick a rule. Get a town story video.<br/>Both engines run in the GPU cloud.</p>
+    <p className="sub">Chat with the AI. Get a town story video.</p>
     <div className="tabs">
       <button className={tab==='login'?'on':''} onClick={()=>setTab('login')}>Log in</button>
       <button className={tab==='signup'?'on':''} onClick={()=>setTab('signup')}>Get an account</button>
@@ -145,7 +145,7 @@ function Locked({unlock,onUnlocked}){
 function ChatApp({me,unlock}){
   const [chats,setChats]=useState([]),[current,setCurrent]=useState(null),[msgs,setMsgs]=useState([]);
   const [engines,setEngines]=useState([]),[rules,setRules]=useState([]),[engine,setEngine]=useState('vic');
-  const [rule,setRule]=useState(''),[prompt,setPrompt]=useState(''),[jobs,setJobs]=useState([]),[side,setSide]=useState(false);
+  const [prompt,setPrompt]=useState(''),[jobs,setJobs]=useState([]),[side,setSide]=useState(false),[busy,setBusy]=useState(false),[showMenu,setShowMenu]=useState(false);
   const [quota,setQuota]=useState(null);
   const [chars,setChars]=useState([]),[charId,setCharId]=useState(null),[importLink,setImportLink]=useState(''),[showImport,setShowImport]=useState(false),[importMsg,setImportMsg]=useState('');
   const msgsRef=useRef(null);
@@ -160,13 +160,15 @@ function ChatApp({me,unlock}){
     const t=setTimeout(()=>{loadJobs();if(current)api(`/api/chats/${current}/messages`).then(d=>setMsgs(d.messages));},3500);
     return ()=>clearTimeout(t);},[jobs]);
   async function newChat(){const d=await post('/api/chats',{engine});await loadChats();openChat(d.chat_id);}
-  async function send(){let id=current;if(!id){const d=await post('/api/chats',{engine});id=d.chat_id;setCurrent(id);}
-    await post(`/api/chats/${id}/message`,{text:prompt,rule});openChat(id);}
-  async function make(){try{let id=current;if(!id){const d=await post('/api/chats',{engine});id=d.chat_id;setCurrent(id);}
-    const d=await post('/api/jobs',{chat_id:id,engine,rule,prompt,character_id:charId});
-    if(d.video_quota)setQuota(d.video_quota);
-    alert('Job #'+d.job_id+' queued for Colab GPU on '+(engine==='vic'?'Vic Engine':'Vic Engine Light')+'. If the GPU is full: GPU on queue — using CPU cores. Finished video appears below this chat.');loadJobs();
-    }catch(e){if(e.data&&e.data.video_quota)setQuota(e.data.video_quota);alert(e.message);}}
+  async function send(textArg,ruleArg){const text=(textArg!==undefined?textArg:prompt).trim();if(!text||busy)return;
+    setBusy(true);setPrompt('');
+    try{let id=current;if(!id){const d=await post('/api/chats',{engine});id=d.chat_id;setCurrent(id);}
+      setMsgs(m=>[...m,{role:'user',text},{role:'assistant',text:'…'}]);
+      const d=await post(`/api/chats/${id}/message`,{text,engine,rule:ruleArg||'',character_id:charId});
+      if(d.video_quota)setQuota(d.video_quota);
+      await openChat(id);loadJobs();
+    }catch(e){alert(e.message);if(current)openChat(current);}
+    setBusy(false);}
   const chatJobs=jobs.filter(j=>j.chat_id===current);
   return <section className="app">
     <aside className={'side'+(side?' open':'')}>
@@ -180,11 +182,13 @@ function ChatApp({me,unlock}){
       <button className="alt" style={{width:'100%',marginTop:16}} onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button>
     </aside>
     <div className="main">
-      <div className="top"><button className="alt" id="menuBtn" onClick={()=>setSide(!side)}>☰ Chats</button>
-        <img src={HERO}/><b>@{me.username}{me.is_owner?' 👑 owner':me.priority?' ⚡ priority':''}</b><span style={{color:'#8a8a8a'}}>tell it what town story to make</span>
-        <button className="green" onClick={()=>setShowImport(!showImport)}>⬇ Import</button>
-        <span className="steps">{unlock&&unlock.owner_bypass?'👑 owner bypass':unlock&&unlock.seconds_left>0?'🔓 '+Math.floor(unlock.seconds_left/3600)+'h '+Math.floor(unlock.seconds_left%3600/60)+'m left':''}
-        {quota?(quota.exempt?' · 🎬 unlimited videos (owner)':' · 🎬 '+quota.remaining+'/'+quota.limit+' videos left today'):''}</span></div>
+      <div className="top"><button className="iconbtn" id="menuBtn" onClick={()=>setSide(!side)}>☰</button>
+        <img src={HERO}/><b>VicX</b><span className="quota">@{me.username}{me.is_owner?' 👑':me.priority?' ⚡':''}</span>
+        <span className="sp"></span>
+        <span className="quota">{unlock&&unlock.owner_bypass?'':unlock&&unlock.seconds_left>0?'🔓 '+Math.floor(unlock.seconds_left/3600)+'h left':''}
+        {quota&&!quota.exempt?' 🎬 '+quota.remaining+'/'+quota.limit:''}</span>
+        <button className="iconbtn" onClick={()=>setShowImport(!showImport)}>Import</button>
+        {(me.is_owner)&&<a href="/admin"><button className="iconbtn">Admin</button></a>}</div>
       {showImport&&<div style={{padding:'13px 18px',borderBottom:'1px solid #1c1c1c',background:'#050505'}}>
         <b>Import your Roblox character</b>
         <p className="steps">Paste your Roblox avatar/profile link (roblox.com/users/…/profile) or username. We fetch your avatar with the owner's Open Cloud API and save it to your account.</p>
@@ -192,7 +196,7 @@ function ChatApp({me,unlock}){
         <button className="green" onClick={async()=>{setImportMsg('Importing…');try{const d=await post('/api/import',{link:importLink});setImportMsg(d.message);setCharId(d.character_id);loadChars();}catch(e){setImportMsg(e.message);}}}>Import</button></div>
         {importMsg&&<div className="msg">{importMsg}</div>}
       </div>}
-      {chars.length>0&&<div className="charrow"><span className="steps" style={{alignSelf:'center'}}>My characters:</span>
+      {(showImport&&chars.length>0)&&<div className="charrow"><span className="steps" style={{alignSelf:'center'}}>My characters:</span>
         <button className={'char'+(!charId?' on':'')} onClick={()=>setCharId(null)}>None</button>
         {chars.map(ch=><span key={ch.id} style={{display:'flex',gap:4,alignItems:'center'}}>
           <button className={'char'+(charId===ch.id?' on':'')} onClick={()=>setCharId(ch.id)}>
@@ -200,19 +204,26 @@ function ChatApp({me,unlock}){
           <button className="alt" style={{padding:'4px 9px',fontSize:12}} onClick={async()=>{if(confirm('Delete '+ch.username+' from your characters?')){await post(`/api/characters/${ch.id}/delete`);if(charId===ch.id)setCharId(null);loadChars();}}}>🗑</button>
         </span>)}
       </div>}
-      <div className="engines">{engines.map(x=><button key={x.id} className={'engine'+(engine===x.id?' on':'')} onClick={()=>setEngine(x.id)}>
-        {x.installed?'✅':'❌'} {x.name}{x.ready?' — ready':' — installed, see note'}<small>{x.detail}</small></button>)}</div>
       <div className="msgs" ref={msgsRef}>
         {msgs.map((m,i)=><div key={i} className={'bubble '+(m.role==='user'?'me':'bot')}>{m.text}</div>)}
         {chatJobs.filter(j=>j.status!=='done').map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · {j.engine} · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}</div>)}
         {chatJobs.filter(j=>j.status==='done'&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
       </div>
-      <div className="composer">
-        <div className="chips">{rules.map(r=><button key={r.id} onClick={()=>{setRule(r.id);setPrompt(r.title);}}>💡 {r.title}</button>)}</div>
-        <div className="row"><textarea rows="2" placeholder="Tell it your town rule… e.g. every time someone sneezes, confetti falls"
-          value={prompt} onChange={e=>setPrompt(e.target.value)}/>
-          <button className="alt" onClick={send}>Send</button><button className="green" onClick={make}>🎬 Make video</button></div>
-      </div>
+      <div className="composer"><div className="inner">
+        <div className="sendrow"><textarea rows="1" placeholder="Tell VicX your town rule…"
+          value={prompt} onChange={e=>setPrompt(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}/>
+          <button className="sendbtn" disabled={busy||!prompt.trim()} onClick={()=>send()}>{busy?'…':'Send'}</button></div>
+        <div className="under">
+          <div className="engineswitch" title="Engine">
+            <button className={engine==='vic'?'on':''} onClick={()=>setEngine('vic')}>Vic Engine · Blender</button>
+            <button className={engine==='light'?'on':''} onClick={()=>setEngine('light')}>Light</button>
+          </div>
+          {charId&&<span className="quota">👤 {(chars.find(c=>c.id===charId)||{}).username||''}</span>}
+          <span className="sp"></span>
+          {msgs.length<=1&&<span className="suggest">Try:{rules.map(r=><button key={r.id} onClick={()=>send(r.title,r.id)}>{r.title}</button>)}</span>}
+        </div>
+      </div></div>
     </div>
   </section>;
 }
@@ -263,12 +274,17 @@ function Admin(){
       <h3>Admin actions log</h3>
       {actions.slice(0,20).map(a=><div key={a.id} className="steps">{new Date(a.created_at*1000).toLocaleString()} — {a.action} @{a.target_username} {a.detail}</div>)}
     </div>}
-    {apps&&<div className="appcard"><h2>Owner settings — API keys</h2>
+    {apps&&<div className="appcard"><h2>Owner settings — API keys</h2><p className="steps"><b>Put your Kilo Code API key in the first box below, then Save keys.</b></p>
       <p className="steps">Saved only in data/secrets.json on this computer (chmod 600, never pushed, never shown back). Leave a field blank to keep the saved key, type CLEAR to remove it.</p>
       {sec&&<p className="steps">Open Cloud API: <b>{sec.roblox_open_cloud_configured?'✅ configured':'❌ not set'}</b> ·
         work.ink link: <b>{sec.workink_configured?'✅ configured':'❌ not set'}</b> ·
         work.ink API key: <b>{sec.workink_api_key_configured?'✅ configured':'— optional'}</b> ·
+        Kilo Code AI: <b>{sec.kilo_api_key_configured?'✅ key saved':'free no-key mode'}</b> ({sec.kilo_model}) ·
         owner bypass: <b>{sec.owner_bypass?'ON':'OFF'}</b></p>}
+      <label className="steps" style={{fontSize:15}}><b>🤖 Kilo Code API key</b> — powers the VicX AI chat (legacy gateway api.kilo.ai/api/gateway, model <b>kilo-auto/free</b>). Paste your key here and press Save keys. Leave blank to keep free no-key mode.</label>
+      <input type="password" placeholder="Paste Kilo Code API key here" onChange={e=>setForm({...form,kilo_api_key:e.target.value})}/>
+      <label className="steps">Kilo model (default kilo-auto/free)</label>
+      <input placeholder="kilo-auto/free" defaultValue={sec?sec.kilo_model:''} onChange={e=>setForm({...form,kilo_model:e.target.value})}/>
       <label className="steps">Roblox Open Cloud API key (legacy-asset:manage, from create.roblox.com/dashboard/credentials)</label>
       <input type="password" placeholder="Paste Open Cloud key" onChange={e=>setForm({...form,roblox_open_cloud_api_key:e.target.value})}/>
       <label className="steps">work.ink key-system link (destination = VicX unlock page with ?hash={'{TOKEN}'})</label>
@@ -284,6 +300,7 @@ function Admin(){
         <button className="green" onClick={async()=>{const d=await post('/api/admin/secrets',form);setSec(d.secrets);setSecMsg('Saved securely ✓');}}>Save keys</button>
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-roblox');setSecMsg(d.message);}}>Test Open Cloud</button>
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-workink');setSecMsg(d.message);}}>Test work.ink</button>
+        <button className="alt" onClick={async()=>{setSecMsg('Testing Kilo AI…');const d=await post('/api/admin/secrets/test-kilo');setSecMsg(d.message);}}>Test Kilo AI</button>
       </div>
       {secMsg&&<div className="msg">{secMsg}</div>}
     </div>}

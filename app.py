@@ -569,7 +569,8 @@ class H(BaseHTTPRequestHandler):
             # Public: minimal. Detail (counts, secret-config status) is admin-only.
             out = {"ok": True, "render_backend": os.environ.get("VICX_RENDER_BACKEND", "colab"),
                    "daily_video_limit": DAILY_VIDEO_LIMIT,
-                   "workink_configured": bool(features.load_secrets().get("workink_link_url"))}
+                   "workink_configured": bool(features.load_secrets().get("workink_link_url")),
+                   "ai_model": features.load_secrets().get("kilo_model") or "kilo-auto/free"}
             if self.is_admin():
                 out.update({
                     "verification": "atlas personally emails codes from vicx@muse.ai",
@@ -818,9 +819,12 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/admin/secrets":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             return self.send_json({"ok": True, "secrets": features.save_secrets(d)})
-        if p in ("/api/admin/secrets/test-roblox", "/api/admin/secrets/test-workink"):
+        if p in ("/api/admin/secrets/test-roblox", "/api/admin/secrets/test-workink",
+                 "/api/admin/secrets/test-kilo"):
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
-            ok, msg = features.test_roblox_key() if p.endswith("roblox") else features.test_workink()
+            ok, msg = (features.test_roblox_key() if p.endswith("roblox") else
+                       features.test_workink() if p.endswith("workink") else
+                       features.test_kilo())
             return self.send_json({"ok": ok, "message": msg})
         if p == "/api/unlock/verify":
             usr = self.user()
@@ -884,9 +888,11 @@ class H(BaseHTTPRequestHandler):
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
             cur = c.execute("INSERT INTO chats(user_id,title,engine,created_at,updated_at) VALUES(?,?,?,?,?)",
-                (usr["id"], d.get("title", "New town story")[:80], d.get("engine", "vic"), time.time(), time.time())); c.commit()
+                (usr["id"], d.get("title", "New town story")[:80],
+                 d.get("engine") if d.get("engine") in ("vic", "light") else "vic",
+                 time.time(), time.time())); c.commit()
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
-                (cur.lastrowid, "assistant", "Pick an engine, pick a rule idea or tell me your own town rule, then press Make video.", time.time())); c.commit()
+                (cur.lastrowid, "assistant", "Tell me your town rule idea — I'll write the script. Say \"make the video\" when you're ready. (Vic Engine Blender is on by default.)", time.time())); c.commit()
             return self.send_json({"ok": True, "chat_id": cur.lastrowid})
         m = re.match(r"/api/chats/(\d+)/(rename|delete|message)", p)
         if m:
@@ -905,14 +911,57 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "message limit, wait a bit"}, 429)
             text = d.get("text", "").strip()[:2000]
             if not text: return self.send_json({"error": "empty message"}, 400)
+            engine = d.get("engine") if d.get("engine") in ("vic", "light") else "vic"
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "user", text, time.time()))
+            c.execute("UPDATE chats SET engine=?,updated_at=? WHERE id=?", (engine, time.time(), chat["id"])); c.commit()
             title, script = RULES.get(d.get("rule", ""), (None, None))
-            reply = (f"Love it — “{title}”. Script ready: {script} Press Make video and I'll run it on the engine you picked."
-                     if script else
-                     f"Got it: “{text}”. I'll turn that into a town story script when you press Make video. Pick Vic Engine (best look, Blender) or Vic Engine Light (free, lighter) first.")
+            history = [dict(x) for x in c.execute(
+                "SELECT role,text FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 12",
+                (chat["id"],)).fetchall()][::-1]
+            ai, ai_model = False, None
+            if script:
+                reply = f"Love it — “{title}”. Script ready: {script} Say \"make the video\" and I'll render it."
+            elif not rate_ok(f"u{usr['id']}", "ai", 30, 3600):
+                reply = "AI limit for this hour — wait a bit, then send again. Your idea is saved in this chat."
+            else:
+                try:
+                    reply, info = features.kilo_chat(history, engine=engine)
+                    ai, ai_model = True, info.get("model")
+                except RuntimeError as e:
+                    reply = (f"{e}. Your idea is saved — send again to retry, or say "
+                             f"\"make the video\" and I'll render from your words.")
+            # "make the video" -> queue a render on the chosen engine (default Blender/vic)
+            job_id, quota = None, video_quota(c, usr)
+            wants_video = bool(re.search(
+                r"\b(make|create|render|generate|start)\b[^.]{0,40}\b(video|it|this)\b"
+                r"|\bmake the video\b|\brender it\b", text, re.I))
+            if wants_video:
+                if not quota["exempt"] and quota["remaining"] <= 0:
+                    reply += (f"\n\nDaily limit reached: {DAILY_VIDEO_LIMIT} videos per day — "
+                              "your next slot opens within 24h of your oldest video today.")
+                else:
+                    character = None
+                    if d.get("character_id"):
+                        row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
+                                        (d["character_id"], usr["id"])).fetchone()
+                        if row: character = json.loads(row["set_json"])
+                    prompt = (script or reply)[:2000]
+                    cur = c.execute("INSERT INTO render_jobs(user_id,chat_id,engine,rule,prompt,status,stage,backend,backend_message,log,character_id,character_name,character_json,created_at,updated_at) VALUES(?,?,?,?,?,'queued_colab_gpu','Queued for Colab GPU (one render at a time)','colab_gpu','Queued for Colab GPU','',?,?,?,?,?)",
+                        (usr["id"], chat["id"], engine, d.get("rule", ""), prompt,
+                         d.get("character_id") or None, character["name"] if character else None,
+                         json.dumps(character) if character else None, time.time(), time.time())); c.commit()
+                    job_id = cur.lastrowid
+                    enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
+                    quota = video_quota(c, usr)
+                    reply += (f"\n\n🎬 Job #{job_id} queued on "
+                              f"{'Vic Engine (Blender)' if engine == 'vic' else 'Vic Engine Light'}"
+                              f"{' — priority 👑' if (usr['priority'] or usr['is_owner']) else ''}. "
+                              "Finished video appears below this chat. If the GPU is full: "
+                              "GPU on queue — using CPU cores.")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "assistant", reply, time.time()))
             c.execute("UPDATE chats SET updated_at=? WHERE id=?", (time.time(), chat["id"])); c.commit()
-            return self.send_json({"ok": True, "reply": reply})
+            return self.send_json({"ok": True, "reply": reply, "ai": ai, "ai_model": ai_model,
+                                   "engine": engine, "job_id": job_id, "video_quota": quota})
         if p == "/api/jobs":
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
@@ -935,7 +984,7 @@ class H(BaseHTTPRequestHandler):
                 if not row: return self.send_json({"error": "that character is not in your account"}, 404)
                 character = json.loads(row["set_json"])
             cur = c.execute("INSERT INTO render_jobs(user_id,chat_id,engine,rule,prompt,status,stage,backend,backend_message,log,character_id,character_name,character_json,created_at,updated_at) VALUES(?,?,?,?,?,'queued_colab_gpu','Queued for Colab GPU (one render at a time)','colab_gpu','Queued for Colab GPU','',?,?,?,?,?)",
-                (usr["id"], chat["id"], engine, d.get("rule", ""), d.get("prompt", "")[:500],
+                (usr["id"], chat["id"], engine, d.get("rule", ""), d.get("prompt", "")[:2000],
                  d.get("character_id") or None, character["name"] if character else None,
                  json.dumps(character) if character else None, time.time(), time.time())); c.commit()
             enqueue_job(cur.lastrowid, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)

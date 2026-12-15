@@ -50,7 +50,7 @@ mock = ThreadingHTTPServer(("127.0.0.1", 8899), Mock)
 threading.Thread(target=mock.serve_forever, daemon=True).start()
 
 env = {**os.environ, "VICX_DATA_DIR": tmp, "VICX_PORT": "8878",
-       "VICX_ADMIN_PASSWORD": "test-admin-pw", "VICX_KAGGLE_RENDER": "0",
+       "VICX_ADMIN_PASSWORD": "test-admin-pw", "VICX_KAGGLE_RENDER": "0", "VICX_AI": "0",
        "VICX_COLAB_GPU_WAIT": "30", "VICX_ROBLOX_BASE": "http://127.0.0.1:8899",
        "VICX_WORKINK_BASE": "http://127.0.0.1:8899",
        "VICX_SEED_OWNER_PASSWORD": "owner-test-pw-123"}

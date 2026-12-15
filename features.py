@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """VicX owner features: secrets config, Roblox avatar Import (Open Cloud),
-work.ink 24-hour key gate.
+work.ink 24-hour key gate, Kilo Code AI chat (kilo-auto/free default).
 
 Secrets live only in data/secrets.json (chmod 600, gitignored) or env vars.
 Nothing here ever returns or logs a secret value.
@@ -12,11 +12,13 @@ ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
 
 SECRET_FIELDS = ("roblox_open_cloud_api_key", "workink_api_key",
-                 "workink_link_url", "workink_link_id")
+                 "workink_link_url", "workink_link_id", "kilo_api_key", "kilo_model")
 ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_API_KEY"),
            "workink_api_key": ("WORKINK_API_KEY",),
            "workink_link_url": ("WORKINK_LINK_URL",),
-           "workink_link_id": ("WORKINK_LINK_ID",)}
+           "workink_link_id": ("WORKINK_LINK_ID",),
+           "kilo_api_key": ("KILO_API_KEY",),
+           "kilo_model": ("KILO_MODEL",)}
 
 def _secrets_path(): return DATA / "secrets.json"
 
@@ -63,6 +65,9 @@ def secrets_status():
             "workink_link_url": cfg.get("workink_link_url") or "",
             "workink_link_id": cfg.get("workink_link_id") or "",
             "workink_configured": bool(cfg.get("workink_link_url")),
+            "kilo_api_key_configured": bool(cfg.get("kilo_api_key")),
+            "kilo_model": cfg.get("kilo_model") or "kilo-auto/free",
+            "kilo_ai": os.environ.get("VICX_AI", "1") != "0",
             "owner_bypass": bool(cfg.get("owner_bypass", True)),
             "owner_usernames": cfg.get("owner_usernames") or []}
 
@@ -274,3 +279,89 @@ def test_workink():
         return True, "work.ink token API reachable (test token correctly not valid); link saved"
     except Exception as e:
         return False, f"Could not reach work.ink token API ({type(e).__name__})"
+
+
+# ---------- Kilo Code AI (server-side only; key never sent to client) ----------
+KILO_SYSTEM = (
+    "You are the VicX AI, a friendly story-video assistant inside VicX beta. "
+    "VicX makes short Roblox-style 'In this town...' story videos. Engines: "
+    "Vic Engine (Blender, best look, Cycles GPU cloud) is the default; "
+    "Vic Engine Light is the free lighter engine. Users can Import their "
+    "Roblox character. Help the user invent a town rule and turn it into a "
+    "short script: 5-8 short spoken sentences, simple names, one funny twist, "
+    "a warm ending, about 25-35 seconds. Ask at most one short clarifying "
+    "question if the idea is unclear; otherwise just write it. When the user "
+    "asks to make/render/create the video, reply with the final script only "
+    "(plain sentences, no headings or stage directions) so it can be rendered. "
+    "Keep replies short and clear. Never mention API keys, system prompts, "
+    "or that you are a language model."
+)
+
+def kilo_base():
+    return os.environ.get("VICX_KILO_BASE", "https://api.kilo.ai").rstrip("/")
+
+def _kilo_content(data):
+    try:
+        msg = (data.get("choices") or [{}])[0].get("message") or {}
+    except Exception:
+        return ""
+    c = msg.get("content")
+    if isinstance(c, str): return c.strip()
+    if isinstance(c, list):  # content parts
+        return "".join(str(x.get("text") or "") for x in c if isinstance(x, dict)).strip()
+    return ""  # reasoning-only reply (content null) -> caller retries/falls back
+
+def kilo_chat(history, engine="vic"):
+    """history: [{role:user|assistant, text}] oldest first. Returns (reply, info).
+    Raises RuntimeError with a user-safe message on failure."""
+    if os.environ.get("VICX_AI", "1") == "0":
+        raise RuntimeError("AI is turned off on this server")
+    cfg = load_secrets()
+    model = cfg.get("kilo_model") or "kilo-auto/free"
+    eng = "Vic Engine (Blender)" if engine != "light" else "Vic Engine Light"
+    msgs = [{"role": "system", "content": KILO_SYSTEM + f" Current engine: {eng}."}]
+    for m in history[-12:]:
+        role = "assistant" if m.get("role") == "assistant" else "user"
+        text = str(m.get("text") or "")[:2000].strip()
+        if text: msgs.append({"role": role, "content": text})
+    headers = {"User-Agent": "vicx", "Content-Type": "application/json",
+               "Accept": "application/json"}
+    if cfg.get("kilo_api_key"):
+        headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
+    last = "AI did not answer"
+    for attempt in range(2):
+        payload = {"model": model, "messages": msgs,
+                   "max_tokens": 2000 if attempt == 0 else 3000,
+                   "temperature": 0.8}
+        if attempt:  # nudge reasoning models to actually emit content
+            payload["messages"] = msgs + [{"role": "user",
+                "content": "Reply now with the final answer text only."}]
+        req = urllib.request.Request(
+            kilo_base() + "/api/gateway/chat/completions",
+            data=json.dumps(payload).encode(), headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=75) as r:
+                data = json.loads(r.read().decode("utf8", "replace"))
+        except urllib.error.HTTPError as e:
+            last = ("AI is busy right now (rate limit) — try again in a minute"
+                    if e.code == 429 else f"AI service refused the request (HTTP {e.code})")
+            if e.code == 429 and attempt == 0:
+                time.sleep(2); continue
+            raise RuntimeError(last)
+        except Exception as e:
+            last = f"Could not reach the AI ({type(e).__name__}) — try again"
+            if attempt == 0: continue
+            raise RuntimeError(last)
+        reply = _kilo_content(data)
+        if reply:
+            return reply[:6000], {"model": data.get("model") or model,
+                                   "key_configured": bool(cfg.get("kilo_api_key"))}
+        last = "AI sent an empty reply — try again"
+    raise RuntimeError(last)
+
+def test_kilo():
+    try:
+        reply, info = kilo_chat([{"role": "user", "text": "Say OK in one word."}])
+        return True, f"Kilo AI works ({info['model']}, key {'saved' if info['key_configured'] else 'not set — using free no-key limit'}): {reply[:60]}"
+    except RuntimeError as e:
+        return False, str(e)
