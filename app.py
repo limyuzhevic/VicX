@@ -7,12 +7,18 @@ written to a local owner outbox — never fake-sent), subscription-proof upload,
 owner approval queue, persisted chats, both engines detected on this machine,
 persisted render jobs with a one-at-a-time worker invoking the real engines'
 script/validation pipeline stages.
-Render jobs run on Kaggle (private GPU kernel per job, deleted after);
+Render jobs run on Colab GPU (Muse-operated notebook per job; no Colab API)
+with CPU-cores fallback when the GPU is full ("GPU on queue — using CPU
+cores"). Kaggle path remains available via VICX_RENDER_BACKEND=kaggle;
 verification codes are queued for atlas to personally email from
-vicx@muse.ai (Muse Mail). Public hosting fixed later.
+vicx@muse.ai (Muse Mail). Public hosting: Vercel frontend rewrites /api/*
+to this backend via a Cloudflare tunnel (see README 'Public hosting').
+All gates are enforced server-side; per-user limit 5 videos / rolling 24h
+(owner exempt).
 """
 import base64, hashlib, hmac, json, os, re, secrets, smtplib, sqlite3, subprocess
 import threading, time, urllib.request
+import features
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -27,6 +33,21 @@ VIC_ENGINE = Path(os.environ.get("VICX_VIC_ENGINE", HOME / "workspace/vic-engine
 VIC_LIGHT = Path(os.environ.get("VICX_VIC_LIGHT", HOME / "workspace/vic-engine-light"))
 PORT = int(os.environ.get("VICX_PORT", "8765"))
 HOST = os.environ.get("VICX_HOST", "127.0.0.1")
+# --- public hosting config (env-driven) ---
+DAILY_VIDEO_LIMIT = int(os.environ.get("VICX_DAILY_VIDEO_LIMIT", "5"))
+# CORS: comma list, e.g. "https://vicx.vercel.app,http://127.0.0.1:8765".
+# Default: localhost only. With Vercel rewrites the browser is same-origin and
+# CORS is not needed; set this only for a cross-origin frontend.
+CORS_ORIGINS = [x.strip().rstrip("/") for x in os.environ.get(
+    "VICX_CORS_ORIGINS", "http://127.0.0.1:8765,http://localhost:8765").split(",") if x.strip()]
+# Cookie mode: "lax" (same-site via Vercel rewrite, default) or "none"
+# (cross-site frontend; forces Secure). VICX_COOKIE_SECURE=1 adds Secure to Lax.
+COOKIE_SAMESITE = os.environ.get("VICX_COOKIE_SAMESITE", "lax").lower()
+COOKIE_SECURE = COOKIE_SAMESITE == "none" or os.environ.get("VICX_COOKIE_SECURE") == "1"
+# Trust X-Forwarded-For for client IP (set 1 only behind the tunnel/proxy,
+# otherwise rate limits would all share the tunnel's 127.0.0.1).
+TRUST_PROXY = os.environ.get("VICX_TRUST_PROXY") == "1"
+MAX_BODY = 8 * 1024 * 1024  # proof picture 5MB -> ~6.7MB base64
 
 RULES = {
     "santa": ("Santa hears you", "In this town, every time someone says Merry Christmas, Santa appears right behind them. Holly says Merry Christmas to Pip, and Santa pops up behind her. She turns around, but he is gone. Then Pip says it, and Santa appears behind Pip holding a tiny bell. Mrs Claus laughs and says he has been doing this all December. Holly whispers Merry Christmas one more time, and Santa appears with hot cocoa for everyone."),
@@ -59,9 +80,26 @@ def db():
     c.execute("""CREATE TABLE IF NOT EXISTS verification_outbox(id INTEGER PRIMARY KEY,
       user_id INTEGER, username TEXT, email TEXT, code TEXT, status TEXT,
       created_at REAL, expires_at REAL, sent_at REAL)""")
+    c.execute('''CREATE TABLE IF NOT EXISTS imported_characters(id INTEGER PRIMARY KEY,
+      user_id INTEGER, roblox_user_id INTEGER, username TEXT, display_name TEXT,
+      thumbnail TEXT, assets_json TEXT, set_json TEXT, items_downloaded INTEGER DEFAULT 0,
+      items_pending INTEGER DEFAULT 0, import_note TEXT, created_at REAL)''')
+    ucols=[r[1] for r in c.execute("PRAGMA table_info(users)")]
+    for col,typ in (("unlock_until","REAL"),("workink_key_hash","TEXT"),
+                    ("banned","INTEGER DEFAULT 0"),("timeout_until","REAL"),
+                    ("timeout_reason","TEXT"),("priority","INTEGER DEFAULT 0"),
+                    ("is_owner","INTEGER DEFAULT 0"),("last_login","REAL")):
+        if col not in ucols: c.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
+    c.execute('''CREATE TABLE IF NOT EXISTS admin_actions(id INTEGER PRIMARY KEY,
+      action TEXT, target_user_id INTEGER, target_username TEXT, detail TEXT, created_at REAL)''')
     cols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
-    for col in ("video_path","kaggle_slug","kaggle_status"):
+    for col in ("video_path","kaggle_slug","kaggle_status","backend","backend_message",
+                "colab_notebook_path","colab_status","character_name","character_json"):
         if col not in cols: c.execute(f"ALTER TABLE render_jobs ADD COLUMN {col} TEXT")
+    if "colab_queued_at" not in cols:
+        c.execute("ALTER TABLE render_jobs ADD COLUMN colab_queued_at REAL")
+    if "character_id" not in cols:
+        c.execute("ALTER TABLE render_jobs ADD COLUMN character_id INTEGER")
     c.commit(); return c
 
 def salt():
@@ -112,6 +150,37 @@ def queue_verification(user_id, username, email, code):
     os.chmod(DATA / "verification_outbox.jsonl", 0o600)
     return cur.lastrowid
 
+def seed_owner():
+    """Seed owner account 'vic' if VICX_SEED_OWNER_PASSWORD env is set.
+    No verification/proof/approval, permanent unlock bypass, priority, admin.
+    Only the PBKDF2 hash is stored; password never written anywhere."""
+    pw = os.environ.get("VICX_SEED_OWNER_PASSWORD")
+    if not pw: return
+    c = db()
+    row = c.execute("SELECT id FROM users WHERE username='vic'").fetchone()
+    if row:
+        c.execute("UPDATE users SET status='approved',is_owner=1,priority=1,banned=0,timeout_until=NULL WHERE id=?", (row["id"],))
+    else:
+        c.execute("""INSERT INTO users(username,email,pw_hash,status,ip_hash,created_at,approved_at,is_owner,priority)
+                     VALUES('vic','vic@vicx.local',?,'approved',?,?,?,1,1)""",
+                  (pw_hash(pw), h("owner"), time.time(), time.time()))
+    c.commit()
+
+def admin_log(action, target=None, detail=""):
+    c = db()
+    c.execute("INSERT INTO admin_actions(action,target_user_id,target_username,detail,created_at) VALUES(?,?,?,?,?)",
+              (action, target["id"] if target else None,
+               target["username"] if target else None, str(detail)[:300], time.time())); c.commit()
+
+def user_blocked(usr):
+    """Return message if banned/timed out, else None. Owner never blocked."""
+    if not usr or usr["is_owner"]: return None
+    if usr["banned"]: return "This account is banned by the owner."
+    if usr["timeout_until"] and usr["timeout_until"] > time.time():
+        mins = int((usr["timeout_until"] - time.time()) / 60) + 1
+        return f"Timed out by the owner ({usr['timeout_reason'] or 'no reason given'}) — back in about {mins} min."
+    return None
+
 # ---------- engines ----------
 def engines():
     blender = sorted((HOME / "workspace/blender").glob("blender-*/blender"))
@@ -123,12 +192,12 @@ def engines():
     light_chrome = any((HOME / ".cache/puppeteer").glob("chrome/*/chrome-linux64/chrome")) or \
         any((HOME / ".cache/puppeteer").glob("chrome-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell"))
     return [
-        {"id": "vic", "name": "Vic Engine (Blender)", "path": str(VIC_ENGINE),
+        {"id": "vic", "name": "Vic Engine (Blender)",
          "installed": vic_ok, "ready": bool(vic_ok and blender and kokoro),
-         "detail": f"Blender {'found: '+str(blender[-1]) if blender else 'NOT found'} · Kokoro voice {'ready' if kokoro else 'missing'} · assets {'present' if (VIC_ENGINE/'assets/anims/r15.json').exists() else 'missing'} · renderer auto (GPU Cycles if available, Eevee fallback). Full 1080x1920 render is slow on this VM (no GPU)."},
-        {"id": "light", "name": "Vic Engine Light", "path": str(VIC_LIGHT),
+         "detail": f"Blender {'ready' if blender else 'NOT found'} · Kokoro voice {'ready' if kokoro else 'missing'} · assets {'present' if (VIC_ENGINE/'assets/anims/r15.json').exists() else 'missing'} · renderer auto (Cycles GPU cloud, CPU-cores fallback)."},
+        {"id": "light", "name": "Vic Engine Light",
          "installed": light_ok, "ready": bool(light_ok and light_deps and light_chrome),
-         "detail": f"Code + 38 character sets present · Node render deps {'installed' if light_deps else 'NOT installed yet (needs npm install in template/ — puppeteer/three)'} · rendering Chrome {'installed' if light_chrome else 'NOT installed yet (needs: npx puppeteer browsers install chrome)'} · free version for everyone."},
+         "detail": f"Code + 38 character sets present · Node render deps {'installed' if light_deps else 'NOT installed yet'} · rendering Chrome {'installed' if light_chrome else 'NOT installed yet'} · free version for everyone."},
     ]
 
 # ---------- preview video (real playable MP4) + C++ probe ----------
@@ -158,7 +227,7 @@ def make_preview_video(jdir, title, script, engine):
     out=jdir/"preview.mp4"
     proc=subprocess.Popen(["ffmpeg","-y","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W}x{H}",
         "-r",str(FPS),"-i","-","-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=44100",
-        "-shortest","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-movflags","+faststart",str(out)],
+        "-shortest","-threads","0","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-movflags","+faststart",str(out)],
         stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     frames=int(total*FPS)
     for i in range(frames):
@@ -192,8 +261,27 @@ def probe_video(path):
     try: return json.loads(r.stdout)
     except Exception: return {"error":r.stdout[:200]+r.stderr[:200]}
 
-# ---------- render worker (one at a time) ----------
+# ---------- render worker (one at a time, priority queue) ----------
 job_lock = threading.Lock()
+import heapq
+_job_heap = []; _job_cond = threading.Condition(); _worker_started = False
+def enqueue_job(job_id, priority=0):
+    global _worker_started
+    with _job_cond:
+        heapq.heappush(_job_heap, (-int(priority or 0), time.time(), job_id))
+        if not _worker_started:
+            _worker_started = True
+            threading.Thread(target=_job_worker, daemon=True).start()
+        _job_cond.notify()
+def _job_worker():
+    while True:
+        with _job_cond:
+            while not _job_heap: _job_cond.wait()
+            _, _, job_id = heapq.heappop(_job_heap)
+        try: run_job(job_id)
+        except Exception: pass
+def queue_order():
+    with _job_cond: return [j for _, _, j in sorted(_job_heap)]
 def run_job(job_id):
     with job_lock:
         c = db(); job = c.execute("SELECT * FROM render_jobs WHERE id=?", (job_id,)).fetchone()
@@ -207,12 +295,58 @@ def run_job(job_id):
             f"In this town, {job['prompt'].strip() or 'something strange happens every morning'}. "
             "At first nobody believes it. Then it happens to the Mayor in front of the whole town. "
             "Everyone works together, and by sunset the strange rule becomes the town's favourite tradition."))
+        character = None
+        try: character = json.loads(job["character_json"]) if job["character_json"] else None
+        except Exception: character = None
+        if character:
+            (jdir / "character.json").write_text(json.dumps(character, indent=2))
+            script = script + f" Featuring {character.get('description') or character.get('name')} (imported Roblox character {character.get('name')})."
         (jdir / "script.txt").write_text(script + "\n")
         (jdir / "story.json").write_text(json.dumps({"title": title, "rule": job["rule"],
             "prompt": job["prompt"], "engine": job["engine"], "script": script}, indent=2))
         log = f"Script written ({len(script.split())} words): {title}\n"
+        # ---- Colab GPU render (Muse-operated notebook) + CPU fallback ----
+        backend_pref = os.environ.get("VICX_RENDER_BACKEND", "colab")
+        if backend_pref == "colab" and os.environ.get("VICX_COLAB_RENDER", "1") != "0":
+            import colab_render
+            nb = colab_render.build_notebook(job_id, job["engine"], title, script, job["prompt"], jdir, character=character)
+            wait = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
+            c.execute("""UPDATE render_jobs SET backend='colab_gpu', colab_notebook_path=?,
+                         colab_status='queued', colab_queued_at=?,
+                         backend_message='Queued for Colab GPU' WHERE id=?""",
+                      (str(nb), time.time(), job_id)); c.commit()
+            upd("queued_colab_gpu",
+                "Queued for Colab GPU — notebook ready, waiting for GPU render", log)
+            deadline = time.time() + wait; outcome = "timeout"
+            while time.time() < deadline:
+                row = c.execute("SELECT status,colab_status FROM render_jobs WHERE id=?",
+                                (job_id,)).fetchone()
+                if row["status"] == "done":
+                    outcome = "done"; break
+                if row["colab_status"] == "gpu_full":
+                    outcome = "gpu_full"; break
+                time.sleep(2)
+            if outcome == "done":
+                row = c.execute("SELECT stage FROM render_jobs WHERE id=?", (job_id,)).fetchone()
+                c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
+                    (job["chat_id"], "assistant",
+                     f"Job #{job_id} finished on Colab GPU. Video is below this chat — play, download, or save it.", time.time()))
+                c.commit(); return
+            # GPU full or waited too long -> CPU cores, tell them plainly
+            msg = colab_render.GPU_QUEUE_MESSAGE
+            reason = ("Colab GPU full/unavailable" if outcome == "gpu_full"
+                      else f"Colab GPU queue wait exceeded {wait}s")
+            log += f"{reason}. {msg}\n"
+            c.execute("""UPDATE render_jobs SET backend='cpu_fallback', backend_message=?,
+                         colab_status=? WHERE id=?""",
+                      (msg, outcome, job_id)); c.commit()
+            upd("running_cpu", msg + f" ({reason} — rendering on CPU cores instead)", log)
+            c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
+                (job["chat_id"], "assistant",
+                 f"Job #{job_id}: {msg}. Rendering on CPU cores instead — video will appear below this chat.", time.time()))
+            c.commit()
         # ---- Kaggle render: private GPU kernel per job, deleted after ----
-        if os.environ.get("VICX_KAGGLE_RENDER", "1") != "0":
+        if backend_pref == "kaggle" and os.environ.get("VICX_KAGGLE_RENDER", "1") != "0":
             cap = int(os.environ.get("VICX_KAGGLE_DAILY_CAP", "10"))
             today = c.execute("SELECT COUNT(*) n FROM render_jobs WHERE kaggle_slug IS NOT NULL AND created_at>?",
                               (time.time() - 86400,)).fetchone()["n"]
@@ -270,23 +404,27 @@ def run_job(job_id):
                     if (clip / f).exists(): (jdir / f).write_bytes((clip / f).read_bytes())
                 log2 = f"$ make_video.py new {name}\n{r1.stdout}{r1.stderr}\n$ sets.py validate\n{r2.stdout}{r2.stderr}\n"
                 ok = r1.returncode == 0 and r2.returncode == 0
-                stage = "script + clip plan created in Vic Engine, sets validated (local fallback after Kaggle attempt above)."
+                stage = "script + clip plan created in Vic Engine, sets validated (CPU-cores render)."
             else:
                 upd("running", "Vic Engine Light: validating character sets", log)
                 r = subprocess.run(["node", "sets.mjs", "check"], cwd=VIC_LIGHT / "template",
                     capture_output=True, text=True, timeout=120)
                 log2 = f"$ node sets.mjs check\n{r.stdout[-2000:]}{r.stderr}\n"
                 ok = r.returncode == 0
-                stage = "script + story.json written, Light character sets validated (local fallback after Kaggle attempt above)."
+                stage = "script + story.json written, Light character sets validated (CPU-cores render)."
             video=None; probe={}
             if ok:
-                upd("running", "rendering playable preview video", log2)
+                upd("running_cpu" if backend_pref == "colab" else "running",
+                    "GPU on queue — using CPU cores: rendering playable preview video (all CPU cores)"
+                    if backend_pref == "colab" else "rendering playable preview video", log2)
                 video=make_preview_video(jdir,title,script,job["engine"])
                 probe=probe_video(video)
                 log2+=f"\npreview video: {video} probe(C++ media_probe)={json.dumps(probe)}\n"
-                stage+=f" Playable preview video ready below the chat ({probe.get('width')}x{probe.get('height')}, {probe.get('duration_sec')}s) — preview fallback, see Kaggle log above."
+                stage+=f" Playable preview video ready below the chat ({probe.get('width')}x{probe.get('height')}, {probe.get('duration_sec')}s) — CPU-cores preview render."
                 c.execute("UPDATE render_jobs SET video_path=? WHERE id=?",(str(video),job_id)); c.commit()
             (jdir / "log.txt").write_text(log + log2)
+            if backend_pref != "colab":
+                c.execute("UPDATE render_jobs SET backend=COALESCE(backend,'cpu_fallback') WHERE id=?", (job_id,)); c.commit()
             upd("done" if ok else "failed", stage, log2, str(video) if video else str(jdir / "script.txt"))
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                 (job["chat_id"], "assistant",
@@ -294,6 +432,31 @@ def run_job(job_id):
             c.commit()
         except Exception as e:
             upd("failed", f"error: {e}", log)
+
+# ---------- daily video limit (server-side, rolling 24h) ----------
+def video_quota(c, usr):
+    """5 videos per rolling 24h for normal+priority users; owner exempt.
+    Returns dict for API/UI. reset_at = when the oldest counted job ages out."""
+    now = time.time()
+    if usr["is_owner"]:
+        return {"limit": None, "used": 0, "remaining": None, "exempt": True,
+                "window": "rolling_24h", "reset_at": None}
+    rows = c.execute("SELECT created_at FROM render_jobs WHERE user_id=? AND created_at>? "
+                     "ORDER BY created_at", (usr["id"], now - 86400)).fetchall()
+    used = len(rows)
+    reset_at = (rows[0]["created_at"] + 86400) if used >= DAILY_VIDEO_LIMIT and rows else None
+    return {"limit": DAILY_VIDEO_LIMIT, "used": used,
+            "remaining": max(0, DAILY_VIDEO_LIMIT - used), "exempt": False,
+            "window": "rolling_24h", "reset_at": reset_at}
+
+def job_public(row):
+    """Job dict safe for clients: no server paths, no log, no character JSON."""
+    d = dict(row)
+    d["has_video"] = bool(d.pop("video_path", None))
+    for k in ("output_path", "colab_notebook_path", "log", "character_json",
+              "kaggle_slug", "kaggle_status", "user_id"):
+        d.pop(k, None)
+    return d
 
 # ---------- http ----------
 RATE = {}
@@ -305,14 +468,41 @@ def rate_ok(ip, bucket, limit=20, window=600):
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def client_ip(self):
+        if TRUST_PROXY:
+            xff = self.headers.get("X-Forwarded-For", "")
+            if xff: return xff.split(",")[0].strip()
+        return self.client_address[0]
+    def cors_origin(self):
+        o = (self.headers.get("Origin") or "").rstrip("/")
+        return o if o and o in CORS_ORIGINS else None
+    def extra_headers(self):
+        o = self.cors_origin()
+        if o:
+            self.send_header("Access-Control-Allow-Origin", o)
+            self.send_header("Access-Control-Allow-Credentials", "true")
+            self.send_header("Vary", "Origin")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+    def do_OPTIONS(self):
+        self.send_response(204); self.extra_headers()
+        if self.cors_origin():
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-VicX-Client, Range")
+            self.send_header("Access-Control-Max-Age", "86400")
+        self.send_header("Content-Length", "0"); self.end_headers()
     def send_json(self, obj, code=200, cookie=None):
         b = json.dumps(obj).encode()
         self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.extra_headers()
         self.send_header("Content-Length", str(len(b)))
         if cookie: self.send_header("Set-Cookie", cookie)
         self.end_headers(); self.wfile.write(b)
     def body(self):
         n = int(self.headers.get("Content-Length", 0))
+        if n > MAX_BODY: raise ValueError("body too large")
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
     def session(self):
         ck = SimpleCookie(self.headers.get("Cookie", ""))
@@ -326,16 +516,44 @@ class H(BaseHTTPRequestHandler):
         return db().execute("SELECT * FROM users WHERE id=?", (s["user_id"],)).fetchone()
     def is_admin(self):
         s = self.session(); return bool(s and s["is_admin"])
+    def gate(self):
+        """None if unlocked, else (state) for locked response. Admin bypasses."""
+        usr = self.user()
+        if not usr: return None
+        if usr["is_owner"]: return None
+        st = features.unlock_state(usr, is_admin=self.is_admin())
+        return None if st["unlocked"] else st
+    def locked(self):
+        usr = self.user()
+        if usr and not usr["is_owner"] and usr["status"] != "approved":
+            self.send_json({"error": f"account is {usr['status']} — login unlocks after the owner approves your application",
+                            "blocked": True, "status": usr["status"]}, 403); return True
+        blocked = user_blocked(usr) if usr else None
+        if blocked:
+            self.send_json({"error": blocked, "blocked": True}, 403); return True
+        st = self.gate()
+        if st is None: return False
+        self.send_json({"error": st["message"], "locked": True, "unlock": st}, 423)
+        return True
     def new_session(self, user_id=None, admin=0):
         tok = secrets.token_urlsafe(32); c = db()
         c.execute("INSERT INTO sessions VALUES(?,?,?,?)", (h(tok), user_id, admin, time.time() + 7*86400)); c.commit()
-        return f"vicx_session={tok}; HttpOnly; SameSite=Lax; Path=/; Max-Age={7*86400}"
+        ss = "None" if COOKIE_SAMESITE == "none" else "Lax"
+        sec = "; Secure" if COOKIE_SECURE else ""
+        return f"vicx_session={tok}; HttpOnly; SameSite={ss}{sec}; Path=/; Max-Age={7*86400}"
 
     def do_GET(self):
         u = urlparse(self.path); p = u.path
+        if p == "/config.js":
+            f = PUBLIC / "config.js"
+            b = f.read_bytes() if f.exists() else b"window.VICX_API_BASE='';"
+            self.send_response(200); self.send_header("Content-Type", "text/javascript")
+            self.extra_headers()
+            self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         if p in ("/", "/admin"):
             b = (PUBLIC / "index.html").read_bytes()
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.extra_headers()
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         if p.startswith("/public/"):
             f = (PUBLIC / p[len("/public/"):]).resolve()
@@ -344,30 +562,75 @@ class H(BaseHTTPRequestHandler):
                 b = f.read_bytes(); ct = {".png": "image/png", ".jpg": "image/jpeg",
                     ".js": "text/javascript", ".css": "text/css"}.get(f.suffix, "application/octet-stream")
                 self.send_response(200); self.send_header("Content-Type", ct)
+                self.extra_headers()
                 self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         c = db()
         if p == "/api/health":
-            return self.send_json({"ok": True, "verification": "atlas personally emails codes from vicx@muse.ai",
-                "kaggle_render": os.environ.get("VICX_KAGGLE_RENDER", "1") != "0",
-                "kaggle_daily_cap": int(os.environ.get("VICX_KAGGLE_DAILY_CAP", "10")),
-                "pending_verification_emails": c.execute(
-                    "SELECT COUNT(*) n FROM verification_outbox WHERE status='pending_send'").fetchone()["n"],
-                "users": c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]})
+            # Public: minimal. Detail (counts, secret-config status) is admin-only.
+            out = {"ok": True, "render_backend": os.environ.get("VICX_RENDER_BACKEND", "colab"),
+                   "daily_video_limit": DAILY_VIDEO_LIMIT,
+                   "workink_configured": bool(features.load_secrets().get("workink_link_url"))}
+            if self.is_admin():
+                out.update({
+                    "verification": "atlas personally emails codes from vicx@muse.ai",
+                    "colab_gpu_wait_sec": int(os.environ.get("VICX_COLAB_GPU_WAIT", "600")),
+                    "pending_colab_jobs": c.execute(
+                        "SELECT COUNT(*) n FROM render_jobs WHERE status IN ('queued_colab_gpu','rendering_colab_gpu')").fetchone()["n"],
+                    "pending_verification_emails": c.execute(
+                        "SELECT COUNT(*) n FROM verification_outbox WHERE status='pending_send'").fetchone()["n"],
+                    "users": c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"],
+                    "secrets": features.secrets_status()})
+            return self.send_json(out)
         if p == "/api/engines": return self.send_json({"engines": engines(), "rules":
             [{"id": k, "title": v[0]} for k, v in RULES.items()]})
         if p == "/api/me":
             usr = self.user()
             return self.send_json({"user": ({"username": usr["username"], "email": usr["email"],
-                "status": usr["status"]} if usr else None), "admin": self.is_admin()})
+                "status": usr["status"], "is_owner": bool(usr["is_owner"]),
+                "priority": bool(usr["priority"])} if usr else None), "admin": self.is_admin(),
+                "unlock": features.unlock_state(usr, is_admin=self.is_admin()) if usr else None,
+                "is_owner": bool(usr["is_owner"]) if usr else False,
+                "priority": bool(usr["priority"]) if usr else False,
+                "video_quota": video_quota(c, usr) if usr else None})
+        if p == "/api/unlock/status":
+            usr = self.user()
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            return self.send_json({"unlock": features.unlock_state(usr, is_admin=self.is_admin())})
+        if p == "/api/characters":
+            usr = self.user()
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            rows = c.execute("SELECT id,roblox_user_id,username,display_name,thumbnail,set_json,items_downloaded,items_pending,import_note,created_at FROM imported_characters WHERE user_id=? ORDER BY id DESC", (usr["id"],)).fetchall()
+            chars = []
+            for r in rows:
+                d = dict(r); d["set"] = json.loads(d.pop("set_json")); chars.append(d)
+            return self.send_json({"characters": chars})
+        if p == "/api/admin/users":
+            if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            rows = c.execute('''SELECT u.id,u.username,u.email,u.status,u.unlock_until,u.banned,
+                u.timeout_until,u.timeout_reason,u.priority,u.is_owner,u.last_login,u.created_at,
+                (SELECT COUNT(*) FROM render_jobs j WHERE j.user_id=u.id) jobs_count,
+                (SELECT COUNT(*) FROM imported_characters ic WHERE ic.user_id=u.id) characters_count
+                FROM users u ORDER BY u.is_owner DESC, u.id''').fetchall()
+            return self.send_json({"users": [dict(r) for r in rows]})
+        if p == "/api/admin/actions":
+            if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            rows = c.execute("SELECT * FROM admin_actions ORDER BY id DESC LIMIT 100").fetchall()
+            return self.send_json({"actions": [dict(r) for r in rows]})
+        if p == "/api/admin/secrets":
+            if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            return self.send_json({"secrets": features.secrets_status()})
         if p == "/api/chats":
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
             rows = c.execute("SELECT * FROM chats WHERE user_id=? ORDER BY updated_at DESC", (usr["id"],)).fetchall()
             return self.send_json({"chats": [dict(r) for r in rows]})
         m = re.match(r"/api/chats/(\d+)/messages", p)
         if m:
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
             chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (m.group(1), usr["id"])).fetchone()
             if not chat: return self.send_json({"error": "no such chat"}, 404)
             msgs = c.execute("SELECT role,text,created_at FROM messages WHERE chat_id=? ORDER BY id", (chat["id"],)).fetchall()
@@ -375,21 +638,25 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/jobs":
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
-            rows = c.execute("SELECT id,chat_id,engine,rule,prompt,status,stage,output_path,video_path,created_at FROM render_jobs WHERE user_id=? ORDER BY id DESC LIMIT 50", (usr["id"],)).fetchall()
-            return self.send_json({"jobs": [dict(r) for r in rows]})
+            if self.locked(): return
+            rows = c.execute("SELECT * FROM render_jobs WHERE user_id=? ORDER BY id DESC LIMIT 50", (usr["id"],)).fetchall()
+            return self.send_json({"jobs": [job_public(r) for r in rows],
+                                   "video_quota": video_quota(c, usr)})
         m = re.match(r"/api/jobs/(\d+)$", p)
         if m:
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
             job = c.execute("SELECT * FROM render_jobs WHERE id=? AND user_id=?", (m.group(1), usr["id"])).fetchone()
             if not job: return self.send_json({"error": "no such job"}, 404)
-            return self.send_json({"job": dict(job)})
+            return self.send_json({"job": job_public(job), "video_quota": video_quota(c, usr)})
         m = re.match(r"/api/jobs/(\d+)/(video|download)", p)
         if m:
             usr = self.user()
             if not usr and not self.is_admin(): return self.send_json({"error": "login required"}, 401)
+            if usr and not self.is_admin() and self.locked(): return
             job = c.execute("SELECT * FROM render_jobs WHERE id=?", (m.group(1),)).fetchone()
-            if not job or (usr and job["user_id"] != usr["id"]) or not job["video_path"] or not Path(job["video_path"]).exists():
+            if not job or (usr and job["user_id"] != usr["id"] and not self.is_admin()) or not job["video_path"] or not Path(job["video_path"]).exists():
                 return self.send_json({"error": "no finished video for this job"}, 404)
             data = Path(job["video_path"]).read_bytes()
             fname = "vicx-" + re.sub(r"[^A-Za-z0-9]+", "-", (job["prompt"] or job["rule"] or "town-story")).strip("-").lower()[:50] + ".mp4"
@@ -399,7 +666,7 @@ class H(BaseHTTPRequestHandler):
             if mm:
                 start = int(mm.group(1)); end = int(mm.group(2)) if mm.group(2) else end; code = 206
             chunk = data[start:end+1]
-            self.send_response(code); self.send_header("Content-Type", "video/mp4")
+            self.send_response(code); self.send_header("Content-Type", "video/mp4"); self.extra_headers()
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
             if m.group(2) == "download":
@@ -407,7 +674,8 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(chunk))); self.end_headers(); self.wfile.write(chunk); return
         if p == "/api/admin/applications":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
-            rows = c.execute("SELECT * FROM applications ORDER BY id DESC").fetchall()
+            rows = c.execute("SELECT id,user_id,username,email,status,created_at,decided_at,"
+                             "(proof_path IS NOT NULL) has_proof FROM applications ORDER BY id DESC").fetchall()
             return self.send_json({"applications": [dict(r) for r in rows]})
         m = re.match(r"/api/admin/proof/(\d+)", p)
         if m:
@@ -417,13 +685,18 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "no proof"}, 404)
             b = Path(app["proof_path"]).read_bytes()
             ct = "image/png" if b[:4] == b"\x89PNG" else "image/jpeg" if b[:2] == b"\xff\xd8" else "image/webp"
-            self.send_response(200); self.send_header("Content-Type", ct)
+            self.send_response(200); self.send_header("Content-Type", ct); self.extra_headers()
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         return self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
-        p = urlparse(self.path).path; ip = self.client_address[0]; c = db()
+        p = urlparse(self.path).path; ip = self.client_ip(); c = db()
+        # CSRF: cookie-auth POSTs must carry a custom header (a cross-site form
+        # cannot set it; cross-site fetch would need CORS preflight approval).
+        if self.headers.get("X-VicX-Client") != "1":
+            return self.send_json({"error": "missing X-VicX-Client header"}, 403)
         try: d = self.body()
+        except ValueError: return self.send_json({"error": "request too large"}, 413)
         except Exception: return self.send_json({"error": "bad json"}, 400)
         if p == "/api/signup":
             if not rate_ok(ip, "signup", 10): return self.send_json({"error": "too many signups, wait a bit"}, 429)
@@ -453,6 +726,7 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "outbox_id": outbox_id,
                 "message": "New code queued — atlas will personally email it from vicx@muse.ai. It expires in 15 minutes."})
         if p in ("/api/verify", "/api/proof"):
+            if not rate_ok(ip, "verify", 15): return self.send_json({"error": "too many tries, wait a bit"}, 429)
             usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(d.get("pending_token", "")),)).fetchone()
             if not usr: return self.send_json({"error": "signup session expired, sign up again"}, 401)
             if p == "/api/verify":
@@ -485,12 +759,19 @@ class H(BaseHTTPRequestHandler):
             if usr["status"] != "approved":
                 return self.send_json({"error": f"account is {usr['status']} — login unlocks after the owner approves your application",
                                        "status": usr["status"]}, 403)
-            return self.send_json({"ok": True, "username": usr["username"]}, cookie=self.new_session(usr["id"]))
+            blocked = user_blocked(usr)
+            if blocked: return self.send_json({"error": blocked}, 403)
+            c.execute("UPDATE users SET last_login=? WHERE id=?", (time.time(), usr["id"])); c.commit()
+            return self.send_json({"ok": True, "username": usr["username"],
+                "is_owner": bool(usr["is_owner"]), "priority": bool(usr["priority"])},
+                cookie=self.new_session(usr["id"], 1 if usr["is_owner"] else 0))
         if p == "/api/logout":
             ck = SimpleCookie(self.headers.get("Cookie", ""))
             if "vicx_session" in ck:
                 c.execute("DELETE FROM sessions WHERE token_hash=?", (h(ck["vicx_session"].value),)); c.commit()
-            return self.send_json({"ok": True}, cookie="vicx_session=; HttpOnly; Path=/; Max-Age=0")
+            ss = "None" if COOKIE_SAMESITE == "none" else "Lax"
+            sec = "; Secure" if COOKIE_SECURE else ""
+            return self.send_json({"ok": True}, cookie=f"vicx_session=; HttpOnly; SameSite={ss}{sec}; Path=/; Max-Age=0")
         if p == "/api/admin/login":
             if not rate_ok(ip, "admin", 10): return self.send_json({"error": "too many tries"}, 429)
             if not hmac.compare_digest(str(d.get("password", "")), admin_password()):
@@ -505,11 +786,103 @@ class H(BaseHTTPRequestHandler):
             c.execute("UPDATE applications SET status=?,decided_at=? WHERE id=?", (decision, time.time(), app["id"]))
             c.execute("UPDATE users SET status=?,approved_at=? WHERE id=?",
                       (decision, time.time() if decision == "approved" else None, app["user_id"])); c.commit()
+            admin_log(decision, c.execute("SELECT * FROM users WHERE id=?", (app["user_id"],)).fetchone())
             return self.send_json({"ok": True, "status": decision})
+        m = re.match(r"/api/admin/users/(\d+)/(ban|unban|timeout|untimeout|delete|reset-unlock|priority|unpriority)", p)
+        if m:
+            if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            target = c.execute("SELECT * FROM users WHERE id=?", (m.group(1),)).fetchone()
+            if not target: return self.send_json({"error": "no such user"}, 404)
+            act = m.group(2)
+            if target["is_owner"] and act in ("ban", "timeout", "delete"):
+                return self.send_json({"error": "the owner account cannot be banned/timed out/deleted"}, 400)
+            if act == "ban": c.execute("UPDATE users SET banned=1 WHERE id=?", (target["id"],))
+            elif act == "unban": c.execute("UPDATE users SET banned=0 WHERE id=?", (target["id"],))
+            elif act == "timeout":
+                hours = float(d.get("hours", 24)); hours = min(max(hours, 0.01), 24*30)
+                c.execute("UPDATE users SET timeout_until=?,timeout_reason=? WHERE id=?",
+                          (time.time() + hours*3600, str(d.get("reason", ""))[:200], target["id"]))
+            elif act == "untimeout": c.execute("UPDATE users SET timeout_until=NULL,timeout_reason=NULL WHERE id=?", (target["id"],))
+            elif act == "delete":
+                for tbl in ("messages",):
+                    c.execute(f"DELETE FROM {tbl} WHERE chat_id IN (SELECT id FROM chats WHERE user_id=?)", (target["id"],))
+                for tbl in ("chats", "render_jobs", "imported_characters", "applications", "verification_outbox", "sessions"):
+                    c.execute(f"DELETE FROM {tbl} WHERE user_id=?", (target["id"],))
+                c.execute("DELETE FROM users WHERE id=?", (target["id"],))
+            elif act == "reset-unlock":
+                c.execute("UPDATE users SET unlock_until=NULL,workink_key_hash=NULL WHERE id=?", (target["id"],))
+            elif act == "priority": c.execute("UPDATE users SET priority=1 WHERE id=?", (target["id"],))
+            elif act == "unpriority": c.execute("UPDATE users SET priority=0 WHERE id=?", (target["id"],))
+            c.commit(); admin_log(act, target, d.get("reason", "") if act == "timeout" else "")
+            return self.send_json({"ok": True, "action": act, "username": target["username"]})
+        if p == "/api/admin/secrets":
+            if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            return self.send_json({"ok": True, "secrets": features.save_secrets(d)})
+        if p in ("/api/admin/secrets/test-roblox", "/api/admin/secrets/test-workink"):
+            if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            ok, msg = features.test_roblox_key() if p.endswith("roblox") else features.test_workink()
+            return self.send_json({"ok": ok, "message": msg})
+        if p == "/api/unlock/verify":
+            usr = self.user()
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if not usr["is_owner"] and usr["status"] != "approved":
+                return self.send_json({"error": "account not approved yet"}, 403)
+            blocked = user_blocked(usr)
+            if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
+            if not rate_ok(ip, "unlock", 15): return self.send_json({"error": "too many key tries, wait a bit"}, 429)
+            token = str(d.get("token", "")).strip()
+            if token and c.execute("SELECT 1 FROM users WHERE workink_key_hash=?", (h(token),)).fetchone():
+                return self.send_json({"error": "That key was already used — get a fresh key"}, 400)
+            ok, info = features.verify_workink_token(token, client_ip=ip)
+            if not ok: return self.send_json({"error": info}, 400)
+            until = time.time() + 24*3600
+            c.execute("UPDATE users SET unlock_until=?,workink_key_hash=? WHERE id=?", (until, h(token), usr["id"])); c.commit()
+            usr = c.execute("SELECT * FROM users WHERE id=?", (usr["id"],)).fetchone()
+            return self.send_json({"ok": True, "unlock": features.unlock_state(usr, is_admin=self.is_admin()),
+                "message": "Unlocked for 24 hours 🎉"})
         # logged-in area
         usr = self.user()
+        if p == "/api/import":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            if not rate_ok(ip, "import", 20, 3600) or not rate_ok(f"u{usr['id']}", "import", 10, 3600):
+                return self.send_json({"error": "import limit, wait a bit"}, 429)
+            try:
+                char = features.fetch_roblox_avatar(d.get("link", ""))
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 400)
+            except Exception as e:
+                return self.send_json({"error": f"Roblox lookup failed ({type(e).__name__}) — check the link/username"}, 502)
+            existing = c.execute("SELECT id FROM imported_characters WHERE user_id=? AND roblox_user_id=?",
+                                 (usr["id"], char["roblox_user_id"])).fetchone()
+            if existing:
+                return self.send_json({"ok": True, "character_id": existing["id"], "already": True,
+                    "message": f"{char['username']} is already in your characters"})
+            cur = c.execute('''INSERT INTO imported_characters(user_id,roblox_user_id,username,display_name,thumbnail,assets_json,set_json,created_at)
+                VALUES(?,?,?,?,?,?,?,?)''', (usr["id"], char["roblox_user_id"], char["username"],
+                char["display_name"], char["thumbnail"], json.dumps(char["assets"]),
+                json.dumps(char["set"]), time.time())); c.commit()
+            dest = DATA / "imports" / str(usr["id"]) / str(cur.lastrowid)
+            downloaded, pending, note = features.download_import_items(char, dest)
+            (dest).mkdir(parents=True, exist_ok=True)
+            (dest / "set.json").write_text(json.dumps(char["set"], indent=2))
+            c.execute("UPDATE imported_characters SET set_json=?,items_downloaded=?,items_pending=?,import_note=? WHERE id=?",
+                      (json.dumps(char["set"]), downloaded, pending, note, cur.lastrowid)); c.commit()
+            return self.send_json({"ok": True, "character_id": cur.lastrowid, "username": char["username"],
+                "thumbnail": char["thumbnail"], "items_downloaded": downloaded, "items_pending": pending,
+                "message": f"Imported {char['username']} to your account" +
+                           (f" — {downloaded} items downloaded with your Open Cloud API" if downloaded else
+                            f" — {pending} items pending Open Cloud key" if pending else "")})
+        m = re.match(r"/api/characters/(\d+)/delete", p)
+        if m:
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            cur = c.execute("DELETE FROM imported_characters WHERE id=? AND user_id=?", (m.group(1), usr["id"])); c.commit()
+            if not cur.rowcount: return self.send_json({"error": "no such character"}, 404)
+            return self.send_json({"ok": True})
         if p == "/api/chats":
             if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
             cur = c.execute("INSERT INTO chats(user_id,title,engine,created_at,updated_at) VALUES(?,?,?,?,?)",
                 (usr["id"], d.get("title", "New town story")[:80], d.get("engine", "vic"), time.time(), time.time())); c.commit()
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
@@ -518,6 +891,7 @@ class H(BaseHTTPRequestHandler):
         m = re.match(r"/api/chats/(\d+)/(rename|delete|message)", p)
         if m:
             if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
             chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (m.group(1), usr["id"])).fetchone()
             if not chat: return self.send_json({"error": "no such chat"}, 404)
             if m.group(2) == "rename":
@@ -527,6 +901,8 @@ class H(BaseHTTPRequestHandler):
                 c.execute("DELETE FROM messages WHERE chat_id=?", (chat["id"],))
                 c.execute("DELETE FROM chats WHERE id=?", (chat["id"],)); c.commit()
                 return self.send_json({"ok": True})
+            if m.group(2) == "message" and not rate_ok(f"u{usr['id']}", "message", 60, 3600):
+                return self.send_json({"error": "message limit, wait a bit"}, 429)
             text = d.get("text", "").strip()[:2000]
             if not text: return self.send_json({"error": "empty message"}, 400)
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "user", text, time.time()))
@@ -539,18 +915,38 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "reply": reply})
         if p == "/api/jobs":
             if not usr: return self.send_json({"error": "login required"}, 401)
-            if not rate_ok(ip, "jobs", 10, 3600): return self.send_json({"error": "job limit, wait a bit"}, 429)
+            if self.locked(): return
+            quota = video_quota(c, usr)
+            if not quota["exempt"] and quota["remaining"] <= 0:
+                hrs = max(1, round((quota["reset_at"] - time.time()) / 3600)) if quota["reset_at"] else 24
+                return self.send_json({
+                    "error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day. "
+                             f"Your next video slot opens in about {hrs}h "
+                             f"({time.strftime('%Y-%m-%d %H:%M', time.localtime(quota['reset_at'])) if quota['reset_at'] else 'tomorrow'}).",
+                    "video_quota": quota}, 429)
             engine = d.get("engine", "vic")
             if engine not in ("vic", "light"): return self.send_json({"error": "pick vic or light"}, 400)
             chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (d.get("chat_id"), usr["id"])).fetchone()
             if not chat: return self.send_json({"error": "pick a chat first"}, 400)
-            cur = c.execute("INSERT INTO render_jobs(user_id,chat_id,engine,rule,prompt,status,stage,log,created_at,updated_at) VALUES(?,?,?,?,?,'queued','waiting (one render at a time)','',?,?)",
-                (usr["id"], chat["id"], engine, d.get("rule", ""), d.get("prompt", "")[:500], time.time(), time.time())); c.commit()
-            threading.Thread(target=run_job, args=(cur.lastrowid,), daemon=True).start()
-            return self.send_json({"ok": True, "job_id": cur.lastrowid, "status": "queued"})
+            character = None
+            if d.get("character_id"):
+                row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
+                                (d["character_id"], usr["id"])).fetchone()
+                if not row: return self.send_json({"error": "that character is not in your account"}, 404)
+                character = json.loads(row["set_json"])
+            cur = c.execute("INSERT INTO render_jobs(user_id,chat_id,engine,rule,prompt,status,stage,backend,backend_message,log,character_id,character_name,character_json,created_at,updated_at) VALUES(?,?,?,?,?,'queued_colab_gpu','Queued for Colab GPU (one render at a time)','colab_gpu','Queued for Colab GPU','',?,?,?,?,?)",
+                (usr["id"], chat["id"], engine, d.get("rule", ""), d.get("prompt", "")[:500],
+                 d.get("character_id") or None, character["name"] if character else None,
+                 json.dumps(character) if character else None, time.time(), time.time())); c.commit()
+            enqueue_job(cur.lastrowid, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
+            return self.send_json({"ok": True, "job_id": cur.lastrowid, "status": "queued_colab_gpu",
+                "video_quota": video_quota(c, usr),
+                "backend": "colab_gpu",
+                "priority": bool(usr["priority"] or usr["is_owner"]),
+                "message": "Queued for Colab GPU" + (" (priority — jumps the queue 👑)" if (usr["priority"] or usr["is_owner"]) else "") + ". If the GPU is full: GPU on queue — using CPU cores."})
         return self.send_json({"error": "not found"}, 404)
 
 if __name__ == "__main__":
-    db(); admin_password()
+    db(); admin_password(); seed_owner()
     print(f"VicX running at http://{HOST}:{PORT}  data={DATA}  email_configured={email_configured()}")
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

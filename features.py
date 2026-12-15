@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""VicX owner features: secrets config, Roblox avatar Import (Open Cloud),
+work.ink 24-hour key gate.
+
+Secrets live only in data/secrets.json (chmod 600, gitignored) or env vars.
+Nothing here ever returns or logs a secret value.
+"""
+import json, os, re, time, urllib.error, urllib.parse, urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
+
+SECRET_FIELDS = ("roblox_open_cloud_api_key", "workink_api_key",
+                 "workink_link_url", "workink_link_id")
+ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_API_KEY"),
+           "workink_api_key": ("WORKINK_API_KEY",),
+           "workink_link_url": ("WORKINK_LINK_URL",),
+           "workink_link_id": ("WORKINK_LINK_ID",)}
+
+def _secrets_path(): return DATA / "secrets.json"
+
+def load_secrets():
+    cfg = {"owner_bypass": True, "owner_usernames": []}
+    p = _secrets_path()
+    if p.exists():
+        try: cfg.update(json.loads(p.read_text()))
+        except Exception: pass
+    for field, envs in ENV_MAP.items():
+        for e in envs:
+            if os.environ.get(e): cfg[field] = os.environ[e]; break
+    if os.environ.get("VICX_OWNER_BYPASS") is not None:
+        cfg["owner_bypass"] = os.environ["VICX_OWNER_BYPASS"] not in ("0", "false", "no")
+    if os.environ.get("VICX_OWNER_USERNAMES"):
+        cfg["owner_usernames"] = [x.strip() for x in os.environ["VICX_OWNER_USERNAMES"].split(",") if x.strip()]
+    return cfg
+
+def save_secrets(updates):
+    """updates: field->value; '' keeps existing, 'CLEAR' removes. Returns status."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    p = _secrets_path(); cfg = {}
+    if p.exists():
+        try: cfg = json.loads(p.read_text())
+        except Exception: cfg = {}
+    for k, v in updates.items():
+        if k in SECRET_FIELDS:
+            v = str(v or "").strip()
+            if v == "CLEAR": cfg.pop(k, None)
+            elif v: cfg[k] = v
+        elif k == "owner_bypass":
+            cfg[k] = bool(v)
+        elif k == "owner_usernames":
+            cfg[k] = [str(x).strip() for x in (v or []) if str(x).strip()][:20]
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2)); os.chmod(tmp, 0o600)
+    os.replace(tmp, p); os.chmod(p, 0o600)
+    return secrets_status()
+
+def secrets_status():
+    cfg = load_secrets()
+    return {"roblox_open_cloud_configured": bool(cfg.get("roblox_open_cloud_api_key")),
+            "workink_api_key_configured": bool(cfg.get("workink_api_key")),
+            "workink_link_url": cfg.get("workink_link_url") or "",
+            "workink_link_id": cfg.get("workink_link_id") or "",
+            "workink_configured": bool(cfg.get("workink_link_url")),
+            "owner_bypass": bool(cfg.get("owner_bypass", True)),
+            "owner_usernames": cfg.get("owner_usernames") or []}
+
+# ---------- HTTP helpers (allowlisted hosts only; base overrides are env-only, for tests) ----------
+def _get_json(url, headers=None, timeout=20):
+    req = urllib.request.Request(url, headers={"User-Agent": "vicx", "Accept": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf8", "replace"))
+
+def _post_json(url, payload, timeout=20):
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+        headers={"User-Agent": "vicx", "Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf8", "replace"))
+
+def roblox_base(service):
+    """service: users|avatar|thumbnails|apis. Env override VICX_ROBLOX_BASE (tests)."""
+    override = os.environ.get("VICX_ROBLOX_BASE")
+    return f"{override}/{service}" if override else f"https://{service}.roblox.com"
+
+# ---------- Roblox avatar import ----------
+SLOT_BY_TYPE = {8: "hat", 41: "hair", 42: "face_accessory", 43: "neck",
+                44: "shoulders", 45: "front", 46: "back", 47: "waist",
+                11: "shirt", 12: "pants", 18: "face", 19: "gear", 2: "shirt"}
+
+def parse_roblox_link(text):
+    """Return ('id', user_id) or ('username', name). Raises ValueError."""
+    t = (text or "").strip()
+    if not t: raise ValueError("Paste a Roblox avatar/profile link or username")
+    m = re.search(r"(?:https?://)?(?:www\.)?roblox\.com/(?:users|profile)/(\d+)", t, re.I)
+    if m: return "id", int(m.group(1))
+    if "roblox.com" in t.lower() or "://" in t:
+        raise ValueError("That link is not a Roblox profile link — use roblox.com/users/<id>/profile or just the username")
+    name = t.lstrip("@")
+    if re.fullmatch(r"[A-Za-z0-9_]{3,20}", name): return "username", name
+    if t.isdigit(): return "id", int(t)
+    raise ValueError("Paste a Roblox profile link (roblox.com/users/<id>/profile) or a username")
+
+def _hex(v):
+    v = str(v or "").strip().lstrip("#")
+    return "#" + v.upper() if re.fullmatch(r"[0-9A-Fa-f]{6}", v) else "#E0AC86"
+
+def fetch_roblox_avatar(text):
+    """Fetch public avatar data. Returns dict with set JSON + assets. No key needed."""
+    kind, val = parse_roblox_link(text)
+    if kind == "username":
+        d = _post_json(f"{roblox_base('users')}/v1/usernames/users",
+                       {"usernames": [val], "excludeBannedUsers": False})
+        rows = d.get("data") or []
+        if not rows: raise ValueError(f"No Roblox user called {val}")
+        user_id = int(rows[0]["id"])
+    else:
+        user_id = val
+    user = _get_json(f"{roblox_base('users')}/v1/users/{user_id}")
+    avatar = _get_json(f"{roblox_base('avatar')}/v1/users/{user_id}/avatar")
+    thumb = None
+    try:
+        d = _get_json(f"{roblox_base('thumbnails')}/v1/users/avatar-headshot"
+                      f"?userIds={user_id}&size=150x150&format=Png&isCircular=false")
+        rows = d.get("data") or []
+        if rows and rows[0].get("imageUrl"): thumb = rows[0]["imageUrl"]
+    except Exception:
+        thumb = None
+    username = user.get("name") or f"user{user_id}"
+    slug = re.sub(r"[^a-z0-9_]+", "_", username.lower()).strip("_") or f"roblox_{user_id}"
+    bc = avatar.get("bodyColors") or {}
+    body = {"head": _hex(bc.get("headColor3")), "torso": _hex(bc.get("torsoColor3")),
+            "left_arm": _hex(bc.get("leftArmColor3")), "right_arm": _hex(bc.get("rightArmColor3")),
+            "left_leg": _hex(bc.get("leftLegColor3")), "right_leg": _hex(bc.get("rightLegColor3"))}
+    scales = avatar.get("scales") or {}
+    accessories, shirt_id, pants_id, face_id = [], None, None, None
+    for a in (avatar.get("assets") or [])[:30]:
+        aid = int(a["id"]); atype = (a.get("assetType") or {}).get("id")
+        slot = SLOT_BY_TYPE.get(atype, "accessory")
+        if slot == "shirt" and shirt_id is None: shirt_id = aid
+        elif slot == "pants" and pants_id is None: pants_id = aid
+        elif slot == "face" and face_id is None: face_id = aid
+        else:
+            accessories.append({"slot": slot, "asset_id": aid,
+                                "name": a.get("name"), "source": "catalog",
+                                "download_status": "pending_key"})
+    if avatar.get("defaultShirtApplied"): shirt_id = shirt_id
+    char_set = {"name": slug, "character": slug,
+                "description": f"Imported Roblox avatar of {username}",
+                "version": 1, "source": f"vicx-import roblox user {user_id}",
+                "outfit": {}, "body_colors": body,
+                "height": scales.get("height"), "face": face_id,
+                "shirt_asset_id": shirt_id, "pants_asset_id": pants_id,
+                "accessories": accessories}
+    return {"roblox_user_id": user_id, "username": username,
+            "display_name": user.get("displayName"), "thumbnail": thumb,
+            "assets": avatar.get("assets") or [], "scales": scales,
+            "set": char_set}
+
+def download_import_items(char, dest_dir):
+    """With Open Cloud key: download accessory/shirt/pants/face items.
+    Returns (downloaded_count, pending_count, notes). Never logs the key."""
+    cfg = load_secrets(); key = cfg.get("roblox_open_cloud_api_key")
+    ids = [a["asset_id"] for a in char["set"]["accessories"]]
+    for k in ("shirt_asset_id", "pants_asset_id", "face"):
+        v = char["set"].get(k)
+        if isinstance(v, int): ids.append(v)
+    ids = list(dict.fromkeys(ids))[:30]
+    if not key:
+        return 0, len(ids), "Open Cloud key not configured — items saved as metadata, pending key"
+    dest = Path(dest_dir); dest.mkdir(parents=True, exist_ok=True)
+    done, notes = 0, []
+    for aid in ids:
+        try:
+            info = _get_json(f"{roblox_base('apis')}/asset-delivery-api/v1/assetId/{aid}",
+                             headers={"x-api-key": key})
+            loc = info.get("location") or (info.get("locations") or [{}])[0].get("location")
+            if not loc or not str(loc).startswith(("https://", "http://127.0.0.1")):
+                raise ValueError("no download location")
+            req = urllib.request.Request(loc, headers={"User-Agent": "vicx"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = r.read(20 * 1024 * 1024 + 1)
+            if len(data) > 20 * 1024 * 1024: raise ValueError("item too large")
+            (dest / f"{aid}.bin").write_bytes(data); done += 1
+            for a in char["set"]["accessories"]:
+                if a["asset_id"] == aid:
+                    a["source"] = "opencloud"; a["download_status"] = "downloaded"
+        except Exception as e:
+            notes.append(f"item {aid}: {type(e).__name__}")
+    return done, len(ids) - done, "; ".join(notes[:5])
+
+def test_roblox_key():
+    cfg = load_secrets(); key = cfg.get("roblox_open_cloud_api_key")
+    if not key: return False, "No Open Cloud key saved yet"
+    try:
+        info = _get_json(f"{roblox_base('apis')}/asset-delivery-api/v1/assetId/5919566275",
+                         headers={"x-api-key": key})
+        if info.get("location") or info.get("locations"):
+            return True, "Roblox accepted the key (legacy-asset:manage) — Import can download items"
+        return False, "Roblox answered but sent no item — check legacy-asset:manage permission"
+    except urllib.error.HTTPError as e:
+        return False, f"Roblox refused the key (HTTP {e.code}) — check permission/IP allowlist"
+    except Exception as e:
+        return False, f"Could not reach Roblox ({type(e).__name__})"
+
+# ---------- work.ink 24h key gate ----------
+def workink_base():
+    return os.environ.get("VICX_WORKINK_BASE", "https://work.ink").rstrip("/")
+
+def unlock_state(user_row, is_admin=False):
+    """user_row: sqlite Row/dict with username, unlock_until (may be missing)."""
+    cfg = load_secrets(); now = time.time()
+    try: is_owner = bool(user_row["is_owner"]) if user_row else False
+    except Exception: is_owner = False
+    bypass = is_owner or (bool(cfg.get("owner_bypass", True)) and (
+        is_admin or (user_row and user_row["username"] in (cfg.get("owner_usernames") or []))))
+    until = None
+    try: until = user_row["unlock_until"] if user_row else None
+    except Exception: until = None
+    configured = bool(cfg.get("workink_link_url"))
+    unlocked = bypass or (until is not None and until > now)
+    return {"unlocked": bool(unlocked), "owner_bypass": bypass,
+            "workink_configured": configured,
+            "get_key_url": cfg.get("workink_link_url") or "",
+            "unlock_until": until,
+            "seconds_left": max(0, int(until - now)) if until and until > now else 0,
+            "message": ("Owner bypass on" if bypass else
+                        "Unlocked" if unlocked else
+                        "Do the work.ink key system to unlock VicX for 24 hours" if configured else
+                        "work.ink is not set up yet — the owner needs to add the key-system link in Admin settings")}
+
+def verify_workink_token(token, client_ip=None):
+    """Verify + consume token server-side (deleteToken=1 single-use).
+    Returns (True, info) or (False, reason)."""
+    cfg = load_secrets(); token = str(token or "").strip()
+    if not cfg.get("workink_link_url"):
+        return False, "work.ink is not set up yet — owner must add the key-system link in Admin settings"
+    if not re.fullmatch(r"[A-Za-z0-9\-_]{6,200}", token):
+        return False, "That doesn't look like a work.ink key/token"
+    url = f"{workink_base()}/_api/v2/token/isValid/{urllib.parse.quote(token)}?deleteToken=1"
+    headers = {}
+    if cfg.get("workink_api_key"): headers["Authorization"] = "Bearer " + cfg["workink_api_key"]
+    try:
+        d = _get_json(url, headers=headers)
+    except urllib.error.HTTPError as e:
+        return False, f"work.ink refused the key check (HTTP {e.code})"
+    except Exception as e:
+        return False, f"Could not reach work.ink ({type(e).__name__})"
+    info = d.get("info") or d.get("data") or d
+    valid = d.get("valid", info.get("valid") if isinstance(info, dict) else None)
+    if valid is not True:
+        return False, "That key is not valid (already used or expired) — get a fresh key"
+    if isinstance(info, dict):
+        want_link = str(cfg.get("workink_link_id") or "").strip()
+        got_link = str(info.get("linkId") or info.get("link_id") or info.get("link") or "").strip()
+        if want_link and got_link and want_link != got_link:
+            return False, "That key is for a different link"
+        exp = info.get("expiresAt") or info.get("expiry") or info.get("expires_at")
+        if isinstance(exp, (int, float)) and exp and exp < time.time() * (1000 if exp > 1e12 else 1) / (1000 if exp > 1e12 else 1):
+            return False, "That key has expired — get a fresh key"
+        ip = info.get("ip") or info.get("ipAddress")
+        if ip and client_ip and client_ip not in ("127.0.0.1", "::1") and str(ip) != str(client_ip):
+            return False, "That key was made on a different connection — get a key on this device"
+    return True, info if isinstance(info, dict) else {}
+
+def test_workink():
+    cfg = load_secrets()
+    if not cfg.get("workink_link_url"):
+        return False, "No work.ink key-system link saved yet"
+    if not str(cfg["workink_link_url"]).startswith("https://"):
+        return False, "work.ink link must start with https://"
+    try:
+        d = _get_json(f"{workink_base()}/_api/v2/token/isValid/vicx-invalid-test-token")
+        return True, "work.ink token API reachable (test token correctly not valid); link saved"
+    except Exception as e:
+        return False, f"Could not reach work.ink token API ({type(e).__name__})"

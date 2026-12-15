@@ -51,28 +51,53 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`, `VICX_VIC_LIG
   (Blender + Kokoro — ready) and Vic Engine Light
   ( code + 38 sets present; Node render deps
   NOT installed yet). Status shown honestly in the picker.
-- **Render jobs — Kaggle notebook per job, deleted after:** persisted
-  queued→running→done/failed, one at a time. Each job pushes a private
-  Kaggle GPU script kernel (`vicx-job-<id>-<ts>`) via
-  `kaggle_render.py` (custom.kaggle surrogate auth, token never in files):
-  the kernel clones the chosen engine repo (limyuzhevic/Vic-engine or
-  Vic-engine-light), fetches assets, installs deps, attempts the render,
-  and outputs `vicx-output.mp4`. Worker polls status, downloads output to
-  `data/jobs/<id>/kaggle/`, then ALWAYS deletes the notebook (success or
-  failure) and verifies it's gone; slug/status/deletion are in the DB
-  (`kaggle_slug`, `kaggle_status`) and job log. Guards: 1 concurrent,
-  daily cap `VICX_KAGGLE_DAILY_CAP` (default 10/24h), timeout
-  `VICX_KAGGLE_TIMEOUT` (default 7200s), 429 = hard stop no retries,
-  `VICX_KAGGLE_RENDER=0` disables. If Kaggle fails/produces no MP4, it
-  falls back to the local engine stages + playable 540×960 preview MP4,
-  clearly logged. Finished video appears **below the chat**, playable,
-  with **Download** and **Save to Pictures**.
+- **Render jobs — Colab GPU, CPU-cores fallback when GPU is full:**
+  persisted jobs, one at a time, statuses
+  `queued_colab_gpu → rendering_colab_gpu → done` (or `running_cpu` on
+  fallback). Each job generates a ready-to-run Colab notebook
+  `data/jobs/<id>/vicx-job-<id>.ipynb` (+ `.py`) via `colab_render.py`:
+  clones the chosen engine, fetches assets, installs Blender/deps, renders
+  (Vic: Cycles GPU; Light: node render), prints `VICX_JOB_DONE {...}` and
+  downloads `out.mp4`. **There is no Colab API — Muse operates Colab in
+  the browser** (operator loop below). Finished video appears **below the
+  chat**, playable, with **Download** and **Save to Pictures**; the job
+  card shows backend (☁️ Colab GPU / 🖥 CPU cores), stage, and queue
+  message. Kaggle path remains available with
+  `VICX_RENDER_BACKEND=kaggle` (blocked on phone verification, see below).
+
+### Colab operator loop (Muse)
+Muse's scheduled check runs this loop for pending jobs:
+1. `python3 tools/check_colab_jobs.py` — pending Colab jobs as JSON
+   (notebook path, engine, waiting time). Empty = nothing to do.
+2. Open Colab signed in as the owner, set runtime to **GPU (T4)**, upload
+   the job notebook, Run all. Optionally
+   `python3 tools/mark_colab_rendering.py <id>`.
+3. **GPU full/unavailable** (no GPU runtime, notebook prints
+   `VICX_GPU_FULL`, or queue too long):
+   `python3 tools/mark_colab_gpu_full.py <id>` — the job automatically
+   switches to CPU-cores rendering (local engine stages + playable
+   540×960 preview MP4, ffmpeg on all CPU cores) and the user is told
+   **"GPU on queue — using CPU cores"** in the job card and chat.
+   Same fallback happens automatically if a job waits longer than
+   `VICX_COLAB_GPU_WAIT` seconds (default 600 = 10 min).
+4. On `VICX_JOB_DONE`, retrieve `out.mp4` (browser download from
+   `files.download`, or Drive) and run
+   `python3 tools/complete_colab_job.py <id> <path-to-out.mp4>` — copies
+   it to `data/jobs/<id>/colab-output.mp4`, marks the job done
+   (backend `colab_gpu`), video appears below the chat.
+
+Proven 2026-12-15 on free Colab T4: Vic Engine Cycles GPU preview
+~1.4 s/frame, full demo 9.4 min, `out.mp4` downloaded via browser.
+Operator-dependent: actually running the notebook in Colab and retrieving
+the MP4 (no direct API); custom-script staging in the notebook is the
+engine's skeleton plan (one beat per sentence) until staged properly.
 
 ## Honest limits / needs external config for public launch
-1. **Full Vic Blender render on Kaggle is attempted, not yet proven** —
-   the kernel script logs every stage and only a downloaded engine MP4
-   counts as success; otherwise the job honestly falls back to preview.
-   Kaggle GPU quota (~30h/week) caps public use; one job at a time.
+1. **Colab execution is Muse-operated, not an API** — jobs wait in
+   `queued_colab_gpu` until Muse's operator loop runs the notebook in
+   the browser and retrieves the MP4; GPU-full/timeout falls back to
+   CPU cores with the user told "GPU on queue — using CPU cores".
+   Kaggle remains blocked on phone verification (evidence below).
 2. **Verification emails depend on atlas's sending loop** — codes queue in
    the outbox until Muse personally sends them from vicx@muse.ai and
    marks them sent (tools above). 15-min expiry starts at signup, so
@@ -87,8 +112,9 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`, `VICX_VIC_LIG
 ```
 python3 ~/workspace/vicx-app/tests/test_e2e.py
 ```
-Temp dataset (Kaggle disabled in tests): signup → code via verification outbox + tools → proof → login blocked → admin approve → login →
-chat → jobs on BOTH engines → done. Test data deleted after; the Vic test job
+Temp dataset: signup → code via verification outbox + tools → proof → login blocked → admin approve → login →
+chat → Vic job queued_colab_gpu → simulated GPU-full → CPU-cores fallback done (playable MP4, exact queue message) →
+Light job queued_colab_gpu → operator checker/rendering/complete tools → done (backend colab_gpu). Test data deleted after; the Vic test job
 also creates `bounce/clips/vicx_job_<id>` inside Vic Engine (harmless).
 
 ## Kaggle test evidence (2026-12-15)
@@ -113,3 +139,80 @@ secure connector, email/admin secrets via environment variables
 (`VICX_ADMIN_PASSWORD`, Resend/SMTP env). The hero picture is embedded
 in `public/index.html` as a data URI; `public/hero.png` (local only)
 is used for preview-video frames when present.
+
+## Import characters (Roblox Open Cloud) + work.ink 24h key + owner/admin
+- **Owner account `vic`**: seeded only when `VICX_SEED_OWNER_PASSWORD` env is
+  set at startup (only the PBKDF2 hash is stored). No verification code, no
+  proof picture, no approval, permanent 24h-key bypass, GPU priority
+  (jobs jump the queue), admin rights. Never hardcode its password.
+- **Owner settings (Admin page)**: paste Roblox Open Cloud API key
+  (`legacy-asset:manage`, create at create.roblox.com/dashboard/credentials,
+  IP allowlist 0.0.0.0/0), work.ink key-system link, optional link ID/API
+  key, owner usernames, owner-bypass toggle. Saved only in
+  `data/secrets.json` (chmod 600, gitignored, never shown back/logged);
+  env overrides `ROBLOX_OPEN_CLOUD_API_KEY`, `WORKINK_API_KEY`,
+  `WORKINK_LINK_URL`, `WORKINK_LINK_ID`. Test buttons check both services.
+- **⬇ Import button** (chat app): paste a Roblox profile link
+  (`roblox.com/users/<id>/profile`) or username → public avatar fetched
+  (wearing assets, body colors, scales, thumbnail), saved per-account as a
+  Vic Engine set JSON (`imported_characters` table + `data/imports/`).
+  With the Open Cloud key, accessory/shirt/pants/face items download via
+  the legacy-asset endpoint; without it they are honestly marked pending.
+  Pick an imported character in the chat — it is passed into the job
+  script/notebook (`character.json`, `VICX_CHARACTER_SET`).
+- **work.ink 24-hour key gate**: approved accounts are locked after 24h.
+  Locked screen: "Get key" opens the owner's work.ink key-system link
+  (set its destination back to VicX with `?hash={TOKEN}`), paste the key,
+  backend verifies server-side via
+  `GET https://work.ink/_api/v2/token/isValid/<token>?deleteToken=1`
+  (single-use; link ID/IP checked when returned), unlocks 24h, stores only
+  the key hash. Countdown shown in the top bar. If work.ink is not
+  configured the gate says setup is needed — no fake unlock (owner bypass
+  excepted, default ON for admin/owner usernames).
+- **Admin panel**: all users (Gmail, status, unlock expiry, jobs, last
+  login, characters count), approve/reject, ban/unban, timeout
+  1h/24h/7d with reason (auto-expires, message shown), delete user,
+  reset unlock, grant/revoke priority. Every action logged in
+  `admin_actions`. Job queue: owner > priority > FIFO.
+- Tests: `python3 tests/test_features.py` (mocked Roblox + work.ink).
+
+## Public hosting (Vercel frontend + backend on Muse's computer)
+
+Approved by owner 2026-12-15. Architecture:
+
+```
+Browser -> Vercel (deploy-vercel/, static UI)
+             /api/* rewrite -> https tunnel -> backend 127.0.0.1:8765 (this VM)
+```
+
+Same-origin through the rewrite, so session cookies are first-party
+(`HttpOnly; SameSite=Lax; Secure`). Cross-origin mode is also supported:
+set `window.VICX_API_BASE` in `public/config.js`, `VICX_CORS_ORIGINS=<exact
+frontend origin>` and `VICX_COOKIE_SAMESITE=none` on the backend.
+
+Run/restart (backend + tunnel; both must stay up or the site is down):
+
+```bash
+tools/run_backend.sh    # env: TRUST_PROXY, cookie flags, 5/day limit
+tools/run_tunnel.sh     # prints the public https URL
+```
+
+Tunnel notes: Cloudflare quick tunnel is blocked by this VM's egress proxy
+(`api.trycloudflare.com` 403/TLS intercept); SSH tunnels (localhost.run,
+serveo) and localtunnel raw TCP are blocked too. Working tunnel is
+Tunnelmole (websocket through the proxy CONNECT; client in
+`~/workspace/tools/lt`, rebuild with `tools/setup_tunnel.sh`). The free
+tunnel URL **changes on every restart** — update the one destination line
+in `deploy-vercel/vercel.json` and redeploy the frontend.
+
+Server-side enforcement (never UI-only): approval/ban/timeout/work.ink
+unlock checked on chats/jobs/import/characters/video APIs; admin APIs
+owner/admin only; **5 videos per user per rolling 24h** (`VICX_DAILY_VIDEO_LIMIT`,
+owner exempt, priority still 5) with reset time in the error and
+`video_quota` in `/api/me` + `/api/jobs` for the UI counter; CSRF
+`X-VicX-Client: 1` header required on all POSTs; CORS exact-origin
+allowlist; per-client-IP rate limits (real IP via `X-Forwarded-For`,
+`VICX_TRUST_PROXY=1`) on login/signup/verify-code/resend/unlock/import/
+messages; public `/api/health` is minimal (detail admin-only); job/engine
+responses contain no server paths or logs; secrets/hashes/codes never in
+responses. Tests: `python3 tests/test_hosting.py`.

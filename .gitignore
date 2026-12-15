@@ -19,3 +19,6 @@ node_modules/
 # local binaries / media outputs
 public/hero.png
 *.mp4
+secrets.json
+data/secrets.json
+imports/

@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Complete a Colab job with the retrieved out.mp4.
+Usage: python3 tools/complete_colab_job.py <job_id> <path-to-out.mp4>
+Copies the video into data/jobs/<id>/colab-output.mp4, marks the job done
+(backend=colab_gpu); the app worker then posts the chat message and the
+video shows below the chat with Download / Save to Pictures."""
+import os, shutil, sqlite3, sys, time
+from pathlib import Path
+ROOT = Path(__file__).resolve().parent.parent
+DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
+jid, src = int(sys.argv[1]), Path(sys.argv[2])
+if not src.exists() or src.stat().st_size < 10000:
+    sys.exit(f"output mp4 missing or too small: {src}")
+if src.read_bytes()[:12][4:8] != b"ftyp":
+    sys.exit(f"not an mp4 (no ftyp box): {src}")
+c = sqlite3.connect(DATA / "vicx.db"); c.row_factory = sqlite3.Row
+job = c.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone()
+if not job: sys.exit(f"no job {jid}")
+if job["status"] not in ("queued_colab_gpu", "rendering_colab_gpu"):
+    sys.exit(f"job {jid} is {job['status']}, not waiting on Colab GPU")
+jdir = DATA / "jobs" / str(jid); jdir.mkdir(parents=True, exist_ok=True)
+dest = jdir / "colab-output.mp4"
+shutil.copyfile(src, dest)
+stage = (f"Rendered on Colab GPU. Video below the chat "
+         f"({dest.stat().st_size} bytes) — play, download, or save it.")
+c.execute("""UPDATE render_jobs SET status='done', stage=?, backend='colab_gpu',
+             backend_message='Rendered on Colab GPU', colab_status='operator_done',
+             video_path=?, output_path=?, log=log||?, updated_at=? WHERE id=?""",
+          (stage, str(dest), str(dest),
+           f"Operator retrieved Colab output {src} -> {dest} ({dest.stat().st_size} bytes)\n",
+           time.time(), jid))
+c.commit()
+print(f"job {jid} done via Colab GPU: {dest} ({dest.stat().st_size} bytes)")
