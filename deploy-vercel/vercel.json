@@ -1,13 +1,32 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://quvmoz-ip-87-81-236-99.tunnelmole.net/api/:path*" },
-    { "source": "/admin", "destination": "/index.html" }
+    {
+      "source": "/api/:path*",
+      "destination": "https://sjd4lh-ip-87-81-244-116.tunnelmole.net/api/:path*"
+    },
+    {
+      "source": "/admin",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
-    { "source": "/(.*)", "headers": [
-      { "key": "X-Content-Type-Options", "value": "nosniff" },
-      { "key": "X-Frame-Options", "value": "DENY" },
-      { "key": "Referrer-Policy", "value": "no-referrer" }
-    ]}
-  ]
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        }
+      ]
+    }
+  ],
+  "outputDirectory": "."
 }
