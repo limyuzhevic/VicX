@@ -58,7 +58,7 @@ try:
             s, d = call(vic, "/api/health"); assert d["ok"] and d["ai_model"] == "kilo-auto/free"; break
         except Exception: time.sleep(0.2)
     # admin saves Kilo key; status must not leak it
-    s, d = call(adm, "/api/admin/login", {"password": "test-admin-pw"}); assert s == 200, d
+    s, d = call(adm, "/api/login", {"identifier": "vic", "password": "owner-test-pw-123"}); assert s == 200, d
     s, d = call(adm, "/api/admin/secrets", {"kilo_api_key": "test-kilo-key-SECRET"})
     assert d["secrets"]["kilo_api_key_configured"] is True, d
     assert "test-kilo-key-SECRET" not in json.dumps(d), d

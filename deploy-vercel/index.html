@@ -392,7 +392,7 @@ function ChatApp({me,unlock}){
 function promptRename(){return window.prompt('Rename chat');}
 
 function Admin(){
-  const [pw,setPw]=useState(''),[apps,setApps]=useState(null);
+  const [apps,setApps]=useState(null);
   const [sec,setSec]=useState(null),[form,setForm]=useState({}),[secMsg,setSecMsg]=useState('');
   const [users,setUsers]=useState([]),[actions,setActions]=useState([]);
   async function loadUsers(){try{const d=await api('/api/admin/users');setUsers(d.users);
@@ -407,8 +407,7 @@ function Admin(){
   async function decide(id,what){try{await post(`/api/admin/applications/${id}/${what}`);load();loadUsers();}catch(e){alert(e.message);}}
   return <section className="admin"><h1 style={{textAlign:'left'}}>Admin</h1>
     <p className="sub" style={{textAlign:'left'}}>Pending applications: check Gmail + subscription picture, then approve. Login stays locked until you approve.</p>
-    {!apps&&<form onSubmit={async e=>{e.preventDefault();try{await post('/api/admin/login',{password:pw});load();}catch(err){alert(err.message);}}}>
-      <p className="steps">Log in on the main page first, then return here. Or use the admin password:</p><input type="password" placeholder="Admin password" value={pw} onChange={e=>setPw(e.target.value)}/><button>Admin log in</button></form>}
+    {!apps&&<p className="steps">Admin is server-sided: log in with the owner account on the main page, then open Admin from inside your account.</p>}
     {apps&&apps.map(a=><div key={a.id} className="appcard"><b>@{a.username}</b> · {a.email} · <b>{a.status}</b>
       {a.has_proof&&<img src={API_BASE+`/api/admin/proof/${a.id}`}/>}
       {a.status==='pending'&&<div className="row"><button className="green" onClick={()=>decide(a.id,'approve')}>✅ Approve</button>

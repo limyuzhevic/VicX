@@ -123,14 +123,6 @@ def pw_ok(pw, stored):
         return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(s), int(it)).hex(), d)
     except Exception: return False
 
-def admin_password():
-    if os.environ.get("VICX_ADMIN_PASSWORD"): return os.environ["VICX_ADMIN_PASSWORD"]
-    p = DATA / "ADMIN.txt"
-    if not p.exists():
-        DATA.mkdir(parents=True, exist_ok=True)
-        p.write_text("VicX owner admin password (keep private):\n" + secrets.token_urlsafe(18) + "\n")
-        os.chmod(p, 0o600)
-    return p.read_text().strip().splitlines()[-1].strip()
 
 # ---------- verification: atlas personally emails the code ----------
 def email_configured():
@@ -588,12 +580,14 @@ class H(BaseHTTPRequestHandler):
         if not s or not s["user_id"]: return None
         return db().execute("SELECT * FROM users WHERE id=?", (s["user_id"],)).fetchone()
     def is_admin(self):
-        # Admin-password session OR the logged-in owner account (vic):
-        # logging in as vic and opening /admin just works, no second password.
-        s = self.session()
-        if s and s["is_admin"]: return True
+        # Server-sided admin: ONLY the logged-in owner account session.
+        # No admin password, no client flag — checked on every request.
         usr = self.user()
-        return bool(usr and usr["is_owner"] and usr["status"] == "approved")
+        return bool(usr and usr["is_owner"] and usr["status"] == "approved"
+                    and not usr["banned"])
+    def require_admin(self):
+        if self.is_admin(): return False
+        self.send_json({"error": "admin login required"}, 401); return True
     def gate(self):
         """None if unlocked, else (state) for locked response. Admin bypasses."""
         usr = self.user()
@@ -620,8 +614,12 @@ class H(BaseHTTPRequestHandler):
         sec = "; Secure" if COOKIE_SECURE else ""
         return f"vicx_session={tok}; HttpOnly; SameSite={ss}{sec}; Path=/; Max-Age={7*86400}"
 
+    def _method_not_allowed(self):
+        return self.send_json({"error": "method not allowed"}, 405)
+    do_PUT = do_DELETE = do_PATCH = _method_not_allowed
     def do_GET(self):
         u = urlparse(self.path); p = u.path
+        if p.startswith("/api/admin/") and self.require_admin(): return
         if p == "/config.js":
             f = PUBLIC / "config.js"
             b = f.read_bytes() if f.exists() else b"window.VICX_API_BASE='';"
@@ -809,6 +807,7 @@ class H(BaseHTTPRequestHandler):
         # cannot set it; cross-site fetch would need CORS preflight approval).
         if self.headers.get("X-VicX-Client") != "1":
             return self.send_json({"error": "missing X-VicX-Client header"}, 403)
+        if p.startswith("/api/admin/") and self.require_admin(): return
         try: d = self.body()
         except ValueError: return self.send_json({"error": "request too large"}, 413)
         except Exception: return self.send_json({"error": "bad json"}, 400)
@@ -886,11 +885,6 @@ class H(BaseHTTPRequestHandler):
             ss = "None" if COOKIE_SAMESITE == "none" else "Lax"
             sec = "; Secure" if COOKIE_SECURE else ""
             return self.send_json({"ok": True}, cookie=f"vicx_session=; HttpOnly; SameSite={ss}{sec}; Path=/; Max-Age=0")
-        if p == "/api/admin/login":
-            if not rate_ok(ip, "admin", 10): return self.send_json({"error": "too many tries"}, 429)
-            if not hmac.compare_digest(str(d.get("password", "")), admin_password()):
-                return self.send_json({"error": "wrong admin password"}, 401)
-            return self.send_json({"ok": True}, cookie=self.new_session(None, 1))
         m = re.match(r"/api/admin/applications/(\d+)/(approve|reject)", p)
         if m:
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
@@ -1163,6 +1157,6 @@ class H(BaseHTTPRequestHandler):
         return self.send_json({"error": "not found"}, 404)
 
 if __name__ == "__main__":
-    db(); admin_password(); seed_owner()
+    db(); seed_owner()
     print(f"VicX running at http://{HOST}:{PORT}  data={DATA}  email_configured={email_configured()}")
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

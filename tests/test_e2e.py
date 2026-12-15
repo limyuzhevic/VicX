@@ -6,7 +6,7 @@ import base64, http.cookiejar, json, os, shutil, sqlite3, subprocess, sys, tempf
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 tmp = tempfile.mkdtemp(prefix="vicx-test-")
-env = {**os.environ, "VICX_DATA_DIR": tmp, "VICX_PORT": "8877", "VICX_ADMIN_PASSWORD": "test-admin-pw", "VICX_KAGGLE_RENDER": "0", "VICX_AI": "0", "VICX_COLAB_GPU_WAIT": "120", "VICX_OWNER_USERNAMES": "testvic"}
+env = {**os.environ, "VICX_DATA_DIR": tmp, "VICX_PORT": "8877", "VICX_SEED_OWNER_PASSWORD": "owner-test-pw-123", "VICX_KAGGLE_RENDER": "0", "VICX_AI": "0", "VICX_COLAB_GPU_WAIT": "120", "VICX_OWNER_USERNAMES": "testvic"}
 proc = subprocess.Popen([sys.executable, str(ROOT / "app.py")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 cj = http.cookiejar.CookieJar(); op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
 acj = http.cookiejar.CookieJar(); aop = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(acj))
@@ -49,8 +49,8 @@ try:
     print("proof uploaded -> pending")
     s, d = call(op, "/api/login", {"identifier": "testvic", "password": "password123"})
     assert s == 403 and d["status"] == "pending", d; print("login correctly blocked while pending")
-    s, d = call(aop, "/api/admin/login", {"password": "wrong"}); assert s == 401
-    s, d = call(aop, "/api/admin/login", {"password": "test-admin-pw"}); assert s == 200, d
+    s, d = call(aop, "/api/admin/applications"); assert s == 401  # anon denied
+    s, d = call(aop, "/api/login", {"identifier": "vic", "password": "owner-test-pw-123"}); assert s == 200, d
     s, d = call(aop, "/api/admin/applications"); app = d["applications"][0]
     assert app["email"] == "testvic@gmail.com" and app["status"] == "pending", app
     print("admin sees application", app["id"], app["username"], app["email"])
@@ -130,7 +130,7 @@ try:
     counts = {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
               for t in ("users", "applications", "chats", "messages", "render_jobs", "sessions", "verification_outbox")}
     print("DB rows:", counts)
-    assert counts["users"] == 1 and counts["render_jobs"] == 2
+    assert counts["users"] == 2  # vic owner + testvic and counts["render_jobs"] == 2
     s, d = call(op, f"/api/chats/{chat}/delete", {}); assert s == 200
     print("ALL TESTS PASSED")
 finally:
