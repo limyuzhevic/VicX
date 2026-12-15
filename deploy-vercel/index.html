@@ -133,6 +133,7 @@ body{overscroll-behavior:none}
 .sidefoot{flex:none;margin-top:10px;padding:11px 8px 0;border-top:1px solid rgba(255,255,255,.09);display:flex;align-items:center;gap:8px}
 .sidefoot .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d4d4d4;font-size:13.5px;font-weight:650}
 .sidefoot .logout{background:rgba(255,255,255,.07);color:#d4d4d4;border:1px solid rgba(255,255,255,.13);padding:7px 13px;font-size:12.5px}
+.sidefoot{flex-wrap:wrap}.sidefoot .adminbtn,.top .adminbtn{background:rgba(34,197,94,.16);color:#86efac;border:1px solid rgba(34,197,94,.4);padding:7px 13px;font-size:12.5px;backdrop-filter:blur(12px) saturate(160%)}.top .adminbtn{padding:8px 13px;font-size:13px}
 .scrim{display:none}
 @media(max-width:760px){
  .side{position:fixed;top:0;bottom:0;left:0;height:100dvh;height:var(--app-h,100dvh);width:min(84vw,320px);z-index:30;
@@ -337,6 +338,7 @@ function ChatApp({me,unlock}){
         </span>
       </div>)}</div>
       <div className="sidefoot"><span className="who">@{me.username}{me.priority?' ⚡':''}</span>
+      {me.is_owner&&<button className="adminbtn" onClick={()=>{location.href='/admin';}}>Admin</button>}
       <button className="logout" onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button></div>
     </aside>
     <div className="main">
@@ -345,6 +347,7 @@ function ChatApp({me,unlock}){
         <span className="sp"></span>
         <span className="quota">{unlock&&unlock.owner_bypass?'':unlock&&unlock.seconds_left>0?'🔓 '+Math.floor(unlock.seconds_left/3600)+'h left':''}
         {quota&&!quota.exempt?' 🎬 '+quota.remaining+'/'+quota.limit:''}</span>
+        {me.is_owner&&<button className="adminbtn" onClick={()=>{location.href='/admin';}}>Admin</button>}
         <button className="iconbtn" onClick={()=>setShowImport(!showImport)}>Import</button>
 </div>
       {showImport&&<div style={{padding:'13px 18px',borderBottom:'1px solid #1c1c1c',background:'#050505'}}>

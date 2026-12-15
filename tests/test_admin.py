@@ -61,7 +61,8 @@ try:
     # login as vic (owner) -> admin works with NO admin password
     s, d = call(vic, "/api/login", {"identifier": "vic", "password": "owner-test-pw-123"})
     assert s == 200 and d["is_owner"], d
-    s, d = call(vic, "/api/me"); assert d["admin"] is True, d
+    s, d = call(vic, "/api/me")
+    assert d["admin"] is True and d["user"]["is_owner"] is True, d  # owner sees Admin in-account
     s, d = call(vic, "/api/admin/applications")
     assert s == 200, d
     pend = {a["username"]: a for a in d["applications"]}
@@ -84,6 +85,8 @@ try:
     s, d = call(temp, "/api/login",
                 {"identifier": "tempapprove", "password": "tempapprove-pw-123"})
     assert s == 200, d
+    s, d = call(temp, "/api/me")
+    assert d["admin"] is False and d["user"]["is_owner"] is False, d  # normal user: no Admin button
     s, d = call(temp, "/api/admin/applications"); assert s == 401, (s, d)
     s, d = call(opener(), "/api/login",
                 {"identifier": "tempreject", "password": "tempreject-pw-123"})
@@ -118,6 +121,14 @@ try:
     for banned in ("Admin approval page", "VicX owner admin", 'href="/admin"',
                    "log in as <b>vic</b>"):
         assert banned not in html, banned  # admin direct-URL only, not advertised
+    # Admin lives inside the owner's account only: owner-gated buttons in
+    # sidebar footer + top bar; login/home (Auth) has no admin link at all.
+    assert html.count("{me.is_owner&&<button className=\"adminbtn\"") == 2
+    auth = html[html.index("function Auth"):html.index("function VideoCard")]
+    assert "admin" not in auth.lower(), "login page must not mention admin"
+    chat = html[html.index("function ChatApp"):html.index("function promptRename")]
+    assert chat.count("adminbtn") == 2 and "me.is_owner" in chat
+    print("owner-only in-account Admin button, login page clean OK")
     print("liquid glass + admin UI present, deploy copy synced OK")
     print("ALL ADMIN TESTS PASSED")
 finally:
