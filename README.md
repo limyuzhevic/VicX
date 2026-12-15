@@ -224,3 +224,26 @@ allowlist; per-client-IP rate limits (real IP via `X-Forwarded-For`,
 messages; public `/api/health` is minimal (detail admin-only); job/engine
 responses contain no server paths or logs; secrets/hashes/codes never in
 responses. Tests: `python3 tests/test_hosting.py`.
+
+## Run in background (supervised, no chat open needed)
+
+```bash
+tools/install_services.sh   # systemd user units if available, else watchdog
+tools/watchdog.sh           # health-checks backend+tunnel every 20s, auto-restarts
+```
+
+Units in `deploy/systemd/` (`vicx-backend`, `vicx-tunnel`,
+`vicx-watchdog`, `Restart=always`, linger for reboot). This VM has no
+systemd user bus, so the watchdog runs directly and supervises both
+processes; render queue state is in SQLite, so queued Colab jobs and
+the operator loops continue without any chat open. Honest limit: when
+the tunnel restarts its URL changes — `run_tunnel.sh` auto-updates
+`deploy-vercel/vercel.json` locally, but pushing that to GitHub/Vercel
+still needs the owner's approval card, so the live site can point at a
+dead tunnel until that push is approved.
+
+Deleting a chat also deletes its render notebooks/jobs/videos:
+queued/rendering jobs are cancelled, local job dirs and notebook files
+removed, Kaggle kernels deleted, and Colab Drive notebooks queued in
+`notebook_deletions` for the operator (`tools/check_notebook_deletions.py`,
+Colab has no delete API).

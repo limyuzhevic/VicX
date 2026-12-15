@@ -1,0 +1,10 @@
+[Unit]
+Description=VicX watchdog (backend + tunnel health)
+After=network-online.target
+[Service]
+WorkingDirectory=%h/workspace/vicx-app
+ExecStart=%h/workspace/vicx-app/tools/watchdog.sh
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target

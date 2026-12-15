@@ -17,7 +17,7 @@ All gates are enforced server-side; per-user limit 5 videos / rolling 24h
 (owner exempt).
 """
 import base64, hashlib, hmac, json, os, re, secrets, smtplib, sqlite3, subprocess
-import threading, time, urllib.request
+import shutil, threading, time, urllib.request
 import features
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -93,6 +93,9 @@ def db():
     c.execute("""CREATE TABLE IF NOT EXISTS ai_activity(id INTEGER PRIMARY KEY,
       chat_id INTEGER, user_id INTEGER, run_id TEXT, job_id INTEGER,
       kind TEXT, status TEXT, title TEXT, detail TEXT, created_at REAL)""")
+    c.execute('''CREATE TABLE IF NOT EXISTS notebook_deletions(id INTEGER PRIMARY KEY,
+      job_id INTEGER, chat_id INTEGER, kind TEXT, ref TEXT, status TEXT,
+      detail TEXT, created_at REAL)''')
     c.execute('''CREATE TABLE IF NOT EXISTS admin_actions(id INTEGER PRIMARY KEY,
       action TEXT, target_user_id INTEGER, target_username TEXT, detail TEXT, created_at REAL)''')
     cols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
@@ -530,6 +533,70 @@ def last_ai_script(history, reply=""):
             title = title_m.group(1) if title_m else body.split(".")[0][:60]
             return title.strip(), re.sub(r"\s+", " ", body)[:2000]
     return None
+
+
+def delete_chat_cleanup(c, chat):
+    """Chat deleted => its render notebooks/jobs/videos deleted too.
+    Cancels queued/rendering jobs, removes local job dirs + notebook files,
+    deletes Kaggle kernel if any, queues Colab Drive notebook deletion for
+    the operator (no Colab API), then removes job rows."""
+    jobs = c.execute("SELECT * FROM render_jobs WHERE chat_id=?", (chat["id"],)).fetchall()
+    summary = {"jobs_cancelled": 0, "jobs_removed": 0, "files_removed": 0,
+               "kaggle_deleted": 0, "colab_drive_deletions_queued": 0}
+    for job in jobs:
+        if job["status"] in ("queued", "queued_colab_gpu", "rendering_colab_gpu",
+                             "running", "running_cpu"):
+            summary["jobs_cancelled"] += 1
+        c.execute("UPDATE render_jobs SET status='cancelled',stage='Chat deleted',"
+                  "colab_status='cancelled',updated_at=? WHERE id=?",
+                  (time.time(), job["id"]))
+        # Kaggle kernel delete (best effort, recorded)
+        slug = job["kaggle_slug"] if "kaggle_slug" in job.keys() else None
+        if slug:
+            owner, _, kslug = slug.partition("/")
+            if not kslug: owner, kslug = os.environ.get("VICX_KAGGLE_OWNER", ""), slug
+            try:
+                import kaggle_render
+                if owner: kaggle_render.delete(owner, kslug)
+                summary["kaggle_deleted"] += 1
+                detail = "deleted"
+            except Exception as e:
+                detail = f"delete failed: {type(e).__name__}"
+            c.execute("INSERT INTO notebook_deletions(job_id,chat_id,kind,ref,status,detail,created_at)"
+                      " VALUES(?,?, 'kaggle', ?, ?, ?, ?)",
+                      (job["id"], chat["id"], slug,
+                       "done" if detail == "deleted" else "failed", detail, time.time()))
+        # Colab notebook: local file removed below; Drive copy has no API,
+        # queue it for the operator loop to delete in Drive.
+        nb = job["colab_notebook_path"] if "colab_notebook_path" in job.keys() else None
+        if nb:
+            c.execute("INSERT INTO notebook_deletions(job_id,chat_id,kind,ref,status,detail,created_at)"
+                      " VALUES(?,?, 'colab_drive', ?, 'pending_operator',"
+                      " 'delete vicx-job notebook from Colab/Drive', ?)",
+                      (job["id"], chat["id"], Path(nb).name, time.time()))
+            summary["colab_drive_deletions_queued"] += 1
+        # local files: job dir + any video/output paths inside DATA
+        paths = {DATA / "jobs" / str(job["id"])}
+        for key in ("video_path", "output_path", "colab_notebook_path"):
+            v = job[key] if key in job.keys() else None
+            if v: paths.add(Path(v))
+        for path in paths:
+            try:
+                rp = path.resolve()
+                if DATA.resolve() not in rp.parents and rp != DATA.resolve():
+                    continue  # never delete outside VicX data dir
+                if rp.is_dir(): shutil.rmtree(rp); summary["files_removed"] += 1
+                elif rp.exists(): rp.unlink(); summary["files_removed"] += 1
+            except Exception:
+                pass
+        summary["jobs_removed"] += 1
+    c.execute("DELETE FROM ai_activity WHERE chat_id=?", (chat["id"],))
+    c.execute("DELETE FROM render_jobs WHERE chat_id=?", (chat["id"],))
+    c.execute("DELETE FROM messages WHERE chat_id=?", (chat["id"],))
+    c.execute("DELETE FROM chats WHERE id=?", (chat["id"],))
+    c.commit()
+    return summary
+
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -1011,10 +1078,8 @@ class H(BaseHTTPRequestHandler):
                 c.execute("UPDATE chats SET title=?,updated_at=? WHERE id=?", (d.get("title", "")[:80] or chat["title"], time.time(), chat["id"])); c.commit()
                 return self.send_json({"ok": True})
             if m.group(2) == "delete":
-                c.execute("DELETE FROM messages WHERE chat_id=?", (chat["id"],))
-                c.execute("DELETE FROM ai_activity WHERE chat_id=?", (chat["id"],))
-                c.execute("DELETE FROM chats WHERE id=?", (chat["id"],)); c.commit()
-                return self.send_json({"ok": True})
+                summary = delete_chat_cleanup(c, chat)
+                return self.send_json({"ok": True, "cleanup": summary})
             if m.group(2) == "message" and not rate_ok(f"u{usr['id']}", "message", 60, 3600):
                 return self.send_json({"error": "message limit, wait a bit"}, 429)
             text = d.get("text", "").strip()[:2000]

@@ -92,6 +92,33 @@ input,textarea{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,25
 @media(max-width:760px){.activity{backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%)}.cmdline{white-space:normal}.cmdline .dt{white-space:normal}}
 @media(prefers-reduced-transparency:reduce){.activity{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
 
+
+/* ===== Replit-style thinking / ran rows ===== */
+.activity{border-radius:18px}
+.acthead .chev{display:inline-flex;transition:transform .35s cubic-bezier(.4,0,.2,1);font-size:15px}
+.acthead .chev.up{transform:rotate(180deg)}
+.actwrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .38s cubic-bezier(.4,0,.2,1)}
+.actwrap.open{grid-template-rows:1fr}
+.actinner{overflow:hidden;min-height:0}
+.ranrow{border-top:1px solid rgba(255,255,255,.07)}
+.ranhead{width:100%;display:flex;align-items:center;gap:8px;background:transparent;color:#e5e5e5;
+ padding:9px 15px;font-size:13px;font-weight:600;text-align:left;border-radius:0}
+.ranhead:hover{transform:none;background:rgba(255,255,255,.045)}
+.ranhead .ran{color:#a3a3a3;font-weight:500}
+.ranhead .cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;
+ overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ranhead .st{margin-left:auto;flex:none;font-size:11.5px;color:#86efac}
+.ranhead .st.err{color:#fca5a5}.ranhead .st.run{color:#7dd3fc}
+.ranhead .chev{display:inline-flex;transition:transform .35s cubic-bezier(.4,0,.2,1);color:#a3a3a3}
+.ranhead .chev.up{transform:rotate(180deg)}
+.ranwrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .32s cubic-bezier(.4,0,.2,1)}
+.ranwrap.open{grid-template-rows:1fr}
+.ranout{overflow:hidden;min-height:0}
+.ranout pre{margin:0 15px 11px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.10);
+ border-radius:12px;padding:9px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+ font-size:12px;line-height:1.55;color:#d4d4d4;white-space:pre-wrap;word-break:break-word}
+.thought{margin:2px 15px 11px}
+
 /* ===== Fixed app shell: page never scrolls, chat does + modern sidebar ===== */
 html,body,#root{height:100%}
 body{overscroll-behavior:none}
@@ -256,6 +283,7 @@ function Locked({unlock,onUnlocked}){
 
 function ActivityPanel({events,busy,elapsed}){
   const [open,setOpen]=useState(true);
+  const [openCmds,setOpenCmds]=useState({});
   useEffect(()=>{if(busy)setOpen(true);},[busy]);
   if(!events||!events.length)return null;
   const latestRun=[...events].reverse().find(e=>e.run_id&&!e.run_id.startsWith('job-'));
@@ -265,23 +293,35 @@ function ActivityPanel({events,busy,elapsed}){
   const lastCmd=cmds[cmds.length-1];
   const active=busy||(lastCmd&&lastCmd.status==='running');
   const fmt=ts=>new Date(ts*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const chev=up=><span className={'chev'+(up?' up':'')} aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>;
   return <div className="activity">
     <button className="acthead" onClick={()=>setOpen(!open)} aria-expanded={open}>
       {active?<span className="thinkdots"><i/><i/><i/></span>:<span>✦</span>}
-      <span>{busy?'Thinking…':active?'AI is working…':'AI activity'}</span>
+      <span>{active?'Thinking':'Thought'}</span>
       {busy&&<span className="elapsed">{elapsed}s</span>}
-      {!busy&&lastCmd&&<span style={{color:'#a3a3a3',fontWeight:500,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{lastCmd.title}</span>}
-      <span className="chev">{open?'▾':'▸'}</span>
+      {!busy&&lastCmd&&<span style={{color:'#a3a3a3',fontWeight:500,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{cmds.length} step{cmds.length===1?'':'s'}</span>}
+      <span style={{marginLeft:'auto',display:'inline-flex'}}>{chev(open)}</span>
     </button>
-    {open&&<div className="actbody">
+    <div className={'actwrap'+(open?' open':'')}><div className="actinner">
       {thought&&<div className="thought"><b>{thought.title}</b>{thought.detail}</div>}
-      {cmds.length>0&&<div className="cmdlog">{cmds.map(e=><div key={e.id} className="cmdline">
-        <span className="st">{e.status==='running'&&active?<span className="spin"/>:e.status==='error'?'✕':'✓'}</span>
-        <span className="tm">{fmt(e.created_at)}</span>
-        <span>$ {e.title}</span>
-        {e.detail&&<span className="dt">— {e.detail}</span>}
-      </div>)}</div>}
-    </div>}
+      {cmds.map(e=>{const co=!!openCmds[e.id];
+        const running=e.status==='running'&&active;
+        return <div key={e.id} className="ranrow">
+          <button className="ranhead" aria-expanded={co}
+            onClick={()=>setOpenCmds({...openCmds,[e.id]:!co})}>
+            <span className="ran">{running?'Running':'Ran'}</span>
+            <span className="cmd">{e.title}</span>
+            <span className={'st'+(e.status==='error'?' err':running?' run':'')}>
+              {running?<span className="spin"/>:e.status==='error'?'✕ failed':'✓ done'}</span>
+            {chev(co)}
+          </button>
+          <div className={'ranwrap'+(co?' open':'')}><div className="ranout">
+            <pre>{'$ '+e.title+(e.detail?'
+'+e.detail:'')+'
+['+fmt(e.created_at)+' · '+(running?'running':e.status)+']'}</pre>
+          </div></div>
+        </div>;})}
+    </div></div>
   </div>;
 }
 
@@ -334,7 +374,7 @@ function ChatApp({me,unlock}){
         <span className="dot"></span><span className="title">{c.title}</span>
         <span className="acts">
         <button aria-label="Rename chat" onClick={async e=>{e.stopPropagation();const t=promptRename();if(t){await post(`/api/chats/${c.id}/rename`,{title:t});loadChats();}}}>✎</button>
-        <button aria-label="Delete chat" onClick={async e=>{e.stopPropagation();if(confirm('Delete this chat?')){await post(`/api/chats/${c.id}/delete`);if(current===c.id){setCurrent(null);setMsgs([]);}loadChats();}}}>🗑</button>
+        <button aria-label="Delete chat" onClick={async e=>{e.stopPropagation();if(confirm('Delete this chat? Its render notebooks, queued jobs and videos will also be deleted.')){await post(`/api/chats/${c.id}/delete`);if(current===c.id){setCurrent(null);setMsgs([]);}loadChats();}}}>🗑</button>
         </span>
       </div>)}</div>
       <div className="sidefoot"><span className="who">@{me.username}{me.priority?' ⚡':''}</span>

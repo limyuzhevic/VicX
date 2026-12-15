@@ -1,0 +1,11 @@
+[Unit]
+Description=VicX public tunnel
+After=vicx-backend.service
+Requires=vicx-backend.service
+[Service]
+WorkingDirectory=%h/workspace/vicx-app
+ExecStart=%h/workspace/vicx-app/tools/run_tunnel.sh
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target

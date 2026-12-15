@@ -1,0 +1,10 @@
+[Unit]
+Description=VicX backend (Muse computer)
+After=network-online.target
+[Service]
+WorkingDirectory=%h/workspace/vicx-app
+ExecStart=%h/workspace/vicx-app/tools/run_backend.sh
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target
