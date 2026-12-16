@@ -2,7 +2,7 @@
 """Security + tunnel resilience audit regressions (2026-12-16):
 HEAD health, security headers, no Python version leak, public/ traversal
 + directory, global API rate cap, in-repo ngrok runner (no secrets),
-standby tunnel scripts + kill-pattern separation, minibot DB backup."""
+tunnelmole standby DISABLED (ngrok only) + kill-pattern separation, minibot DB backup."""
 import json, os, re, sqlite3, subprocess, sys, tempfile, threading, time
 import urllib.request, urllib.error
 from pathlib import Path
@@ -65,7 +65,9 @@ for f in ("tools/watchdog.sh", "tools/minibot.py"):
     assert "kill_primary_tunnel.sh" in txt, f
     assert 'pkill -f tunnelmole' not in txt and '"tunnelmole",' not in txt, f
 wd = (ROOT / "tools/watchdog.sh").read_text()
-assert "ensure_standby" in wd
+assert "ensure_standby" not in wd and "cleanup_standby" in wd
+assert "VICX_TUNNELMOLE_FALLBACK" in wd  # opt-in only, default off
+assert "run_standby_tunnel.sh" not in wd.split("cleanup_standby")[0].split("ensure_discord()")[-1]
 # vercel headers
 vj = json.loads((ROOT / "deploy-vercel/vercel.json").read_text())
 keys = {h["key"] for grp in vj["headers"] for h in grp["headers"]}
@@ -73,7 +75,7 @@ assert {"Content-Security-Policy", "Permissions-Policy", "Cross-Origin-Opener-Po
 csp = [h["value"] for grp in vj["headers"] for h in grp["headers"] if h["key"] == "Content-Security-Policy"][0]
 assert "frame-ancestors 'none'" in csp and "accounts.google.com" in csp and "wasm-unsafe-eval" in csp
 
-# minibot: standby check + daily DB backup (temp data dir)
+# minibot: NO standby check (ngrok only) + daily DB backup (temp data dir)
 os.environ["VICX_DATA_DIR"] = tmp
 os.environ["MINIBOT_DISABLE_FIXES"] = "1"
 import importlib.util
@@ -81,8 +83,8 @@ spec = importlib.util.spec_from_file_location(
     "minibot", ROOT / "tools/minibot.py")
 mb = importlib.util.module_from_spec(spec); spec.loader.exec_module(mb)
 bot = mb.MiniBot()
-bot.check_standby()
-assert "standby_tunnel" in bot.checks
+assert not hasattr(bot, "check_standby"), "standby check must stay removed"
+assert "standby_tunnel" not in bot.checks
 c = sqlite3.connect(Path(tmp) / "vicx.db")
 c.execute("CREATE TABLE IF NOT EXISTS t(x)"); c.execute("INSERT INTO t VALUES(1)")
 c.commit(); c.close()
@@ -98,7 +100,7 @@ print("test_security_tunnel ALL PASSED")
 wd = (ROOT / "tools/watchdog.sh").read_text()
 assert "flock -n --close" in wd
 mb_src = (ROOT / "tools/minibot.py").read_text()
-assert "watchdog.pid" in mb_src and "standby_tunnel" in mb_src
+assert "watchdog.pid" in mb_src and "standby_tunnel" not in mb_src and "check_standby" not in mb_src
 vg = (ROOT / "vicguard.py").read_text()
 assert '_proc_alive("bot.py")' not in vg and "watchdog.pid" in vg
 print("flock/self-match assertions PASSED")

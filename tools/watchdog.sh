@@ -1,10 +1,11 @@
 #!/bin/bash
 # VicX watchdog: keeps backend + tunnel running in the background,
 # no chat needs to be open. Auto-restarts either on crash.
-# Tunnel: ngrok (stable free dev domain) if an authtoken is saved in
-# Admin settings AND the ngrok binary exists; else Tunnelmole free
-# (URL changes on restart — run_tunnel.sh rewrites deploy-vercel/
-# vercel.json locally, but pushing that still needs owner approval).
+# Tunnel: ngrok ONLY (stable free dev domain, same address every
+# restart). Tunnelmole standby/fallback DISABLED 2026-12-17 by owner
+# choice: its URL changes every restart and each new domain triggered
+# an approval card. Opt-in emergency only: VICX_TUNNELMOLE_FALLBACK=1
+# re-enables the old tunnelmole fallback in start_tunnel().
 # The watchdog detects tunnel-address changes + live-site mismatch and
 # flags data/NEEDS_REDEPLOY.txt + logs it; it cannot auto-deploy.
 APP="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,7 +54,7 @@ except Exception: sys.exit(1)" 2>/dev/null \
   && [ -d "$HOME/workspace/tools/ngrok-sdk/node_modules/@ngrok" ]
 }
 start_tunnel(){
-  if [ "$NGROK_RESTARTS" -ge 3 ] && [ "$FALLBACK_USED" -eq 0 ]; then
+  if [ "${VICX_TUNNELMOLE_FALLBACK:-0}" = "1" ] && [ "$NGROK_RESTARTS" -ge 3 ] && [ "$FALLBACK_USED" -eq 0 ]; then
     FALLBACK_USED=1
     log "ngrok restarted 3x, falling back to tunnelmole (vercel.json updated locally, redeploy needed)"
     echo "ngrok unstable, tunnelmole fallback started $(date -Is). Push deploy-vercel/vercel.json to redeploy." > "$DATA/NEEDS_REDEPLOY.txt"
@@ -62,8 +63,12 @@ start_tunnel(){
     NGROK_RESTARTS=$((NGROK_RESTARTS+1))
     log "starting ngrok stable tunnel"
     (cd "$APP" && nohup tools/run_ngrok.sh >> "$DATA/tunnel.log" 2>&1 9>&- &) 9>&-
-  else
+  elif [ "${VICX_TUNNELMOLE_FALLBACK:-0}" = "1" ]; then
     (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 9>&- &) 9>&-
+  else
+    # ngrok-only mode: never start tunnelmole (approval-card spam).
+    log "ngrok not ready (authtoken/SDK missing); tunnelmole fallback disabled, not starting it"
+    echo "ngrok not ready $(date -Is). Check Admin ngrok authtoken / tools/ngrok/setup.sh." > "$DATA/NEEDS_REDEPLOY.txt"
   fi
 }
 LAST_URL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
@@ -135,21 +140,20 @@ ensure_discord(){
   fi
 }
 ensure_discord
-# Warm standby tunnel (tunnelmole via relay 8766): a fallback URL always
-# exists if ngrok dies. Switching still needs vercel.json push+redeploy.
-ensure_standby(){
-  if ! pgrep -f "run_standby_tunnel.sh" >/dev/null 2>&1; then
-    log "starting standby tunnel"
-    (cd "$APP" && nohup tools/run_standby_tunnel.sh >> "$DATA/standby-tunnel.log" 2>&1 9>&- &) 9>&-
-  fi
+# Tunnelmole standby DISABLED (owner choice 2026-12-17, ngrok only).
+# One-time cleanup of any leftover standby wrapper/tunnelmole/relay so
+# no changing tunnelmole domain is ever health-checked again.
+cleanup_standby(){
+  "$APP/tools/kill_primary_tunnel.sh" --standby 2>/dev/null
+  fuser -k 8766/tcp >/dev/null 2>&1
+  rm -f "$DATA/tunnel-standby-url.txt"
 }
-ensure_standby
+cleanup_standby
 while true; do
   ensure_minibot
   ensure_vicguard
   ensure_vicverify
   ensure_discord
-  ensure_standby
   if backend_ok; then BACKEND_FAILS=0; else
     BACKEND_FAILS=$((BACKEND_FAILS+1))
     log "backend check failed ($BACKEND_FAILS/2)"
@@ -173,7 +177,7 @@ while true; do
     # give a fresh tunnel a grace period before killing it
     if [ -f "$DATA/tunnel-url.txt" ] && [ $(( $(date +%s) - $(stat -c %Y "$DATA/tunnel-url.txt") )) -gt 60 ]; then
       log "tunnel down, restarting"
-      # primary only — never the warm standby tunnel
+      # primary ngrok tunnel only
       "$APP/tools/kill_primary_tunnel.sh" 2>/dev/null; sleep 2
       start_tunnel; sleep 12
       if tunnel_ok; then log "tunnel recovered: $(cat $DATA/tunnel-url.txt)"; NGROK_RESTARTS=0; TUNNEL_FAILS=0; else log "tunnel still down"; fi

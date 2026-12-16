@@ -23,7 +23,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=NODE_USE_ENV_PROXY=1
 # watchdog.sh: flock single-instance, health-checks backend/tunnel
 # every 20s, restarts them, ensures MiniBot (via systemd), VicGuard,
-# standby tunnel and the VicMod bot (via systemd). Logs to
+# the VicMod bot (via systemd). Logs to
 # data/watchdog.log itself.
 ExecStart=/bin/bash /home/hatch/workspace/vicx-app/tools/watchdog.sh
 Restart=always

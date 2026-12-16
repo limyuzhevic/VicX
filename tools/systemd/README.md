@@ -10,7 +10,7 @@ Units (sources kept here durably; installed copies live in
 `/etc/systemd/system/`, which a VM replacement/reboot may wipe):
 
 - `vicx-watchdog.service` — `tools/watchdog.sh`: backend + ngrok
-  tunnel + VicGuard + standby tunnel supervision, ensures MiniBot and
+  ngrok tunnel + VicGuard supervision (tunnelmole standby disabled), ensures MiniBot and
   the VicMod bot via systemd. `Restart=always`, `KillMode=process`
   (children survive a watchdog restart; flocks prevent duplicates).
 - `vicx-minibot.service` — `tools/minibot.py`: checks/fixes, restarts

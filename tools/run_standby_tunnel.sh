@@ -4,6 +4,12 @@
 # data/tunnel-standby-url.txt. It does NOT touch tunnel-url.txt or
 # vercel.json: switching users to it still needs a vercel.json push +
 # redeploy (Vercel rewrite points at one tunnel only).
+# DISABLED by default (owner choice 2026-12-17: ngrok only, no
+# tunnelmole approval cards). Emergency opt-in only:
+if [ "${VICX_TUNNELMOLE_FALLBACK:-0}" != "1" ]; then
+  echo "standby tunnelmole disabled (ngrok only); set VICX_TUNNELMOLE_FALLBACK=1 to opt in"
+  exit 0
+fi
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$APP/data"; mkdir -p "$DATA"
 exec 8>"$DATA/standby-tunnel.lock"

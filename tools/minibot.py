@@ -8,7 +8,8 @@ health endpoints it checks.
 
 Every MINIBOT_INTERVAL seconds (default 30) it checks:
   backend    local /api/health
-  tunnel     ngrok/tunnel /api/health (URL from data/tunnel-url.txt)
+  tunnel     ngrok /api/health (URL from data/tunnel-url.txt;
+             tunnelmole standby disabled 2026-12-17, ngrok only)
   live       live Vercel /api/health + homepage
   database   SQLite quick_check + queue tables readable
   watchdog   tools/watchdog.sh process alive
@@ -195,7 +196,7 @@ class MiniBot:
         backend_ok = self.checks.get("backend", {}).get("ok")
         if backend_ok and not ok and self.fails["tunnel"] >= TUNNEL_FAIL_LIMIT:
             def restart():
-                # primary only — never the warm standby tunnel
+                # primary ngrok tunnel only (tunnelmole standby disabled)
                 subprocess.run(["bash", "tools/kill_primary_tunnel.sh"],
                                cwd=str(ROOT), capture_output=True)
                 # watchdog relaunches the tunnel; if it is also down,
@@ -236,53 +237,6 @@ class MiniBot:
                 (DATA / "NEEDS_REDEPLOY.txt").unlink(missing_ok=True)
             except Exception:
                 pass
-
-    def check_standby(self):
-        """Warm standby tunnel: fallback URL ready if ngrok dies.
-        Switching users to it still needs a vercel.json push+redeploy."""
-        url = ""
-        try:
-            url = (DATA / "tunnel-standby-url.txt").read_text().strip()
-        except Exception:
-            pass
-        ok = False
-        if url:
-            # Public check through the egress proxy false-negatives
-            # often for tunnelmole (daemon check failed all evening
-            # 2026-12-16 while manual/--once checks passed and the
-            # tunnel served 200s). Retry, then fall back to proving
-            # the standby path locally: wrapper process alive + relay
-            # 8766 -> backend health + a fresh URL file. Restarting a
-            # healthy standby every 2 min only churns its URL.
-            for attempt in range(3):
-                if http_ok(f"{url}/api/health"):
-                    ok = True
-                    break
-                if attempt < 2:
-                    time.sleep(2)
-            if not ok:
-                try:
-                    fresh = time.time() - (DATA / "tunnel-standby-url.txt").stat().st_mtime < 900
-                except Exception:
-                    fresh = False
-                ok = bool(fresh
-                          and proc_alive(r"run_standby_tunnel\.sh")
-                          and http_ok("http://127.0.0.1:8766/api/health"))
-                if ok:
-                    url = url + " (public check flaky, local relay ok)"
-        self.record("standby_tunnel", ok, url or "no standby url yet")
-        if not ok and self.fails["standby_tunnel"] >= 3:
-            def start():
-                # standby only — never the primary tunnel
-                subprocess.run(["bash", "tools/kill_primary_tunnel.sh",
-                                "--standby"], cwd=str(ROOT),
-                               capture_output=True)
-                time.sleep(1)
-                spawn(["bash", "tools/run_standby_tunnel.sh"], ROOT,
-                      "standby-tunnel.log")
-            if self.act("restart_standby",
-                        "standby tunnel down 3 checks", start, cooldown=120):
-                self.fails["standby_tunnel"] = 0
 
     def check_watchdog(self):
         # pid-file check: pgrep "watchdog.sh" also matches orphan
@@ -551,7 +505,6 @@ class MiniBot:
     def cycle(self):
         self.check_backend()
         self.check_tunnel()
-        self.check_standby()
         self.maybe_backup_db()
         self.check_live()
         self.check_watchdog()
