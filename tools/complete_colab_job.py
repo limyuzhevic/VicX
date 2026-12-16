@@ -16,17 +16,21 @@ if src.read_bytes()[:12][4:8] != b"ftyp":
 c = sqlite3.connect(DATA / "vicx.db"); c.row_factory = sqlite3.Row
 job = c.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone()
 if not job: sys.exit(f"no job {jid}")
-if job["status"] not in ("queued_colab_gpu", "rendering_colab_gpu"):
+if job["status"] not in ("queued_colab_gpu", "interim_ready_gpu_pending", "rendering_colab_gpu"):
     sys.exit(f"job {jid} is {job['status']}, not waiting on Colab GPU")
 jdir = DATA / "jobs" / str(jid); jdir.mkdir(parents=True, exist_ok=True)
 dest = jdir / "colab-output.mp4"
 shutil.copyfile(src, dest)
-stage = (f"Rendered on Colab GPU. Video below the chat "
-         f"({dest.stat().st_size} bytes) — play, download, or save it.")
+stage = (f"Rendered on Colab GPU — GPU final replaced the CPU-cores "
+         f"interim. Video below the chat ({dest.stat().st_size} bytes) "
+         "— play, download, or save it.")
+cols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
+for col in ("interim_video_path","gpu_final_path"):
+    if col not in cols: c.execute(f"ALTER TABLE render_jobs ADD COLUMN {col} TEXT")
 c.execute("""UPDATE render_jobs SET status='done', stage=?, backend='colab_gpu',
              backend_message='Rendered on Colab GPU', colab_status='operator_done',
-             video_path=?, output_path=?, log=log||?, updated_at=? WHERE id=?""",
-          (stage, str(dest), str(dest),
+             video_path=?, output_path=?, gpu_final_path=?, log=log||?, updated_at=? WHERE id=?""",
+          (stage, str(dest), str(dest), str(dest),
            f"Operator retrieved Colab output {src} -> {dest} ({dest.stat().st_size} bytes)\n",
            time.time(), jid))
 

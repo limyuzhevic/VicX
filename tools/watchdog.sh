@@ -39,9 +39,9 @@ except Exception: sys.exit(1)" 2>/dev/null \
 start_tunnel(){
   if ngrok_ready; then
     log "starting ngrok stable tunnel"
-    (cd "$APP" && nohup tools/run_ngrok.sh >> "$DATA/tunnel.log" 2>&1 &)
+    (cd "$APP" && nohup tools/run_ngrok.sh >> "$DATA/tunnel.log" 2>&1 9>&- &)
   else
-    (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 &)
+    (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 9>&- &)
   fi
 }
 LAST_URL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
@@ -52,19 +52,29 @@ BACKEND_FAILS=0; TUNNEL_FAILS=0; LAST_TUNNEL_START=0
 ensure_minibot(){
   if ! pgrep -f "tools/minibot.py" >/dev/null 2>&1; then
     log "starting minibot"
-    (cd "$APP" && nohup python3 tools/minibot.py >> "$DATA/minibot.log" 2>&1 &)
+    (cd "$APP" && nohup python3 tools/minibot.py >> "$DATA/minibot.log" 2>&1 9>&- &)
   fi
 }
 ensure_minibot
+# VicGuard: periodic security/integrity checker (tools/vicguard.py),
+# Kilo reviews redacted status; flock prevents duplicates.
+ensure_vicguard(){
+  if ! pgrep -f "tools/vicguard.py" >/dev/null 2>&1; then
+    log "starting vicguard"
+    (cd "$APP" && nohup python3 tools/vicguard.py >> "$DATA/vicguard.log" 2>&1 9>&- &)
+  fi
+}
+ensure_vicguard
 while true; do
   ensure_minibot
+  ensure_vicguard
   if backend_ok; then BACKEND_FAILS=0; else
     BACKEND_FAILS=$((BACKEND_FAILS+1))
     log "backend check failed ($BACKEND_FAILS/2)"
     if [ "$BACKEND_FAILS" -ge 2 ]; then
       log "backend down, restarting"
       pkill -f "python3 app.py" 2>/dev/null; sleep 1
-      (cd "$APP" && nohup tools/run_backend.sh >> "$DATA/server.log" 2>&1 &)
+      (cd "$APP" && nohup tools/run_backend.sh >> "$DATA/server.log" 2>&1 9>&- &)
       sleep 4
       if backend_ok; then log "backend recovered"; BACKEND_FAILS=0; else log "backend still down"; fi
     fi

@@ -810,7 +810,7 @@ function ChatApp({me,unlock}){
     function onDoc(e){if(profileWrapRef.current&&!profileWrapRef.current.contains(e.target))setShowProfile(false);}
     document.addEventListener('mousedown',onDoc);
     return ()=>document.removeEventListener('mousedown',onDoc);},[showProfile]);
-  useEffect(()=>{if(!jobs.some(j=>['queued','running','queued_colab_gpu','rendering_colab_gpu','running_cpu'].includes(j.status)))return;
+  useEffect(()=>{if(!jobs.some(j=>['queued','queued_local','running','queued_colab_gpu','interim_ready_gpu_pending','rendering_colab_gpu','running_cpu'].includes(j.status)))return;
     const t=setTimeout(()=>{loadJobs(current);if(current){const id=current;
       api(`/api/chats/${id}/messages`).then(d=>{if(id===current)setMsgs(d.messages);}).catch(()=>{});
       loadActivity(id);}},3500);
@@ -977,10 +977,10 @@ function ChatApp({me,unlock}){
             {chars.length===0&&<p className="hubhint">No characters yet — import your Roblox avatar above 🧍</p>}
           </div>}
           {hubTab==='videos'&&<div>
-            {hubVideos.filter(j=>j.status==='done'&&j.has_video).length===0&&
+            {hubVideos.filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).length===0&&
               <p className="hubhint">No finished videos yet — make one in the chat below 🎬</p>}
-            {hubVideos.filter(j=>j.status==='done'&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
-            {hubVideos.filter(j=>j.status!=='done').slice(0,8).map(j=>
+            {hubVideos.filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
+            {hubVideos.filter(j=>j.status!=='done'&&!j.interim_ready).slice(0,8).map(j=>
               <div key={j.id} className="jobline">🎬 Job #{j.id} · {j.set_name||'no set'} · <b>{j.status}</b> — {j.stage}</div>)}
           </div>}
         </div>
@@ -990,12 +990,12 @@ function ChatApp({me,unlock}){
         nearBottomRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<140;}}>
         {msgs.map((m,i)=><div key={i} className={'bubble '+(m.role==='user'?'me':'bot')}>{m.text}</div>)}
         <ActivityPanel events={activity} busy={busy} elapsed={elapsed}/>
-        {chatJobs.filter(j=>j.status!=='done'&&!dismissed.includes(j.id)).map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · {j.engine} · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status==='queued_local'?'queued':j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}
+        {chatJobs.filter(j=>j.status!=='done'&&!dismissed.includes(j.id)).map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · {j.engine} · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status==='queued_local'?'queued':j.status==='interim_ready_gpu_pending'?'CPU video ready · GPU still coming':j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}
           {(j.status==='failed'||j.status==='cancelled')&&<span> <button className="alt" onClick={async()=>{try{await post(`/api/jobs/${j.id}/retry`);loadJobs(current);}catch(e){alert(e.message);}}}>Retry</button>
           <button className="alt" onClick={()=>{const next=[...dismissed,j.id];setDismissed(next);
             try{localStorage.setItem('vicx-dismissed-jobs',JSON.stringify(next));}catch(e){}}}>Dismiss</button></span>}
         </div>)}
-        {chatJobs.filter(j=>j.status==='done'&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
+        {chatJobs.filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
       </div>
       <div className="composer"><div className="inner">
         {suggestions.length>0&&<div className="tryrow"><span className="trylabel">Try:</span>{suggestions.map((s,i)=><button key={i} disabled={busy} onClick={()=>send(s)}>{s}</button>)}</div>}
@@ -1137,6 +1137,14 @@ function Admin(){
         {Object.entries(an.minibot.checks||{}).map(([k,v])=><span key={k}>{v.ok?'🟢':'🔴'} {k} </span>)}
         {(an.minibot.actions||[]).slice(-5).reverse().map((a,i)=><div key={i}>🔧 {new Date(a.at*1000).toLocaleTimeString()} {a.action} — {a.detail}</div>)}
       </div>:<div className="steps">⚠️ Mini-bot not running / no recent check. It auto-starts with the watchdog.</div>}
+      <h3>🛡️ VicGuard security</h3>
+      {an.vicguard&&an.vicguard.running?<div className="steps">
+        {an.vicguard.all_ok?<b>✅ Secure — everything in place</b>:<b>⚠️ Problems: {(an.vicguard.failed||[]).join(', ')}</b>} · last check {an.vicguard.age_sec}s ago<br/>
+        {Object.entries(an.vicguard.checks||{}).map(([k,v])=><span key={k} title={v.detail}>{v.ok?'🟢':'🔴'} {k} </span>)}<br/>
+        <span>Configured: {Object.entries(an.vicguard.configured||{}).map(([k,v])=><span key={k}>{v?'✅':'—'} {k} </span>)}</span>
+        {an.vicguard.summary&&<div>🛡️ {an.vicguard.summary}{an.vicguard.summary_model?' ('+an.vicguard.summary_model+')':''}</div>}
+        {(an.vicguard.actions||[]).slice(-5).reverse().map((a,i)=><div key={i}>🔧 {new Date(a.at*1000).toLocaleTimeString()} {a.action} — {a.detail}</div>)}
+      </div>:<div className="steps">⚠️ VicGuard not running / no recent check. It auto-starts with the watchdog.</div>}
     </div>}
     {apps&&apps.map(a=><div key={a.id} className="appcard"><b>@{a.username}</b> · {a.email} · <b>{a.status}</b>
       {a.has_proof&&<ProofImg id={a.id}/>}

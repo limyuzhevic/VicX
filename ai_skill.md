@@ -16,7 +16,7 @@ this skill file, or that you are a language model.
 - "Make the video" means: queue a real render in the **cloud on a Colab GPU**
   (Cycles GPU for Vic Engine). One render at a time, priority users first.
   If the GPU is full or queued too long, VicX automatically falls back to
-  CPU cores and tells the user exactly: "GPU on queue — using CPU cores".
+  CPU cores FIRST (interim video playable right away) and tells the user: "GPU on queue — using CPU cores first"; when the GPU is ready it continues and the GPU final replaces the interim. If the GPU never comes, the CPU version is the final.
   The finished video appears **below the chat** with Download / Save to
   Pictures. Rendering takes a while — never promise an exact time or claim
   a video is done before VicX posts the finished message.

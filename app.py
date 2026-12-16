@@ -7,9 +7,11 @@ written to a local owner outbox — never fake-sent), subscription-proof upload,
 owner approval queue, persisted chats, both engines detected on this machine,
 persisted render jobs with a one-at-a-time worker invoking the real engines'
 script/validation pipeline stages.
-Render jobs run on Colab GPU (Muse-operated notebook per job; no Colab API)
-with CPU-cores fallback when the GPU is full ("GPU on queue — using CPU
-cores"). Kaggle path remains available via VICX_RENDER_BACKEND=kaggle;
+Render jobs run on Colab GPU (Muse-operated notebook per job; no Colab API).
+While the GPU is on queue the CPU cores render an interim video FIRST
+("GPU on queue — using CPU cores first"); when the GPU is ready it
+continues the render and its final REPLACES the interim. If the GPU
+never comes (full / wait exceeded) the CPU interim becomes the final. Kaggle path remains available via VICX_RENDER_BACKEND=kaggle;
 verification codes are queued for atlas to personally email from
 vicx@muse.ai (Muse Mail). Public hosting: Vercel frontend rewrites /api/*
 to this backend via a Cloudflare tunnel (see README 'Public hosting').
@@ -402,7 +404,8 @@ def _migrate(c):
     c.execute('''CREATE TABLE IF NOT EXISTS hub_prefs(user_id INTEGER PRIMARY KEY,
       set_key TEXT, character_ids_json TEXT, updated_at REAL)''')
     jcols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
-    for col in ("set_key","set_name","set_json","cast_json"):
+    for col in ("set_key","set_name","set_json","cast_json",
+                "interim_video_path","gpu_final_path"):
         if col not in jcols: c.execute(f"ALTER TABLE render_jobs ADD COLUMN {col} TEXT")
     c.commit()
 
@@ -901,15 +904,192 @@ def recover_jobs():
     rows = c.execute(
         "SELECT j.id,u.is_owner,u.priority FROM render_jobs j JOIN users u ON u.id=j.user_id "
         "WHERE j.status IN ('queued_local','queued','running','running_cpu',"
-        "'queued_colab_gpu','rendering_colab_gpu') ORDER BY j.created_at").fetchall()
+        "'queued_colab_gpu','interim_ready_gpu_pending',"
+        "'rendering_colab_gpu') ORDER BY j.created_at").fetchall()
     c.close()
     for r in rows:
         enqueue_job(r["id"], priority=2 if r["is_owner"] else 1 if r["priority"] else 0)
     return len(rows)
+# ---- CPU-first / GPU-continue render state machine ----
+# queued_colab_gpu -> (CPU interim renders immediately) ->
+# interim_ready_gpu_pending (interim playable, GPU still coming) ->
+# rendering_colab_gpu (operator running notebook; interim still playable) ->
+# done (GPU final replaced interim)  OR  done via cpu_fallback when the GPU
+# is full / the wait is exceeded (interim becomes the final).
+GPU_PENDING_STATUSES = ("queued_colab_gpu", "interim_ready_gpu_pending",
+                        "rendering_colab_gpu")
+CPU_FIRST_MESSAGE = ("GPU on queue — using CPU cores first. When the GPU "
+                     "is ready it will continue and replace this with "
+                     "the GPU final.")
+_gpu_watchers = set(); _gpu_watchers_lock = threading.Lock()
+
+def _job_message(c, job, text):
+    c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
+              (job["chat_id"], "assistant", text, time.time())); c.commit()
+
+def finalize_cpu_job(job_id, reason):
+    """GPU full / wait exceeded: the CPU interim becomes the final.
+    Conditional update — never overwrites a GPU-final/cancelled job."""
+    c = db(); job = c.execute("SELECT * FROM render_jobs WHERE id=?",
+                              (job_id,)).fetchone()
+    if not job or job["status"] not in GPU_PENDING_STATUSES:
+        c.close(); return False
+    interim = job["interim_video_path"] if "interim_video_path" in job.keys() else None
+    video = interim or job["video_path"]
+    if video and Path(video).exists():
+        stage = ("GPU on queue — using CPU cores. CPU-cores render is the "
+                 f"final video ({reason}). Video below the chat — play, "
+                 "download, or save it.")
+        cur = c.execute(
+            "UPDATE render_jobs SET status='done',stage=?,backend='cpu_fallback',"
+            "backend_message='GPU on queue — using CPU cores',"
+            "video_path=?,output_path=?,log=log||?,updated_at=? WHERE id=? "
+            "AND status IN ('queued_colab_gpu','interim_ready_gpu_pending',"
+            "'rendering_colab_gpu')",
+            (stage, video, video,
+             f"{reason}; CPU interim is the final.\n", time.time(), job_id))
+        if cur.rowcount:
+            c.commit()
+            vicbots.bot_log(log_activity, job, "render",
+                            "GPU on queue — CPU cores final",
+                            reason + "; CPU-cores video is the final", "done")
+            vicbots.bot_log(log_activity, job, "check", "video verified",
+                            "CPU-cores final below the chat", "done")
+            _job_message(c, job,
+                f"Job #{job_id}: GPU on queue — using CPU cores. "
+                "The CPU-cores video below is the final — play, download, "
+                "or save it.")
+        c.close(); return bool(cur.rowcount)
+    # no interim either: honest failure, quota refunded
+    cur = c.execute(
+        "UPDATE render_jobs SET status='failed',stage=?,log=log||?,updated_at=? "
+        "WHERE id=? AND status IN ('queued_colab_gpu',"
+        "'interim_ready_gpu_pending','rendering_colab_gpu')",
+        (f"error: {reason} and CPU interim render produced no video",
+         f"{reason}; no interim video.\n", time.time(), job_id))
+    if cur.rowcount:
+        c.execute("UPDATE quota_ledger SET state='refunded' WHERE job_id=?",
+                  (job_id,)); c.commit()
+        _job_message(c, job, f"Job #{job_id} failed: {reason}, and the "
+                             "CPU-cores render produced no video. "
+                             "Your daily slot was refunded.")
+    c.close(); return bool(cur.rowcount)
+
+def watch_gpu_job(job_id):
+    """Background watcher (one per job): GPU final replaces the CPU
+    interim; gpu_full / wait-exceeded finalizes the CPU interim.
+    Frees the one-at-a-time worker so the next job can start its
+    CPU interim while this GPU render continues."""
+    with _gpu_watchers_lock:
+        if job_id in _gpu_watchers: return False
+        _gpu_watchers.add(job_id)
+    def _watch():
+        try:
+            wait = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
+            while True:
+                c = db(); job = c.execute(
+                    "SELECT * FROM render_jobs WHERE id=?", (job_id,)).fetchone()
+                c.close()
+                if not job or job["status"] in ("failed", "cancelled"):
+                    return
+                if job["status"] == "done":
+                    # GPU final landed (complete_colab_job): announce once
+                    if job["colab_status"] == "operator_done":
+                        c = db()
+                        cur = c.execute(
+                            "UPDATE render_jobs SET colab_status='announced',"
+                            "updated_at=? WHERE id=? AND "
+                            "colab_status='operator_done'",
+                            (time.time(), job_id))
+                        if cur.rowcount:
+                            c.commit()
+                            vicbots.bot_log(log_activity, job, "render",
+                                "GPU final replaced CPU interim",
+                                "Colab GPU render finished — final video "
+                                "below the chat", "done")
+                            _job_message(c, job,
+                                f"Job #{job_id}: GPU render finished ✅ "
+                                "The GPU final replaced the CPU-cores "
+                                "version below — play, download, or save it.")
+                        c.close()
+                    return
+                if job["colab_status"] == "gpu_full":
+                    finalize_cpu_job(job_id, "Colab GPU full/unavailable")
+                    return
+                queued_at = job["colab_queued_at"] or job["created_at"]
+                if time.time() - queued_at > wait:
+                    finalize_cpu_job(
+                        job_id, f"Colab GPU queue wait exceeded {wait}s")
+                    return
+                time.sleep(2)
+        finally:
+            with _gpu_watchers_lock:
+                _gpu_watchers.discard(job_id)
+    threading.Thread(target=_watch, daemon=True).start()
+    return True
+
+def render_cpu_preview(c, job, jdir, title, script, log, upd,
+                       status="running_cpu"):
+    """Engine validation + real playable CPU-cores preview MP4.
+    Returns dict(ok, video, probe, stage, log2). Used for the CPU-first
+    interim while the GPU is on queue, and as the plain CPU path."""
+    job_id = job["id"]; _eng = vicbots.engine_info(job["engine"])
+    vicbots.bot_log(log_activity, job, "render",
+                    f"verifying {_eng['name']} install (local)",
+                    "engine folder + sets validation before render", "running")
+    if job["engine"] == "vic":
+        upd(status, "Vic Engine: creating clip + validating sets "
+            "(CPU cores first, GPU on queue)", log)
+        name = f"vicx_job_{job_id}"
+        r1 = subprocess.run(["python3", "make_video.py", "new", name,
+                             "--text", script], cwd=VIC_ENGINE,
+                            capture_output=True, text=True, timeout=120)
+        r2 = subprocess.run(["python3", "sets.py", "validate"],
+                            cwd=VIC_ENGINE, capture_output=True, text=True,
+                            timeout=120)
+        clip = VIC_ENGINE / "bounce/clips" / name
+        for f in ("script.txt", "plan.json", "story.py"):
+            if (clip / f).exists():
+                (jdir / f).write_bytes((clip / f).read_bytes())
+        log2 = (f"$ make_video.py new {name}\n{r1.stdout}{r1.stderr}\n"
+                f"$ sets.py validate\n{r2.stdout}{r2.stderr}\n")
+        ok = r1.returncode == 0 and r2.returncode == 0
+        stage = ("script + clip plan created in Vic Engine, sets validated "
+                 "(CPU-cores render).")
+    else:
+        upd(status, "Vic Engine Light: validating character sets "
+            "(CPU cores first, GPU on queue)", log)
+        r = subprocess.run(["node", "sets.mjs", "check"],
+                           cwd=VIC_LIGHT / "template", capture_output=True,
+                           text=True, timeout=120)
+        log2 = f"$ node sets.mjs check\n{r.stdout[-2000:]}{r.stderr}\n"
+        ok = r.returncode == 0
+        stage = ("script + story.json written, Light character sets "
+                 "validated (CPU-cores render).")
+    video = None; probe = {}
+    if ok:
+        upd(status,
+            "GPU on queue — using CPU cores first: rendering playable "
+            "video (all CPU cores) while the GPU render continues", log2)
+        video = make_preview_video(jdir, title, script, job["engine"])
+        probe = probe_video(video)
+        log2 += (f"\npreview video: {video} "
+                 f"probe(C++ media_probe)={json.dumps(probe)}\n")
+        stage += (f" Playable CPU-cores video ready below the chat "
+                  f"({probe.get('width')}x{probe.get('height')}, "
+                  f"{probe.get('duration_sec')}s).")
+    return {"ok": ok, "video": video, "probe": probe, "stage": stage,
+            "log2": log2}
+
+
 def run_job(job_id):
     with job_lock:
         c = db(); job = c.execute("SELECT * FROM render_jobs WHERE id=?", (job_id,)).fetchone()
         if not job or job["status"] in ("done", "failed", "cancelled"): return
+        if job["status"] in GPU_PENDING_STATUSES and job["colab_notebook_path"]:
+            # restart recovery: CPU interim already handled / GPU still
+            # pending — watcher finalizes (GPU replace or CPU final)
+            watch_gpu_job(job_id); return
         def upd(status, stage, log="", out=None):
             c.execute("UPDATE render_jobs SET status=?,stage=?,log=log||?,output_path=COALESCE(?,output_path),updated_at=? WHERE id=?",
                       (status, stage, log, out, time.time(), job_id))
@@ -969,7 +1149,7 @@ def run_job(job_id):
         vicbots.bot_log(log_activity, job, "kokoro", "voice queued",
                         _eng["voice"] + " (runs in the render notebook)",
                         "running")
-        # ---- Colab GPU render (Muse-operated notebook) + CPU fallback ----
+        # ---- Colab GPU + CPU-first interim (GPU continues, replaces) ----
         backend_pref = os.environ.get("VICX_RENDER_BACKEND", "colab")
         if backend_pref == "colab" and os.environ.get("VICX_COLAB_RENDER", "1") != "0":
             import colab_render
@@ -982,58 +1162,72 @@ def run_job(job_id):
                             "Colab notebook generated",
                             f"job #{job_id} · {_eng['label']} · install step "
                             "first, then Cycles GPU (T4) render", "done")
-            vicbots.bot_log(log_activity, job, "render",
-                            "waiting for Colab GPU",
-                            "operator runs notebook: install → voice → render; "
-                            "GPU full / long queue → CPU-cores fallback",
-                            "running")
-            wait = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
             c.execute("""UPDATE render_jobs SET backend='colab_gpu', colab_notebook_path=?,
                          colab_status='queued',
                          colab_queued_at=COALESCE(colab_queued_at,?),
-                         backend_message='Queued for Colab GPU' WHERE id=?""",
-                      (str(nb), time.time(), job_id)); c.commit()
+                         backend_message=? WHERE id=?""",
+                      (str(nb), time.time(), CPU_FIRST_MESSAGE, job_id)); c.commit()
             upd("queued_colab_gpu",
-                "Queued for Colab GPU — notebook ready, waiting for GPU render", log)
-            deadline = time.time() + wait; outcome = "timeout"
-            while time.time() < deadline:
-                row = c.execute("SELECT status,colab_status FROM render_jobs WHERE id=?",
-                                (job_id,)).fetchone()
-                if row["status"] == "done":
-                    outcome = "done"; break
-                if row["colab_status"] == "gpu_full":
-                    outcome = "gpu_full"; break
-                time.sleep(2)
-            if outcome == "done":
-                vicbots.bot_log(log_activity, job, "render", "render done",
-                                "Colab GPU render finished", "done")
-                vicbots.bot_log(log_activity, job, "check",
-                                "video verified",
-                                "operator retrieved out.mp4, CheckBot "
-                                "size/format check passed", "done")
-                row = c.execute("SELECT stage FROM render_jobs WHERE id=?", (job_id,)).fetchone()
-                c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
-                    (job["chat_id"], "assistant",
-                     f"Job #{job_id} finished on Colab GPU. Video is below this chat — play, download, or save it.", time.time()))
-                c.commit(); return
-            # GPU full or waited too long -> CPU cores, tell them plainly
-            msg = colab_render.GPU_QUEUE_MESSAGE
-            reason = ("Colab GPU full/unavailable" if outcome == "gpu_full"
-                      else f"Colab GPU queue wait exceeded {wait}s")
-            log += f"{reason}. {msg}\n"
-            c.execute("""UPDATE render_jobs SET backend='cpu_fallback', backend_message=?,
-                         colab_status=? WHERE id=?""",
-                      (msg, outcome, job_id)); c.commit()
-            upd("running_cpu", msg + f" ({reason} — rendering on CPU cores instead)", log)
+                "GPU on queue — CPU cores rendering first, GPU will "
+                "continue and replace it with the final", log)
             vicbots.bot_log(log_activity, job, "render",
-                            "GPU on queue — CPU cores render",
-                            reason + "; RenderBot renders preview on CPU cores, "
-                            "KokoroBot voice stays in the Colab notebook",
+                            "GPU on queue — CPU cores first",
+                            "RenderBot renders CPU-cores interim now; GPU "
+                            "notebook queued and will replace it when ready",
                             "running")
-            c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
-                (job["chat_id"], "assistant",
-                 f"Job #{job_id}: {msg}. Rendering on CPU cores instead — video will appear below this chat.", time.time()))
-            c.commit()
+            _job_message(c, job, f"Job #{job_id}: {CPU_FIRST_MESSAGE}")
+            # CPU interim renders IMMEDIATELY (status stays GPU-pending so
+            # the operator can mark rendering / complete during it)
+            try:
+                res = render_cpu_preview(c, job, jdir, title, script, log,
+                                         upd, status="queued_colab_gpu")
+            except Exception as e:
+                res = {"ok": False, "video": None, "probe": {},
+                       "stage": f"CPU interim error: {e}", "log2": str(e) + "\n"}
+            (jdir / "log.txt").write_text(log + res["log2"])
+            row = c.execute("SELECT status,colab_status FROM render_jobs "
+                            "WHERE id=?", (job_id,)).fetchone()
+            if row["status"] in ("done", "cancelled", "failed"):
+                return  # GPU final (or cancel) landed during CPU interim
+            if res["ok"] and res["video"]:
+                cur = c.execute(
+                    "UPDATE render_jobs SET status='interim_ready_gpu_pending',"
+                    "stage=?,backend='colab_gpu',backend_message=?,"
+                    "video_path=?,interim_video_path=?,output_path=?,"
+                    "log=log||?,updated_at=? WHERE id=? AND status IN "
+                    "('queued_colab_gpu','rendering_colab_gpu')",
+                    ("CPU-cores video ready below — GPU still rendering, "
+                     "final will replace it. " + res["stage"],
+                     CPU_FIRST_MESSAGE, str(res["video"]), str(res["video"]),
+                     str(res["video"]), res["log2"], time.time(), job_id))
+                c.commit()
+                if cur.rowcount:
+                    vicbots.bot_log(log_activity, job, "render",
+                                    "CPU-cores interim ready",
+                                    "playable now; GPU final will replace it",
+                                    "done")
+                    vicbots.bot_log(log_activity, job, "check",
+                                    "interim video verified",
+                                    f"{res['video'].name} · "
+                                    f"{res['probe'].get('width')}x"
+                                    f"{res['probe'].get('height')} · "
+                                    f"{res['probe'].get('duration_sec')}s",
+                                    "done")
+                    _job_message(c, job,
+                        f"Job #{job_id}: CPU-cores video is ready below 🎬 "
+                        "GPU is still on queue/rendering — when it finishes, "
+                        "the GPU final will replace this version.")
+            else:
+                c.execute("UPDATE render_jobs SET log=log||?,stage=?,"
+                          "updated_at=? WHERE id=? AND status IN "
+                          "('queued_colab_gpu','rendering_colab_gpu')",
+                          (res["log2"], "CPU interim failed — waiting for "
+                           "GPU render. " + res["stage"], time.time(), job_id))
+                c.commit()
+            # watcher: GPU replace / gpu_full / wait-exceeded finalize;
+            # worker is freed for the next job's CPU interim
+            watch_gpu_job(job_id)
+            return
         # ---- Kaggle render: private GPU kernel per job, deleted after ----
         if backend_pref == "kaggle" and os.environ.get("VICX_KAGGLE_RENDER", "1") != "0":
             cap = int(os.environ.get("VICX_KAGGLE_DAILY_CAP", "10"))
@@ -1081,45 +1275,16 @@ def run_job(job_id):
                     log += f"Kaggle render failed ({e}) — local preview fallback.\n"
                     upd("running", "Kaggle failed — local preview fallback", log)
         try:
-            vicbots.bot_log(log_activity, job, "render",
-                            f"verifying {_eng['name']} install (local)",
-                            "engine folder + sets validation before render",
-                            "running")
-            if job["engine"] == "vic":
-                upd("running", "Vic Engine: creating clip + validating sets", log)
-                name = f"vicx_job_{job_id}"
-                r1 = subprocess.run(["python3", "make_video.py", "new", name, "--text", script],
-                    cwd=VIC_ENGINE, capture_output=True, text=True, timeout=120)
-                r2 = subprocess.run(["python3", "sets.py", "validate"],
-                    cwd=VIC_ENGINE, capture_output=True, text=True, timeout=120)
-                clip = VIC_ENGINE / "bounce/clips" / name
-                for f in ("script.txt", "plan.json", "story.py"):
-                    if (clip / f).exists(): (jdir / f).write_bytes((clip / f).read_bytes())
-                log2 = f"$ make_video.py new {name}\n{r1.stdout}{r1.stderr}\n$ sets.py validate\n{r2.stdout}{r2.stderr}\n"
-                ok = r1.returncode == 0 and r2.returncode == 0
-                stage = "script + clip plan created in Vic Engine, sets validated (CPU-cores render)."
-            else:
-                upd("running", "Vic Engine Light: validating character sets", log)
-                r = subprocess.run(["node", "sets.mjs", "check"], cwd=VIC_LIGHT / "template",
-                    capture_output=True, text=True, timeout=120)
-                log2 = f"$ node sets.mjs check\n{r.stdout[-2000:]}{r.stderr}\n"
-                ok = r.returncode == 0
-                stage = "script + story.json written, Light character sets validated (CPU-cores render)."
-            video=None; probe={}
-            if ok:
-                upd("running_cpu" if backend_pref == "colab" else "running",
-                    "GPU on queue — using CPU cores: rendering playable preview video (all CPU cores)"
-                    if backend_pref == "colab" else "rendering playable preview video", log2)
-                video=make_preview_video(jdir,title,script,job["engine"])
-                probe=probe_video(video)
-                log2+=f"\npreview video: {video} probe(C++ media_probe)={json.dumps(probe)}\n"
-                stage+=f" Playable preview video ready below the chat ({probe.get('width')}x{probe.get('height')}, {probe.get('duration_sec')}s) — CPU-cores preview render."
-                c.execute("UPDATE render_jobs SET video_path=? WHERE id=?",(str(video),job_id)); c.commit()
+            res = render_cpu_preview(c, job, jdir, title, script, log, upd)
+            ok, video, probe = res["ok"], res["video"], res["probe"]
+            stage, log2 = res["stage"], res["log2"]
+            if ok and video:
+                c.execute("UPDATE render_jobs SET video_path=? WHERE id=?",
+                          (str(video), job_id)); c.commit()
             (jdir / "log.txt").write_text(log + log2)
-            if backend_pref != "colab":
-                c.execute("UPDATE render_jobs SET backend=CASE WHEN backend='colab_gpu' "
-                          "THEN 'cpu_fallback' ELSE COALESCE(backend,'cpu_fallback') END, "
-                          "backend_message='CPU preview render' WHERE id=? AND status<>'done'", (job_id,)); c.commit()
+            c.execute("UPDATE render_jobs SET backend='cpu_fallback', "
+                      "backend_message='CPU preview render' WHERE id=? "
+                      "AND status<>'done'", (job_id,)); c.commit()
             vicbots.bot_log(log_activity, job, "render",
                             "render done" if ok else "render failed",
                             stage, "done" if ok else "error")
@@ -1129,7 +1294,8 @@ def run_job(job_id):
                              f"· {probe.get('duration_sec')}s · probe ok")
                             if ok and video else stage,
                             "done" if ok and video else "error")
-            upd("done" if ok else "failed", stage, log2, str(video) if video else str(jdir / "script.txt"))
+            upd("done" if ok else "failed", stage, log2,
+                str(video) if video else str(jdir / "script.txt"))
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                 (job["chat_id"], "assistant",
                  f"Job #{job_id} {'finished' if ok else 'failed'}: {stage} Video is below this chat — play, download, or save it.", time.time()))
@@ -1193,7 +1359,8 @@ def analytics(c):
         "pending_verification_emails": n(
             "SELECT COUNT(*) n FROM verification_outbox WHERE status='pending_send'"),
     }
-    queue_statuses = ("queued_colab_gpu", "rendering_colab_gpu", "queued", "running",
+    queue_statuses = ("queued_colab_gpu", "interim_ready_gpu_pending",
+                      "rendering_colab_gpu", "queued", "running",
                       "running_cpu", "queued_local")
     videos = {
         "today": n("SELECT COUNT(*) n FROM render_jobs WHERE created_at>=?", (today0,)),
@@ -1276,10 +1443,28 @@ def analytics(c):
                    "actions": (mb.get("actions") or [])[-10:]}
     except Exception:
         pass
+    # VicGuard security checker status (tools/vicguard.py writes this file;
+    # redacted by design — booleans/details only, never secret values)
+    vicguard = {"running": False}
+    try:
+        vg = json.loads((DATA / "vicguard-status.json").read_text())
+        vage = now - float(vg.get("checked_at") or 0)
+        vicguard = {"running": vage < 2000, "checked_at": vg.get("checked_at"),
+                    "age_sec": int(vage), "all_ok": bool(vg.get("all_ok")),
+                    "failed": vg.get("failed") or [],
+                    "checks": {k: {"ok": bool(v.get("ok")),
+                                   "detail": v.get("detail", "")}
+                               for k, v in (vg.get("checks") or {}).items()},
+                    "configured": vg.get("configured") or {},
+                    "actions": (vg.get("actions") or [])[-10:],
+                    "summary": vg.get("summary", ""),
+                    "summary_model": vg.get("summary_model", "")}
+    except Exception:
+        pass
     return {"generated_at": now, "timezone": "Asia/Seoul", "users": users,
             "videos": videos, "unlocks": unlocks, "activity": activity,
             "top_users": top_users, "last_14_days": days, "system": system,
-            "minibot": minibot}
+            "minibot": minibot, "vicguard": vicguard}
 
 # ---------- daily video limit (server-side, rolling 24h) ----------
 def _quota_rows(c, user_id, now=None):
@@ -1349,6 +1534,12 @@ def job_public(row):
     """Job dict safe for clients: no server paths, no log, no character JSON."""
     d = dict(row)
     d["has_video"] = bool(d.pop("video_path", None))
+    d["interim_ready"] = bool(d.pop("interim_video_path", None)) and \
+        d.get("status") in ("interim_ready_gpu_pending", "rendering_colab_gpu")
+    d["gpu_pending"] = d.get("status") in ("queued_colab_gpu",
+                                           "interim_ready_gpu_pending",
+                                           "rendering_colab_gpu")
+    d.pop("gpu_final_path", None)
     cast = []
     try: cast = json.loads(d.pop("cast_json", None) or "[]")
     except Exception: cast = []
@@ -1469,6 +1660,7 @@ def delete_chat_cleanup(c, chat):
                "kaggle_deleted": 0, "colab_drive_deletions_queued": 0}
     for job in jobs:
         if job["status"] in ("queued", "queued_colab_gpu", "rendering_colab_gpu",
+                             "interim_ready_gpu_pending",
                              "running", "running_cpu"):
             summary["jobs_cancelled"] += 1
         c.execute("UPDATE render_jobs SET status='cancelled',stage='Chat deleted',"
@@ -1501,7 +1693,8 @@ def delete_chat_cleanup(c, chat):
             summary["colab_drive_deletions_queued"] += 1
         # local files: job dir + any video/output paths inside DATA
         paths = {DATA / "jobs" / str(job["id"])}
-        for key in ("video_path", "output_path", "colab_notebook_path"):
+        for key in ("video_path", "output_path", "colab_notebook_path",
+                    "interim_video_path", "gpu_final_path"):
             v = job[key] if key in job.keys() else None
             if v: paths.add(Path(v))
         for path in paths:
@@ -1834,7 +2027,8 @@ class H(BaseHTTPRequestHandler):
                 active_job = bool(c.execute(
                     "SELECT 1 FROM render_jobs WHERE chat_id=? AND status IN "
                     "('queued_local','queued','running','running_cpu',"
-                    "'queued_colab_gpu','rendering_colab_gpu')", (m2.group(1),)).fetchone())
+                    "'queued_colab_gpu','interim_ready_gpu_pending',"
+                    "'rendering_colab_gpu')", (m2.group(1),)).fetchone())
             can_render = bool(quota["exempt"] or (quota["remaining"] or 0) > 0) and not active_job
             if rate_ok(f"u{usr['id']}", "suggest", 120, 3600):
                 suggestions, source = features.kilo_suggestions(history, engine=engine,
@@ -2298,10 +2492,11 @@ class H(BaseHTTPRequestHandler):
                 for app in c.execute("SELECT proof_path FROM applications WHERE user_id=?", (target["id"],)):
                     if app["proof_path"]: _delete_data_file(app["proof_path"])
                 _delete_data_file(DATA / "imports" / str(target["id"]))
-                for job in c.execute("SELECT id,video_path,output_path,colab_notebook_path "
+                for job in c.execute("SELECT id,video_path,output_path,colab_notebook_path,interim_video_path,gpu_final_path "
                                      "FROM render_jobs WHERE user_id=?", (target["id"],)):
                     _delete_data_file(DATA / "jobs" / str(job["id"]))
-                    for k in ("video_path", "output_path", "colab_notebook_path"):
+                    for k in ("video_path", "output_path", "colab_notebook_path",
+                              "interim_video_path", "gpu_final_path"):
                         if job[k]: _delete_data_file(job[k])
                 c.execute("DELETE FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE user_id=?)", (target["id"],))
                 c.execute("DELETE FROM ai_activity WHERE user_id=? OR chat_id IN "
@@ -2846,8 +3041,8 @@ class H(BaseHTTPRequestHandler):
                               f"{'Vic Engine (Blender)' if engine == 'vic' else 'Vic Engine Light'}"
                               f"{' — priority 👑' if (usr['priority'] or usr['is_owner']) else ''}. "
                               "I'll post here when it starts/finishes — finished video appears "
-                              "below this chat. If the GPU is full: "
-                              "GPU on queue — using CPU cores.")
+                              "below this chat. GPU on queue — CPU cores render "
+                              "first, then the GPU final replaces it.")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "assistant", reply, time.time()))
             c.execute("UPDATE chats SET updated_at=? WHERE id=?", (time.time(), chat["id"])); c.commit()
             log_activity(chat["id"], usr["id"], run_id, "thinking", "Done thinking",
@@ -2932,7 +3127,7 @@ class H(BaseHTTPRequestHandler):
                 "video_quota": video_quota(c, usr),
                 "backend": "colab_gpu",
                 "priority": bool(usr["priority"] or usr["is_owner"]),
-                "message": "Queued for Colab GPU" + (" (priority — jumps the queue 👑)" if (usr["priority"] or usr["is_owner"]) else "") + ". If the GPU is full: GPU on queue — using CPU cores."})
+                "message": "Queued for Colab GPU" + (" (priority — jumps the queue 👑)" if (usr["priority"] or usr["is_owner"]) else "") + ". GPU on queue — CPU cores render first, GPU final replaces it."})
         return self.send_json({"error": "not found"}, 404)
 
 if __name__ == "__main__":

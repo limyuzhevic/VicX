@@ -66,12 +66,15 @@ try:
     for engine in ("vic", "light"):
         s, d = call(op, "/api/jobs", {"chat_id": chat, "engine": engine, "rule": "santa", "prompt": "Santa hears you"})
         assert s == 200 and d["backend"] == "colab_gpu" and "GPU on queue" in d["message"], d; jid = d["job_id"]
-        # wait until queued for Colab GPU with a generated notebook
-        for _ in range(60):
+        # CPU cores render FIRST while GPU is on queue: interim playable,
+        # GPU still pending, notebook generated for the operator
+        for _ in range(120):
             s, d = call(op, f"/api/jobs/{jid}"); job = d["job"]
-            if job["status"] == "queued_colab_gpu": break
+            if job["status"] == "interim_ready_gpu_pending": break
             time.sleep(0.5)
-        assert job["status"] == "queued_colab_gpu" and job["backend"] == "colab_gpu", job
+        assert job["status"] == "interim_ready_gpu_pending", job
+        assert job["has_video"] and job["interim_ready"] and job["gpu_pending"], job
+        assert "CPU cores first" in job["backend_message"], job
         assert "colab_notebook_path" not in job and "log" not in job and "video_path" not in job, job
         _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
         _row = dict(_db.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone())
@@ -83,7 +86,7 @@ try:
                              env=env, capture_output=True, text=True)
         pending = json.loads(out.stdout or "[]"); assert out.returncode==0, out.stderr
         assert [x["id"] for x in pending] == [jid], pending
-        print(f"job {jid} [{engine}] queued_colab_gpu, notebook OK, operator checker OK")
+        print(f"job {jid} [{engine}] CPU interim ready + GPU pending, notebook OK, operator checker OK")
         if engine == "vic":
             # simulate Colab GPU full -> CPU-cores fallback, real playable mp4
             out = subprocess.run([sys.executable, str(ROOT/"tools/mark_colab_gpu_full.py"), str(jid)],
@@ -109,6 +112,7 @@ try:
             _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
             _row = dict(_db.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone())
             assert Path(_row["output_path"]).exists() and _row["output_path"].endswith("preview.mp4")
+            assert _row["interim_video_path"] == _row["video_path"]
             assert job["has_video"], job
             first_preview = _row["output_path"]
         else:
@@ -116,6 +120,9 @@ try:
             _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
             _row = dict(_db.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone())
             assert Path(_row["video_path"]).name == "colab-output.mp4" and Path(_row["video_path"]).exists()
+            # GPU final replaced the CPU interim (interim path kept for record)
+            assert _row["gpu_final_path"] == _row["video_path"]
+            assert _row["interim_video_path"] and _row["interim_video_path"] != _row["video_path"]
         if engine == "vic":
             _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
             _log = _db.execute("SELECT log FROM render_jobs WHERE id=?", (jid,)).fetchone()["log"]

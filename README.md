@@ -88,12 +88,16 @@ Muse's scheduled check runs this loop for pending jobs:
 2. Open Colab signed in as the owner, set runtime to **GPU (T4)**, upload
    the job notebook, Run all. Optionally
    `python3 tools/mark_colab_rendering.py <id>`.
-3. **GPU full/unavailable** (no GPU runtime, notebook prints
+3. **CPU first, GPU continues:** the moment a job queues for Colab, the
+   CPU cores render an interim video (`interim_ready_gpu_pending`,
+   playable below the chat) while the GPU notebook waits/runs. When the
+   GPU final arrives (step 4) it **replaces** the interim.
+   **GPU full/unavailable** (no GPU runtime, notebook prints
    `VICX_GPU_FULL`, or queue too long):
-   `python3 tools/mark_colab_gpu_full.py <id>` — the job automatically
-   switches to CPU-cores rendering (local engine stages + playable
-   540×960 preview MP4, ffmpeg on all CPU cores) and the user is told
-   **"GPU on queue — using CPU cores"** in the job card and chat.
+   `python3 tools/mark_colab_gpu_full.py <id>` — the CPU-cores interim
+   (local engine stages + playable 540×960 preview MP4, ffmpeg on all
+   CPU cores) becomes the final and the user is told
+   **"GPU on queue — using CPU cores first"** in the job card and chat; the CPU interim is playable immediately and the GPU final replaces it when ready.
    Same fallback happens automatically if a job waits longer than
    `VICX_COLAB_GPU_WAIT` seconds (default 600 = 10 min).
 4. On `VICX_JOB_DONE`, retrieve `out.mp4` (browser download from
@@ -112,7 +116,7 @@ engine's skeleton plan (one beat per sentence) until staged properly.
 1. **Colab execution is Muse-operated, not an API** — jobs wait in
    `queued_colab_gpu` until Muse's operator loop runs the notebook in
    the browser and retrieves the MP4; GPU-full/timeout falls back to
-   CPU cores with the user told "GPU on queue — using CPU cores".
+   CPU cores first (interim playable), GPU final replaces it; if GPU never comes the CPU version is final.
    Kaggle remains blocked on phone verification (evidence below).
 2. **Verification emails depend on atlas's sending loop** — codes queue in
    the outbox until Muse personally sends them from vicx@muse.ai and
@@ -394,3 +398,20 @@ Colab/Kaggle operator + personal-email loops — not done).
 Come hang out in **VicMod** — announcements, leaks/teasers, video ideas, showcase, help, and updates for Vic Engine, Vic Engine Light and VicX:
 
 **https://discord.gg/Vt2Gv4EPs**
+
+## 🛡️ VicGuard (security mini-bot)
+
+`vicguard.py` + `tools/vicguard.py` (daemon, started by the watchdog,
+every `VICGUARD_INTERVAL` sec, default 900): checks secrets-file perms
+(0600), data/secrets not in git or deploy folders, admin endpoints
+refuse unauthenticated probes, rate limits/login lockout present,
+backend/tunnel/live/watchdog/mini-bot/Discord bot connected, DB
+integrity, configured-service **booleans only** (work.ink, mail,
+Google, Kilo, Open Cloud, ngrok), and required files/frontends in
+sync. Safe auto-fixes: chmod 0600, restart dead backend/watchdog/
+mini-bot/Discord bot (cooldowns). Each cycle the **redacted** status
+(no secret values, emails or codes — ever) goes through the Kilo
+free-model fallback chain for a risk/action summary (local summary if
+Kilo is busy). Status: `data/vicguard-status.json`, shown as the
+🛡️ VicGuard card in Admin → Analytics; log `data/vicguard.log`.
+Manual: `python3 tools/vicguard.py --once|--status`.

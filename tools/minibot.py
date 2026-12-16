@@ -22,8 +22,10 @@ main watchdog first chance on backend/tunnel):
   tunnel down 3 checks    -> kill tunnel procs (watchdog relaunches)
   watchdog down           -> start watchdog.sh
   discord bot down        -> start run_bot.sh (its flock prevents dupes)
-  colab job past GPU wait -> mark gpu_full (CPU-cores fallback takes over,
-                             user sees "GPU on queue — using CPU cores")
+  colab job past GPU wait -> mark gpu_full (CPU-cores interim, rendered
+                             first, becomes the final; user sees
+                             "GPU on queue — using CPU cores"); a stuck
+                             interim_ready job is finalized directly
   job queued_local/running stuck >30m -> requeue + restart backend
                              (startup recover_jobs picks it up)
   outbox stale claim >10m -> release back to pending_send
@@ -285,17 +287,35 @@ class MiniBot:
                   f"{len(stuck)} stuck, {len(local)} local stuck")
         self.record("colab_queue", not stuck and not local, detail)
         for j in stuck:
-            def mark(jid=j["id"]):
+            def mark(j=j):
+                jid = j["id"]
                 msg = "GPU on queue — using CPU cores"
-                c.execute(
-                    "UPDATE render_jobs SET colab_status='gpu_full',"
-                    "backend_message=?,stage=?,log=log||?,updated_at=? "
-                    "WHERE id=? AND status IN "
-                    "('queued_colab_gpu','rendering_colab_gpu')",
-                    (msg, msg + " (mini-bot: Colab wait exceeded — "
-                     "rendering on CPU cores instead)",
-                     "Mini-bot marked gpu_full after stuck Colab wait.\n",
-                     now, jid))
+                if j.get("interim_video_path"):
+                    # CPU interim already playable: it becomes the final
+                    c.execute(
+                        "UPDATE render_jobs SET status='done',"
+                        "backend='cpu_fallback',colab_status='gpu_full',"
+                        "backend_message=?,stage=?,video_path=?,"
+                        "output_path=?,log=log||?,updated_at=? WHERE id=? "
+                        "AND status IN ('queued_colab_gpu',"
+                        "'interim_ready_gpu_pending','rendering_colab_gpu')",
+                        (msg, msg + ". CPU-cores render is the final video "
+                         "(mini-bot: Colab wait exceeded). Video below "
+                         "the chat.", j["interim_video_path"],
+                         j["interim_video_path"],
+                         "Mini-bot finalized CPU interim after stuck "
+                         "Colab wait.\n", now, jid))
+                else:
+                    c.execute(
+                        "UPDATE render_jobs SET colab_status='gpu_full',"
+                        "backend_message=?,stage=?,log=log||?,updated_at=? "
+                        "WHERE id=? AND status IN "
+                        "('queued_colab_gpu','interim_ready_gpu_pending',"
+                        "'rendering_colab_gpu')",
+                        (msg, msg + " (mini-bot: Colab wait exceeded — "
+                         "CPU-cores interim becomes the final)",
+                         "Mini-bot marked gpu_full after stuck Colab wait.\n",
+                         now, jid))
                 c.commit()
             # per-job fix, no shared cooldown key collision
             self.last_fix.pop(f"colab_gpu_full_{j['id']}", None)

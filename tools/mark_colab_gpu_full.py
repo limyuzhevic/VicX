@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Mark a Colab job GPU-full: app switches it to CPU-cores rendering and
-shows the user "GPU on queue — using CPU cores".
+"""Mark a Colab job GPU-full: the CPU-cores interim (already rendered
+first) becomes the final; user sees "GPU on queue — using CPU cores".
 Usage: python3 tools/mark_colab_gpu_full.py <job_id>"""
 import os, sqlite3, sys, time
 from pathlib import Path
@@ -10,7 +10,7 @@ jid = int(sys.argv[1])
 c = sqlite3.connect(DATA / "vicx.db"); c.row_factory = sqlite3.Row
 job = c.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone()
 if not job: sys.exit(f"no job {jid}")
-if job["status"] not in ("queued_colab_gpu", "rendering_colab_gpu"):
+if job["status"] not in ("queued_colab_gpu", "interim_ready_gpu_pending", "rendering_colab_gpu"):
     sys.exit(f"job {jid} is {job['status']}, not waiting on Colab GPU")
 msg = "GPU on queue — using CPU cores"
 c.execute("""UPDATE render_jobs SET colab_status='gpu_full', backend_message=?,
@@ -28,4 +28,4 @@ def _act(job, title, detail, status="done"):
     except Exception: pass
 _act(job, "GPU on queue — using CPU cores", "Colab GPU full/unavailable — CPU-cores fallback", "error")
 c.commit()
-print(f"job {jid} marked gpu_full — CPU-cores fallback will take over; user sees: {msg}")
+print(f"job {jid} marked gpu_full — CPU-cores interim becomes the final; user sees: {msg}")
