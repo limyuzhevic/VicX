@@ -199,11 +199,27 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
     (http allowed only to 127.0.0.1 test mocks)."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         u = urllib.parse.urlparse(newurl)
-        if u.scheme != "https" and not (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost")):
+        host = (u.hostname or "").lower()
+        test_local = u.scheme == "http" and host in ("127.0.0.1", "localhost")
+        if u.scheme != "https" and not test_local:
             raise urllib.error.HTTPError(newurl, code, "redirect to non-https blocked", headers, fp)
+        # SSRF: an https redirect must not land on localhost/private IPs
+        # (e.g. a compromised/mitm'd upstream bouncing to 169.254.169.254).
+        if not test_local:
+            if not host or host == "localhost" or host.endswith(".local"):
+                raise urllib.error.HTTPError(newurl, code, "redirect to local host blocked", headers, fp)
+            try:
+                ip = ipaddress.ip_address(host)
+            except ValueError:
+                ip = None
+            if ip is not None and (ip.is_private or ip.is_loopback
+                    or ip.is_link_local or ip.is_reserved
+                    or ip.is_multicast or ip.is_unspecified):
+                raise urllib.error.HTTPError(newurl, code, "redirect to private IP blocked", headers, fp)
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None:
-            for hdr in ("Authorization", "X-api-key", "X-Api-Key"):
+            for hdr in ("Authorization", "X-api-key", "X-Api-Key",
+                        "X-vicx-secret", "X-VicX-Secret", "Cookie"):
                 new.headers.pop(hdr, None); new.unredirected_hdrs.pop(hdr, None)
         return new
 
@@ -324,6 +340,13 @@ def _download_url_ok(loc):
     host = (u.hostname or "").lower()
     if not host or host == "localhost" or host.endswith(".local"):
         return False
+    # Roblox's own CDN hosts: the asset-delivery API (key-authenticated)
+    # hands out these locations. Allowlist them without the DNS check --
+    # some networks resolve them to proxy/fake-IP ranges (198.18.x.x)
+    # that look "private" and would block every real import download.
+    if u.scheme == "https" and (host == "roblox.com" or host.endswith(".roblox.com")
+                                 or host == "rbxcdn.com" or host.endswith(".rbxcdn.com")):
+        return True
     if u.scheme == "http":
         return host == "127.0.0.1" and bool(os.environ.get("VICX_ROBLOX_BASE"))
     if u.scheme != "https":
@@ -548,7 +571,7 @@ def parse_vicx_action(reply):
             continue
         action = {"action": "make_video", "title": title or "My town story",
                   "script": script[:2000], "needs": clean_needs(a.get("needs")),
-                  "engine": ("lite" if str(a.get("engine") or "").lower() in ("lite","light","cpp","c++") else "vic")}
+                  "engine": ("lite" if str(a.get("engine") or "").strip().lower() in ("lite","light","vic-lite","vic_engine_lite","cpp","c++") else "vic")}
     if action is None and needs_only:
         action = {"action": "needs", "needs": needs_only[:6]}
     elif action is not None and needs_only:
@@ -1633,15 +1656,48 @@ def check_proof_image(raw, mime="image/jpeg"):
     return {"decision": "uncertain", "confidence": 0.0, "method": "none",
             "reason": "no OCR on this machine and vision unavailable"}
 
-# ---------- direct verification email (Resend / SMTP, no approval card) ----------
+# ---------- direct verification email (SMTP first, no approval card) ----------
+def _smtp_configured(cfg):
+    return bool(cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"))
+
+def _send_smtp(cfg, email, subject, text):
+    """Direct SMTP (Gmail app password). Returns (True, 'smtp') or
+    (False, safe-error). Never logs the body or the password."""
+    import smtplib
+    from email.message import EmailMessage
+    try:
+        host = cfg["smtp_host"]; port = int(cfg.get("smtp_port") or 587)
+        if not (1 <= port <= 65535): raise ValueError("bad smtp port")
+        frm = cfg.get("smtp_from") or cfg.get("mail_from") or cfg["smtp_user"]
+        if "\r" in frm or "\n" in frm: raise ValueError("bad from address")
+        msg = EmailMessage(); msg["From"] = frm; msg["To"] = email
+        msg["Subject"] = subject; msg.set_content(text)
+        cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+        with cls(host, port, timeout=30) as srv:
+            if port != 465: srv.starttls()
+            # app passwords are shown grouped with spaces; login wants them out
+            srv.login(cfg["smtp_user"], str(cfg["smtp_password"]).replace(" ", ""))
+            srv.send_message(msg)
+        return True, "smtp"
+    except Exception as e:
+        return False, _mail_error("smtp", e)
+
 def notify_owner(event, subject, body):
-    """Private Zapier owner-alert Zap (Catch Hook -> Gmail to owner). Best-effort,
-    never raises, no approval card. Falls back to send_email via codes Zap.
-    Also posts to a Discord webhook when one is configured in Admin."""
+    """Owner alerts: direct SMTP first (unlimited, no Zapier task), then the
+    private Zapier owner-alert Zap, then send_email fallbacks. Best-effort,
+    never raises, no approval card. Also posts to a Discord webhook when
+    one is configured in Admin."""
     cfg = load_secrets()
+    owner = (cfg.get("owner_notify_email") or "").strip() or "notvicbread@gmail.com"
     sent = []
+    smtp_tried = False
+    if _smtp_configured(cfg):
+        smtp_tried = True
+        ok, _method = _send_smtp(cfg, owner, subject, body)
+        if ok:
+            sent.append("smtp")
     hook = (cfg.get("zapier_alerts_webhook_url") or "").strip()
-    if hook:
+    if hook and not sent:
         u = urllib.parse.urlparse(hook)
         if u.scheme == "https" and u.hostname == "hooks.zapier.com":
             payload = {"event": event, "subject": subject, "body": body, "app": "vicx",
@@ -1672,8 +1728,7 @@ def notify_owner(event, subject, body):
                 pass
     if sent:
         return True, "+".join(sent)
-    owner = (cfg.get("owner_notify_email") or "").strip() or "notvicbread@gmail.com"
-    return send_email(owner, subject, body)
+    return send_email(owner, subject, body, _skip_smtp=smtp_tried)
 
 def mail_configured():
     cfg = load_secrets()
@@ -1695,10 +1750,11 @@ def _mail_error(prefix, e):
         detail += f": {getattr(e, 'reason', e)}"
     return f"{prefix} failed ({detail})"
 
-def send_email(email, subject, text):
+def send_email(email, subject, text, _skip_smtp=False):
     """Send instantly server-side. Returns (True, method) or (False, reason).
-    Resend first; on failure fall back to SMTP when configured.
-    Never logs the message body or any credential."""
+    Order: direct SMTP first (Gmail app password, no per-send task limit or
+    approval), then Zapier Gmail, then Resend. Never logs the message body
+    or any credential."""
     if not isinstance(email, str) or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip()):
         return False, "invalid recipient email"
     email = email.strip()
@@ -1706,6 +1762,11 @@ def send_email(email, subject, text):
         return False, "invalid email header"
     cfg = load_secrets()
     errors = []
+    if not _skip_smtp and _smtp_configured(cfg):
+        ok, result = _send_smtp(cfg, email, subject, text)
+        if ok:
+            return True, "smtp"
+        errors.append(result)
     if cfg.get("zapier_webhook_url"):
         # Zapier Catch Hook -> Gmail Send Email (user's notvicbread Gmail).
         # No Muse approval per code. URL must be a Zapier hook (SSRF guard);
@@ -1747,24 +1808,6 @@ def send_email(email, subject, text):
                 return True, "resend"
             except Exception as e:
                 errors.append(_mail_error("resend", e))
-    if cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"):
-        import smtplib
-        from email.message import EmailMessage
-        try:
-            host = cfg["smtp_host"]; port = int(cfg.get("smtp_port") or 587)
-            if not (1 <= port <= 65535): raise ValueError("bad smtp port")
-            frm = cfg.get("smtp_from") or cfg.get("mail_from") or cfg["smtp_user"]
-            if "\r" in frm or "\n" in frm: raise ValueError("bad from address")
-            msg = EmailMessage(); msg["From"] = frm; msg["To"] = email
-            msg["Subject"] = subject; msg.set_content(text)
-            cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
-            with cls(host, port, timeout=30) as srv:
-                if port != 465: srv.starttls()
-                srv.login(cfg["smtp_user"], cfg["smtp_password"])
-                srv.send_message(msg)
-            return True, "smtp"
-        except Exception as e:
-            errors.append(_mail_error("smtp", e))
     return False, "; ".join(errors) if errors else "direct mail not configured"
 
 def send_verification_email(email, username, code):

@@ -124,12 +124,19 @@ def all_sets(c, user_id):
     out += [set_public(r) for r in c.execute(
         "SELECT * FROM custom_sets WHERE user_id=? ORDER BY id DESC", (user_id,))]
     return out
-def resolve_set(c, user_id, set_key):
-    """Return scene-set dict or None. Raises ValueError for a bad/foreign key."""
+def resolve_set(c, user_id, set_key, allow_hidden=False):
+    """Return scene-set dict or None. Raises ValueError for a bad/foreign key.
+    A builtin the user hid from their Hub is not selectable/usable again
+    until restored (edit/delete pass allow_hidden so hide stays idempotent)."""
     if not set_key: return None
     if not isinstance(set_key, str): raise ValueError("set_key must be text")
     for b in BUILTIN_SETS:
-        if b["key"] == set_key: return dict(b, custom=False)
+        if b["key"] == set_key:
+            if not allow_hidden and c.execute(
+                    "SELECT 1 FROM hidden_builtin_sets WHERE user_id=? AND set_key=?",
+                    (user_id, set_key)).fetchone():
+                raise ValueError("that set is hidden in your Hub — restore it first")
+            return dict(b, custom=False)
     m = re.fullmatch(r"custom:(\d+)", set_key)
     if m:
         row = c.execute("SELECT * FROM custom_sets WHERE id=? AND user_id=?",
@@ -375,7 +382,7 @@ def edit_set_key(c, user_id, set_key, prompt, on_event=None):
     """AI-edit a set. Custom sets update in place; builtins are copied to a
     personal custom set first (builtins themselves never change).
     Returns (saved_set, source, copied_bool). Raises ValueError."""
-    scene = resolve_set(c, user_id, set_key)
+    scene = resolve_set(c, user_id, set_key, allow_hidden=True)
     if not scene: raise ValueError("pick a set first")
     st, source = features.edit_set(scene, prompt, on_event=on_event)
     if scene.get("custom"):
@@ -389,7 +396,7 @@ def edit_set_key(c, user_id, set_key, prompt, on_event=None):
 def delete_set_key(c, user_id, set_key):
     """Delete a custom set, or hide a builtin for this account only.
     Returns (scene_dict, hidden_bool). Raises ValueError."""
-    scene = resolve_set(c, user_id, set_key)
+    scene = resolve_set(c, user_id, set_key, allow_hidden=True)
     if not scene: raise ValueError("pick a set first")
     if scene.get("custom"):
         cur = c.execute("DELETE FROM custom_sets WHERE id=? AND user_id=?",
@@ -670,6 +677,38 @@ def sfield(d, key, default=""):
     """String field or None when present-but-not-a-string (type guard)."""
     v = d.get(key, default)
     return v if isinstance(v, str) else None
+
+def canon_email(email):
+    """Canonical Gmail form: dots and +tags in the local part deliver to
+    the same inbox, so a.b+tag@gmail.com == ab@gmail.com (googlemail too).
+    Without this, one inbox could mint many accounts (quota/guard bypass).
+    Non-Gmail addresses are just lowercased."""
+    e = (email or "").strip().lower()
+    local, sep, domain = e.partition("@")
+    if sep and domain in ("gmail.com", "googlemail.com"):
+        local = local.split("+")[0].replace(".", "")
+        if local:
+            return f"{local}@gmail.com"
+    return e
+
+def find_user_by_email(c, email):
+    """User row for an email, matching Gmail aliases of accounts stored
+    before canonicalisation (dotted/+tag forms)."""
+    usr = c.execute("SELECT * FROM users WHERE email=?",
+                    ((email or "").strip().lower(),)).fetchone()
+    if usr:
+        return usr
+    target = canon_email(email)
+    if "@" not in target:
+        return None
+    usr = c.execute("SELECT * FROM users WHERE email=?", (target,)).fetchone()
+    if usr:
+        return usr
+    for row in c.execute("SELECT * FROM users WHERE email LIKE '%@gmail.com' "
+                         "OR email LIKE '%@googlemail.com'"):
+        if canon_email(row["email"]) == target:
+            return row
+    return None
 
 def ifield(d, key):
     v = d.get(key)
@@ -1003,7 +1042,7 @@ def run_proof_autocheck(app_id):
             raw = b""
         c.close()
         mime = ("image/png" if raw[:4] == b"\x89PNG" else
-                "image/webp" if raw[:4] == b"RIFF" else "image/jpeg")
+                "image/webp" if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" else "image/jpeg")
         result = features.check_proof_image(raw, mime) if raw else {
             "decision": "uncertain", "confidence": 0.0, "method": "none",
             "reason": "proof picture missing on server"}
@@ -1492,7 +1531,7 @@ def lite_script_json(title, script, scene_set=None, cast=None, character=None):
         act=next((a for w,a in actions if w in sent.lower()), "wave" if i==0 else "point")
         lines.append({"speaker":spk,"text":sent,"action":act})
     doc={"title":title,"template":tmpl,"fullscreen":True,
-         "captions":{"style":"vic","highlight":"#ffe600","position":"lower","words_per_chunk":4},
+         "captions":{"style":"vic","highlight":"#ffe600","position":"lower","words_per_chunk":3},
          "cast":names,"lines":lines}
     m=re.search(r"saying\s+(\w+)\s+makes everyone\s+(jump|fall|spin|dance)", low)
     if m: doc["rule"]={"trigger_word":m.group(1),"action":m.group(2),"who":"all"}
@@ -2707,14 +2746,15 @@ class H(BaseHTTPRequestHandler):
             username, email, pw = sfield(d, "username"), sfield(d, "email"), sfield(d, "password")
             if username is None or email is None or pw is None:
                 return self.send_json({"error": "username, email and password must be text"}, 400)
-            username, email = username.strip(), email.strip().lower()
+            username, email = username.strip(), canon_email(email)
             if not re.fullmatch(r"[A-Za-z0-9_]{3,24}", username): return self.send_json({"error": "username: 3-24 letters/numbers/_"}, 400)
             if username.lower() in RESERVED_USERNAMES:
                 return self.send_json({"error": "that username is reserved"}, 400)
-            if not re.fullmatch(r"[^@\s]+@gmail\.com", email): return self.send_json({"error": "use a Gmail address"}, 400)
+            if not re.fullmatch(r"[a-z0-9][a-z0-9._%+-]*@gmail\.com", email): return self.send_json({"error": "use a Gmail address"}, 400)
             if len(pw) < 8 or len(pw) > 200: return self.send_json({"error": "password 8-200 characters"}, 400)
             cleanup_expired_unverified(c)
-            if c.execute("SELECT 1 FROM users WHERE username=? OR email=?", (username, email)).fetchone():
+            if c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone() \
+                    or find_user_by_email(c, email):
                 # duplicate signup: report any code block WITHOUT adding strikes
                 ok_code, retry, level = code_attempt(c, email, h(ip), record_strike=False)
                 if not ok_code:
@@ -2815,7 +2855,8 @@ class H(BaseHTTPRequestHandler):
             try: raw = base64.b64decode(data_b64, validate=True)
             except Exception: return self.send_json({"error": "bad picture data"}, 400)
             if len(raw) > 5*1024*1024: return self.send_json({"error": "picture max 5 MB"}, 400)
-            ext = ".png" if raw[:4] == b"\x89PNG" else ".jpg" if raw[:2] == b"\xff\xd8" else ".webp" if raw[:4] == b"RIFF" else None
+            # WebP is RIFF....WEBP — bare RIFF also matches WAV/AVI audio/video
+            ext = ".png" if raw[:4] == b"\x89PNG" else ".jpg" if raw[:2] == b"\xff\xd8" else ".webp" if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" else None
             if not ext: return self.send_json({"error": "picture must be PNG, JPG or WebP"}, 400)
             path = DATA / "proofs" / f"user{usr['id']}_{secrets.token_hex(6)}{ext}"
             path.write_bytes(raw)
@@ -2861,17 +2902,25 @@ class H(BaseHTTPRequestHandler):
             if ident is None or pw is None or len(pw) > 200:
                 return self.send_json({"error": "❌ Password incorrect leh, try again"}, 401)
             ident = ident.strip()
-            if login_locked(ident):
-                return self.send_json({"error": "too many failed logins for this account — wait 15 minutes"}, 429)
             cleanup_expired_unverified(c)
-            usr = c.execute("SELECT * FROM users WHERE username=? OR email=?", (ident, ident.lower())).fetchone()
+            usr = c.execute("SELECT * FROM users WHERE username=? OR email=?",
+                            (ident, canon_email(ident))).fetchone()
+            if not usr and "@" in ident:
+                usr = find_user_by_email(c, ident)
+            # lockout is per ACCOUNT, not per identifier spelling: alternating
+            # username/Gmail (or Gmail aliases) must not split the counter
+            lock_keys = [usr["username"], usr["email"]] if usr else [ident]
+            if any(login_locked(k) for k in lock_keys):
+                return self.send_json({"error": "too many failed logins for this account — wait 15 minutes"}, 429)
             if not usr:
                 login_failed(ident)
                 return self.send_json({"error": "❌ Account not found leh — check your username/Gmail or sign up"}, 401)
             if not pw_ok(pw, usr["pw_hash"]):
-                login_failed(ident)
+                for k in lock_keys:
+                    login_failed(k)
                 return self.send_json({"error": "❌ Password incorrect leh, try again"}, 401)
-            login_succeeded(ident)
+            for k in lock_keys:
+                login_succeeded(k)
             blocked = user_blocked(usr)
             if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
             if usr["status"] != "approved":
@@ -2906,11 +2955,11 @@ class H(BaseHTTPRequestHandler):
             if cred is None: return self.send_json({"error": "missing Google credential"}, 401)
             ok, claims = features.verify_google_id_token(cred)
             if not ok: return self.send_json({"error": claims}, 401)
-            email, sub, name = claims["email"], claims["sub"], claims["name"]
+            email, sub, name = canon_email(claims["email"]), claims["sub"], claims["name"]
             cleanup_expired_unverified(c)
             usr = c.execute("SELECT * FROM users WHERE google_sub=?", (sub,)).fetchone()
             if not usr:
-                usr = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+                usr = find_user_by_email(c, email)
                 if usr and usr["google_sub"] and usr["google_sub"] != sub:
                     return self.send_json({"error": "this Gmail is linked to a different Google account"}, 409)
                 if usr and usr["pending_google_sub"] and usr["pending_google_sub"] != sub:
@@ -3114,7 +3163,11 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok(ip, "unlock", 15): return self.send_json({"error": "too many key tries, wait a bit"}, 429)
             token = sfield(d, "token")
             if token is None: return self.send_json({"error": "key must be text"}, 400)
-            token = token.strip()
+            token = token.strip().strip("\"'")
+            # users often paste the whole destination URL (?hash=KEY)
+            if "hash=" in token or "token=" in token:
+                q = parse_qs(urlparse(token).query or token.split("?", 1)[-1])
+                token = (q.get("hash") or q.get("token") or [token])[0].strip()
             if token and c.execute("SELECT 1 FROM users WHERE workink_key_hash=?", (h(token),)).fetchone():
                 return self.send_json({"error": "That key was already used — get a fresh key"}, 400)
             ok, info = features.verify_workink_token(token, client_ip=ip)
@@ -3266,7 +3319,11 @@ class H(BaseHTTPRequestHandler):
                 "thumbnail": char["thumbnail"], "items_downloaded": downloaded, "items_pending": pending,
                 "message": f"Imported {char['username']} to your account" +
                            (f" — {downloaded} items downloaded with your Open Cloud API" if downloaded else
-                            f" — {pending} items pending Open Cloud key" if pending else "")})
+                            f" — {pending} items pending Open Cloud key"
+                            if pending and "not configured" in (note or "") else
+                            f" — {pending} items could not download yet, re-import to retry"
+                            if pending else ""),
+                    "import_note": note})
         m = re.match(r"/api/characters/(\d+)/delete", p)
         if m:
             if not usr: return self.send_json({"error": "login required"}, 401)
@@ -3274,6 +3331,10 @@ class H(BaseHTTPRequestHandler):
             cur = c.execute("DELETE FROM imported_characters WHERE id=? AND user_id=?", (m.group(1), usr["id"])); c.commit()
             if not cur.rowcount: return self.send_json({"error": "no such character"}, 404)
             _delete_data_file(DATA / "imports" / str(usr["id"]) / str(m.group(1)))
+            sel = hub_selection(c, usr["id"])  # no stale cast id left behind
+            if int(m.group(1)) in sel["character_ids"]:
+                save_hub_selection(c, usr["id"], sel["set_key"],
+                    [x for x in sel["character_ids"] if x != int(m.group(1))])
             return self.send_json({"ok": True})
         m = re.match(r"/api/library/(character|creature|prop)/(\d+)/delete", p)
         if m:
@@ -3408,7 +3469,7 @@ class H(BaseHTTPRequestHandler):
             title_in = sfield(d, "title", "New town story")
             if title_in is None: return self.send_json({"error": "title must be text"}, 400)
             cur = c.execute("INSERT INTO chats(user_id,title,engine,folder_id,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-                (usr["id"], title_in[:80] or "New town story",
+                (usr["id"], title_in.strip()[:80] or "New town story",
                  vicbots.normalize_engine(d.get("engine")),
                  fid, time.time(), time.time())); c.commit()
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
@@ -3423,7 +3484,7 @@ class H(BaseHTTPRequestHandler):
             if m.group(2) == "rename":
                 title_in = sfield(d, "title", "")
                 if title_in is None: return self.send_json({"error": "title must be text"}, 400)
-                c.execute("UPDATE chats SET title=?,updated_at=? WHERE id=?", (title_in[:80] or chat["title"], time.time(), chat["id"])); c.commit()
+                c.execute("UPDATE chats SET title=?,updated_at=? WHERE id=?", (title_in.strip()[:80] or chat["title"], time.time(), chat["id"])); c.commit()
                 return self.send_json({"ok": True})
             if m.group(2) == "delete":
                 summary = delete_chat_cleanup(c, chat)
@@ -3437,6 +3498,8 @@ class H(BaseHTTPRequestHandler):
             engine = vicbots.normalize_engine(d.get("engine") or chat["engine"])
             run_in = sfield(d, "run_id", "")
             if run_in is None: return self.send_json({"error": "run_id must be text"}, 400)
+            rule_in = sfield(d, "rule", "")
+            if rule_in is None: return self.send_json({"error": "rule must be text"}, 400)
             run_id = re.sub(r"[^A-Za-z0-9\-]", "", run_in)[:40] or f"run-{int(time.time()*1000)}"
             # Hub selection: payload wins, else saved selection
             sel = hub_selection(c, usr["id"])
@@ -3472,8 +3535,6 @@ class H(BaseHTTPRequestHandler):
                 f"{len(text.split())} words", "done")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "user", text, time.time()))
             c.execute("UPDATE chats SET engine=?,updated_at=? WHERE id=?", (engine, time.time(), chat["id"])); c.commit()
-            rule_in = sfield(d, "rule", "")
-            if rule_in is None: return self.send_json({"error": "rule must be text"}, 400)
             title, script = RULES.get(rule_in, (None, None))
             history = [dict(x) for x in c.execute(
                 "SELECT role,text FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 20",

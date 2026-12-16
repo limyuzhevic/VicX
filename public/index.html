@@ -148,7 +148,7 @@ input,textarea{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,25
  color:#fff;font-weight:800;font-size:17px;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,0,0,.35)}
 .pname{font-weight:750;font-size:14px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pemail{font-size:12px;opacity:.62;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.profilewrap{position:relative;border-top:1px solid rgba(255,255,255,.09);padding-top:8px;margin-top:8px}
+.profilewrap{flex:none;position:relative;border-top:1px solid rgba(255,255,255,.09);padding-top:8px;margin-top:8px}
 .profilemenu{position:absolute;left:0;right:0;bottom:calc(100% + 6px);border-radius:18px;padding:8px;z-index:9;
  background:linear-gradient(135deg,rgba(40,40,46,.92),rgba(18,18,22,.92));border:1px solid var(--edge);
  box-shadow:var(--spec);backdrop-filter:blur(22px) saturate(165%);-webkit-backdrop-filter:blur(22px) saturate(165%)}
@@ -181,7 +181,6 @@ body.light .sendrow{background:linear-gradient(135deg,rgba(255,255,255,.88),rgba
 body.light .sendbtn{background:#111;color:#fff}
 body.light .tryrow button,body.light .iconbtn,body.light button.alt,body.light .tabs,body.light .char{
  background:linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,.55));color:#111;border-color:rgba(0,0,0,.10)}
-body.light body.light 
 body.light .chat:hover,body.light .chat.on,body.light .folderhead:hover,body.light .profilerow:hover{background:rgba(0,0,0,.06)}
 body.light .thought{background:rgba(14,165,233,.10);color:#0c4a6e}
 body.light .ranout pre{background:rgba(15,23,42,.92)}
@@ -266,7 +265,7 @@ body{overscroll-behavior:none}
 .googlebox .gnote{font-size:12px;opacity:.65;margin-top:9px;line-height:1.45}
 .discordbtn{display:flex;align-items:center;justify-content:center;gap:8px;margin:12px 0 4px;padding:12px 14px;border-radius:16px;font-weight:750;font-size:14.5px;text-decoration:none;color:#fff;background:linear-gradient(135deg,rgba(88,101,242,.85),rgba(88,101,242,.55));border:1px solid rgba(255,255,255,.22);box-shadow:var(--spec);backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%)}
 .discordbtn:hover{filter:brightness(1.12)}
-.discordbtn.side{margin:0 0 8px;padding:10px 12px;font-size:13.5px}
+.discordbtn.inside{margin:0 0 8px;padding:10px 12px;font-size:13.5px}
 body.light .discordbtn{color:#fff}
 .divider{display:flex;align-items:center;gap:10px;margin:14px 2px 6px;color:#8a8a8a;font-size:12.5px}
 .divider::before,.divider::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.14)}
@@ -482,6 +481,10 @@ input,textarea{border-radius:16px}
 .tabs button.on{background:var(--vic-purple);color:#17102b}
 button.green{background:var(--vic-purple);color:#17102b}
 input:focus,textarea:focus{outline-color:var(--vic-purple)}
+body.light .lnav a{color:#3f3a5c}body.light .landing .lsub,body.light .lhow p{color:#5b5670}
+body.light .lhow{background:rgba(255,255,255,.55);border-color:rgba(0,0,0,.09)}
+body.light .lbtns .ghost{background:rgba(255,255,255,.7);color:#17102b;border-color:rgba(0,0,0,.14)}
+body.light .lbadge{color:#6d28d9;background:rgba(139,92,246,.12)}
 </style></head><body>
 <script>try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');
 var _acc=localStorage.getItem('vicx-accent');if(_acc)document.body.dataset.accent=_acc;}catch(e){}</script>
@@ -650,7 +653,7 @@ function Auth({onLogin}){
     <div className="lbadge">The AI workspace for Roblox creators</div>
     <h2>Your own AI-powered<br/><em>Roblox maker.</em></h2>
     <p className="lsub">Dream up worlds, create assets, and bring your next Roblox experience to life, one conversation at a time.</p>
-    <div className="lbtns"><a href="#auth"><button className="primary">Get started →</button></a>
+    <div className="lbtns"><a href="#auth" onClick={()=>setTab('signup')}><button className="primary">Get started →</button></a>
       <a href="#how"><button className="ghost">How it works ⌄</button></a></div>
     <div className="lhow" id="how"><small>• How it works</small><h3>From prompt to play.</h3>
       <p>Chat with the AI, pick a story idea, say “make the video” — Vic Engine or Lite renders your Roblox-style Short with voice and captions.</p></div>
@@ -949,13 +952,14 @@ function ChatApp({me,unlock}){
     setChars(d.characters||[]);setHubVideos(d.videos||[]);
     setHubCreatures(d.creatures||[]);setHubProps(d.props||[]);setHubCustomChars(d.custom_characters||[]);
     if(d.selection){setSetKey(d.selection.set_key||null);
-      setCastIds(d.selection.character_ids||[]);
-      setCharId((d.selection.character_ids||[])[0]||null);}
+      const liveCast=(d.selection.character_ids||[]).filter(id=>(d.characters||[]).some(ch=>ch.id===id));
+      setCastIds(liveCast);
+      setCharId(liveCast[0]||null);}
     if(d.video_quota)setQuota(d.video_quota);}catch(e){setHubErr(e.message||'Could not load Hub');}finally{setHubLoading(false);}}
   async function saveSelection(nextSet,nextCast){setSetKey(nextSet);setCastIds(nextCast);
     setCharId(nextCast[0]||null);
     try{await post('/api/hub/select',{set_key:nextSet,character_ids:nextCast});}catch(e){alert(e.message);loadHub();}}
-  function toggleCast(id){saveSelection(setKey,castIds.includes(id)?castIds.filter(x=>x!==id):[...castIds,id].slice(0,6));}
+  function toggleCast(id){if(!castIds.includes(id)&&castIds.length>=6){alert('Cast is full (6) — remove someone first.');return;}saveSelection(setKey,castIds.includes(id)?castIds.filter(x=>x!==id):[...castIds,id].slice(0,6));}
   const selSet=hubSets.find(x=>x.key===setKey)||null;
   useEffect(()=>{try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');}catch(e){} loadSettings();loadFolders();loadChars();loadHub();api('/api/engines').then(d=>{setRules(d.rules)});loadChats(true);loadJobs();loadSuggestions(null);},[]);
   useEffect(()=>{const el=msgsRef.current;if(!el)return;
@@ -1046,7 +1050,7 @@ function ChatApp({me,unlock}){
         {chats.length===0&&<div className="sideempty">No chats yet.<br/>Start one and tell VicX your town rule.</div>}
       </div>
       <div className="profilewrap" ref={profileWrapRef}>
-        <a className="discordbtn side" href="https://discord.gg/Vt2Gv4EPs" target="_blank" rel="noopener noreferrer">💬 Join Discord</a>
+        <a className="discordbtn inside" href="https://discord.gg/Vt2Gv4EPs" target="_blank" rel="noopener noreferrer">💬 Join Discord</a>
         
         {showProfile&&<div className="profilemenu">
           <button onClick={()=>{setShowProfile(false);setSide(false);setPanel('settings');loadSettings();}}>⚙️ Settings</button>
@@ -1066,7 +1070,7 @@ function ChatApp({me,unlock}){
       <div className="top"><button className="iconbtn" id="menuBtn" onClick={()=>setSide(!side)}>☰</button>
         <img src={HERO}/><b>VicX</b><span className="quota hideSmall">@{me.username}{me.priority?' ⚡':''}</span>
         <span className="sp"></span>
-        <span className="quota hideSmall">{unlock&&unlock.owner_bypass?'':unlock&&unlock.seconds_left>0?'🔓 '+Math.floor(unlock.seconds_left/3600)+'h left':''}
+        <span className="quota hideSmall">{unlock&&unlock.owner_bypass?'':unlock&&unlock.seconds_left>0?'🔓 '+(unlock.seconds_left>172800?Math.floor(unlock.seconds_left/86400)+'d':Math.floor(unlock.seconds_left/3600)+'h')+' left':''}
         {quota&&!quota.exempt?' 🎬 '+quota.remaining+'/'+quota.limit:''}</span>
         {me.is_owner&&<button className="adminbtn" onClick={()=>{location.href='/admin';}}>Admin</button>}
         <button className={'iconbtn hubbtn'+(view==='hub'?' on':'')} aria-label="Open Hub"
@@ -1111,7 +1115,7 @@ function ChatApp({me,unlock}){
               </div>)}
             </div>
             {!hubLoading&&hubSets.length===0&&!hubErr&&<div className="hubempty"><span className="big">🎬</span>No sets yet — ask the AI below to make one ✨</div>}
-            {hubSets.length>0&&hubSearch&&hubSets.filter(x=>(x.name+' '+x.description).toLowerCase().includes(hubSearch.toLowerCase())).length===0&&<div className="hubempty"><span className="big">🔎</span>No sets match “{hubSearch}”</div>}
+            {hubSets.length>0&&hubSearch&&hubSets.filter(x=>(x.name+' '+x.description+' '+(x.props||[]).join(' ')).toLowerCase().includes(hubSearch.toLowerCase())).length===0&&<div className="hubempty"><span className="big">🔎</span>No sets match “{hubSearch}”</div>}
             <button className="alt" style={{marginTop:10}} onClick={async()=>{
               const d=await post('/api/sets/unhide',{});setHubMsg(d.message);loadHub();}}>
               ↩ Restore hidden built-in sets</button>
@@ -1182,7 +1186,7 @@ function ChatApp({me,unlock}){
       </div>
       <div className="composer"><div className="inner">
         {suggestions.length>0&&<div className="tryrow"><span className="trylabel">Try:</span>{suggestions.map((s,i)=><button key={i} disabled={busy} onClick={()=>send(s)}>{s}</button>)}</div>}
-        <div className="sendrow"><textarea rows="1" ref={composerRef} placeholder={view==='hub'?'Ask AI: make a spooky school set… or give a town rule':'Tell VicX your town rule…'}
+        <div className="sendrow"><textarea rows="1" ref={composerRef} placeholder={view==='hub'?'Ask AI: make a spooky school set…':'Tell VicX your town rule…'}
           value={prompt} onChange={e=>setPrompt(e.target.value)} onFocus={()=>setTimeout(()=>{if(msgsRef.current&&nearBottomRef.current)msgsRef.current.scrollTop=1e9;},300)}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}/>
           <button className="sendbtn" disabled={busy||!prompt.trim()} onClick={()=>send()}>{busy?'…':'Send'}</button></div>
@@ -1245,7 +1249,7 @@ function ChatApp({me,unlock}){
             <div><b>{usage.total_videos}</b><span>total videos ({usage.videos_done} done)</span></div>
             <div><b>{usage.ai_messages}</b><span>AI messages</span></div>
             <div><b>{usage.my_messages}</b><span>your messages</span></div>
-            <div><b>{unlock&&unlock.owner_bypass?'Always':unlock&&unlock.seconds_left>0?Math.floor(unlock.seconds_left/3600)+'h '+Math.floor(unlock.seconds_left%3600/60)+'m':'Locked'}</b><span>unlock time left</span></div>
+            <div><b>{unlock&&unlock.owner_bypass?'Always':unlock&&unlock.seconds_left>0?unlock.seconds_left>172800?Math.floor(unlock.seconds_left/86400)+' days':Math.floor(unlock.seconds_left/3600)+'h '+Math.floor(unlock.seconds_left%3600/60)+'m':'Locked'}</b><span>unlock time left</span></div>
             <div><b style={{textTransform:'capitalize'}}>{profile.status}{profile.is_owner?' · owner':''}</b><span>account status</span></div>
           </div>}
         </div>}

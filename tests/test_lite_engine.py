@@ -39,6 +39,12 @@ doc = app.lite_script_json(
     scene_set={"name": "School"})
 assert doc["template"] == "school" and doc["fullscreen"] is True
 assert doc["captions"]["style"] == "vic"
+assert doc["captions"]["words_per_chunk"] == 3  # directing playbook: 1-3 words
+for eng in (" lite ", "vic-lite"):
+    reply, action = features.parse_vicx_action(
+        'ok\n```vicx-action\n{"action":"make_video","title":"T","script":"'
+        + script + '","engine":"' + eng + '"}\n```')
+    assert action and action["engine"] == "lite", (eng, action)
 assert doc["rule"]["trigger_word"] == "banana"
 assert set(doc["cast"]) & {"milo", "mayor", "mia"}
 assert all(l["speaker"] in doc["cast"] for l in doc["lines"])
