@@ -239,6 +239,28 @@ body{overscroll-behavior:none}
  .msgs{padding:16px 12px}
 }
 @media(prefers-reduced-transparency:reduce){.side,.chat.on{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
+
+/* ===== Auth screen fix: picture top, login/signup + Google below, scrollable ===== */
+.hero{display:block;height:100dvh;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+ padding:18px 14px calc(30px + env(safe-area-inset-bottom))}
+.hero .card{margin:0 auto;width:min(470px,100%)}
+.hero .pic.authpic{width:min(210px,58vw);border-radius:26px}
+.hero h1{font-size:40px;margin:12px 0 2px}
+.hero .sub{margin-bottom:14px}
+.googlebox{margin:14px 0 4px;padding:14px 14px 12px;border-radius:20px;text-align:center;
+ background:linear-gradient(135deg,rgba(255,255,255,.12),rgba(255,255,255,.04) 45%,rgba(56,189,248,.07));
+ border:1px solid var(--edge);box-shadow:var(--spec);
+ backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%)}
+.googlebox .glabel{font-weight:750;font-size:14.5px;margin-bottom:10px}
+.googlebox .gbtnwrap{display:flex;justify-content:center;min-height:44px}
+.googlebox .gnote{font-size:12px;opacity:.65;margin-top:9px;line-height:1.45}
+.divider{display:flex;align-items:center;gap:10px;margin:14px 2px 6px;color:#8a8a8a;font-size:12.5px}
+.divider::before,.divider::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.14)}
+body.light .googlebox{background:linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,.5));border-color:rgba(0,0,0,.09)}
+body.light .divider{color:#5b6470}body.light .divider::before,body.light .divider::after{background:rgba(0,0,0,.14)}
+@media(max-width:760px){.hero{padding:12px 10px calc(26px + env(safe-area-inset-bottom))}
+ .hero .card{padding:18px 16px}.hero .pic.authpic{width:min(168px,52vw)}.hero h1{font-size:34px}}
+@media(prefers-reduced-transparency:reduce){.googlebox{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
 </style></head><body>
 <div id="root"></div>
 
@@ -276,7 +298,7 @@ function Auth({onLogin}){
     function render(){if(window.google&&window.google.accounts&&googleBtn.current){
       window.google.accounts.id.initialize({client_id:googleCfg.client_id,callback:googleDone});
       googleBtn.current.innerHTML='';
-      window.google.accounts.id.renderButton(googleBtn.current,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:320});}}
+      window.google.accounts.id.renderButton(googleBtn.current,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:Math.min(320,Math.max(220,window.innerWidth-110))});}}
     if(window.google){render();return;}
     const sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;sc.onload=render;
     document.head.appendChild(sc);},[googleCfg,tab,step]);
@@ -290,17 +312,21 @@ function Auth({onLogin}){
     const buf=await proof.arrayBuffer();let bin='';new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
     try{const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});setStep(4);setMsg(d.message)}catch(err){setMsg(err.message)}}
   return <section className="hero"><div className="card">
-    <img className="pic" src={HERO} alt="VicX character"/>
+    <img className="pic authpic" src={HERO} alt="VicX character"/>
     <h1>VicX <span>beta</span></h1>
     <p className="sub">Chat with the AI. Get a town story video.</p>
     <div className="tabs">
       <button className={tab==='login'?'on':''} onClick={()=>setTab('login')}>Log in</button>
-      <button className={tab==='signup'?'on':''} onClick={()=>setTab('signup')}>Get an account</button>
+      <button className={tab==='signup'?'on':''} onClick={()=>setTab('signup')}>Sign up</button>
     </div>
-    {googleCfg&&googleCfg.configured
-      ? <div style={{display:'flex',justifyContent:'center',margin:'14px 0 4px'}}><div ref={googleBtn}></div></div>
-      : googleCfg&&<p className="steps" style={{textAlign:'center',margin:'12px 0 2px'}}>Sign in with Google: setup needed — owner adds the Google OAuth client ID in settings.</p>}
-    <div className="steps" style={{textAlign:'center',margin:'10px 0'}}>— or —</div>
+    <div className="googlebox">
+      <div className="glabel">Continue with Google</div>
+      {googleCfg&&googleCfg.configured
+        ? <div className="gbtnwrap"><div ref={googleBtn}></div></div>
+        : <p className="steps" style={{margin:'2px 0'}}>{googleCfg?'Sign in with Google: setup needed — owner adds the Google OAuth client ID in settings.':'Loading Google sign-in…'}</p>}
+      <div className="gnote">Google sign-in still sends a verification code once, then proof picture + owner approval.</div>
+    </div>
+    <div className="divider"><span>or log in / sign up below</span></div>
     {tab==='login'
       ? <form onSubmit={login}><input placeholder="Username or Gmail" value={id} onChange={e=>setId(e.target.value)} required/>
           <input type="password" placeholder="Password" value={pw} onChange={e=>setPw(e.target.value)} required/>
@@ -354,7 +380,7 @@ function Locked({unlock,onUnlocked}){
   async function verify(){try{const d=await post('/api/unlock/verify',{token:key});setMsg(d.message);onUnlocked();}
     catch(e){setMsg(e.message);}}
   return <section className="hero"><div className="card">
-    <img className="pic" src={HERO} alt="VicX character"/>
+    <img className="pic authpic" src={HERO} alt="VicX character"/>
     <h1>VicX <span>beta</span></h1>
     <p className="sub">🔒 Locked — every 24 hours you need a fresh key.<br/>{unlock.message}</p>
     {unlock.workink_configured
@@ -742,7 +768,7 @@ function Root(){
   function refresh(){api('/api/me').then(d=>{setMe(d.user);setUnlock(d.unlock);}).catch(()=>setMe(null));}
   useEffect(refresh,[]);
   if(location.pathname==='/admin')return <Admin/>;
-  if(me===undefined)return <section className="hero"><div className="card"><img className="pic" src={HERO}/><h1>VicX <span>beta</span></h1></div></section>;
+  if(me===undefined)return <section className="hero"><div className="card"><img className="pic authpic" src={HERO} alt="VicX character"/><h1>VicX <span>beta</span></h1><p className="sub">Loading log in / sign up…</p></div></section>;
   if(!me)return <Auth onLogin={refresh}/>;
   if(unlock&&!unlock.unlocked)return <Locked unlock={unlock} onUnlocked={refresh}/>;
   return <ChatApp me={me} unlock={unlock}/>;
