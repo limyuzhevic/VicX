@@ -129,15 +129,15 @@ try:
     print("fallback stages + chip parser OK")
     # UI: Try row above chat bar, chips send, vic+lite picker (no old Light)
     html = (ROOT / "public/index.html").read_text()
-    assert html.index('className="tryrow"') < html.index('className="sendrow"'), \
+    assert html.index('className="try-above"') < html.index('className="composer"'), \
         "Try row must be above the chat bar"
     assert '>Try:</span>' in html and "onClick={()=>send(s)}" in html
     assert "loadSuggestions" in html and "/suggestions" in html
-    assert "@media(max-width:760px){.composer{" in html
+    assert ".composer-wrap{" in html
     assert 'className="suggest"' not in html  # old static chips gone
-    assert "engineswitch" in html and "Lite C++ fast" in html
+    assert "maker-mode" in html and "Vic Engine Lite" in html
     assert ">Light<" not in html and "Vic Engine Light" not in html
-    assert "setEngine" in html or "pickEngine" in html
+    assert "setMode" in html and "engineOf" in html
     print("Try-row-above-bar + vic/lite picker, no old Light UI OK")
     print("ALL SUGGESTION TESTS PASSED")
 finally:

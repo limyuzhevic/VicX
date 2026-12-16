@@ -121,7 +121,7 @@ try:
     a = (ROOT / "public/index.html").read_text()
     b = (ROOT / "deploy-vercel/index.html").read_text()
     assert a == b
-    assert "(x.props||[]).join(' ')).toLowerCase().includes(hubSearch" in a
+    assert "((x.props||[]).join(' '))" in a and ".toLowerCase().includes(q.trim().toLowerCase())" in a
     assert "Cast is full (6)" in a
     print("frontend hub search + cast-full + sync OK")
     print("ALL CHAT/HUB REGRESSION TESTS PASSED")

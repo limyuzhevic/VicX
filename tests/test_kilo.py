@@ -89,8 +89,8 @@ try:
     print("make-the-video queues Blender job OK")
     # UI declutter checks
     html = (ROOT / "public/index.html").read_text()
-    assert "Make video" not in html and "engineswitch" in html
-    assert ">Send<" in html or "'Send'" in html
+    assert "Make video" not in html and "maker-mode" in html
+    assert "Send message" in html
     assert "Kilo Code API key" in html and "test-kilo" in html
     assert "test-kilo-key-SECRET" not in html
     print("decluttered UI + Kilo admin field OK")

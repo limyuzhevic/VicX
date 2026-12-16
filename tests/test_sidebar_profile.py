@@ -61,9 +61,9 @@ try:
     assert d["profile"]["theme"] == "white" and d["profile"]["avatar_color"] == "#a855f7", d
     print("profile/settings/theme/accent/usage persisted + validated OK")
     html = (ROOT / "public/index.html").read_text()
-    for want in ("sideicons", "Create folder", "folderhead", "profilerow",
-                 "profilemenu", "⚙️ Settings", "🎨 Appearance", "body.light",
-                 "usagegrid", "draggable={true}", "avatar_letter"):
+    for want in ("ws-side", "Create folder", "ws-folder-head", "ws-profile",
+                 "Workspace settings", "Appearance", "body.light",
+                 "kv-grid", "Chat history", "display_name"):
         assert want in html, want
     assert (ROOT / "deploy-vercel/index.html").read_text() == html
     print("sidebar/profile/settings UI present, deploy synced OK")

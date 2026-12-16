@@ -109,7 +109,7 @@ try:
     assert s == 401, (s, d)
     # UI contains panel
     html = (ROOT / "public/index.html").read_text()
-    for want in ("ActivityPanel", "Thinking","Ran","ranhead","actwrap","chev", "thought", "cmdlog", "/activity"):
+    for want in ("Reply", "Build summary","Command log","Preparing a response", "/activity", "summary", "commands"):
         assert want in html, want
     for banned in ("Admin approval page", "VicX owner admin", "Owner?"):
         assert banned not in html, banned

@@ -51,8 +51,8 @@ assert all(l["speaker"] in doc["cast"] for l in doc["lines"])
 
 for rel in ("public/index.html", "deploy-vercel/index.html"):
     html = (ROOT / rel).read_text()
-    assert "engineswitch" in html and "Lite C++ fast" in html, rel
-    assert "Vic Blender" in html and "pickEngine" in html, rel
+    assert "maker-mode" in html and "Lite" in html and "Vic Engine Lite" in html, rel
+    assert "Blender" in html and "engineOf" in html and "modeOptions" in html, rel
 skill = (ROOT / "ai_skill.md").read_text()
 assert "Vic Engine Lite" in skill and '"lite"' in skill and "cmake" in skill.lower()
 print("ALL LITE ENGINE TESTS PASSED")

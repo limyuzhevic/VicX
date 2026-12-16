@@ -50,8 +50,8 @@ try:
     # frontend shows the server error message in the auth card
     for f in ("public/index.html", "deploy-vercel/index.html"):
         html = (ROOT / f).read_text()
-        assert "catch(err){setMsg(err.message)}" in html, f
-        assert "{msg&&<div className=\"msg\"" in html, f
+        assert "setError(err.message)" in html, f
+        assert 'role="alert"' in html, f
     print("frontend renders login error message")
     print("ALL PASSED")
 finally:

@@ -116,8 +116,8 @@ try:
     print("temp accounts cleaned up OK")
     # UI: /admin page + glass + sections present
     html = (ROOT / "public/index.html").read_text()
-    for needle in ("Liquid Glass", "backdrop-filter:blur(20px)",
-                   "prefers-reduced-transparency", "Pending applications", "✅ Approve", "All users",
+    for needle in ("figma-full-workspace", "#17121f",
+                   "Pending applications", "✅ Approve", "All users",
                    "Settings — API keys"):
         assert needle in html, needle
     assert (ROOT / "deploy-vercel/index.html").read_text() == html
@@ -127,12 +127,12 @@ try:
     # Admin lives inside the owner's account only: owner-gated buttons in
     # sidebar footer + top bar; login/home (Auth) has no admin link at all.
     assert html.count("is_owner&&<button") >= 2  # profile menu + top bar, owner only
-    auth = html[html.index("function Auth"):html.index("function VideoCard")]
+    auth = html[html.index("function Onboarding"):html.index("function Locked")]
     assert "admin" not in auth.lower(), "login page must not mention admin"
-    chat = html[html.index("function ChatApp"):html.index("function Admin")]
-    assert "profile.is_owner" in chat and "me.is_owner" in chat
+    chat = html[html.index("function Workspace"):html.index("function Root")]
+    assert "me.is_owner" in chat
     print("owner-only in-account Admin button, login page clean OK")
-    print("liquid glass + admin UI present, deploy copy synced OK")
+    print("figma source admin UI present, deploy copy synced OK")
     print("ALL ADMIN TESTS PASSED")
 finally:
     proc.terminate()

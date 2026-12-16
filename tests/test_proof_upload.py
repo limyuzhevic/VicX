@@ -14,11 +14,11 @@ ROOT = Path(__file__).resolve().parent.parent
 pub = (ROOT / "public/index.html").read_text()
 dep = (ROOT / "deploy-vercel/index.html").read_text()
 assert pub == dep, "frontend copies differ"
-for marker in ('className="proofpick"', 'htmlFor="vicx-proof-file"',
+for marker in ('className="proofbox"', 'htmlFor="proof-file"',
                'accept="image/*,.heic,.heif"', "prepareProof", "createImageBitmap",
                "1600/Math.max", "toBlob(res,'image/jpeg'",
                "32768",  # chunked base64 (per-byte concat hangs phones)
-               "disabled={busy||!proof}", "Send application for approval",
+               "disabled={busy||(step==='proof'&&!proof)}", "Send application for approval",
                "Application sent!", "proofprev"):
     assert marker in pub, f"missing proof UI marker: {marker}"
 assert "new Uint8Array(buf).forEach" not in pub, "slow per-byte base64 is back"

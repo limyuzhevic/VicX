@@ -55,20 +55,30 @@ console.log('ALL FRONTEND RENDER TESTS PASSED');
 """
 
 def check_auth_layout(rel):
-    """Auth screen: picture top, Log in/Sign up tabs, Google container, form below;
-    hero must be a scrollable block (grid place-items:center clipped the tall card)."""
+    """Figma source UI: Landing (no login form) -> Onboarding Modal steps;
+    Workspace sidebar/feed/composer exactly as source structures it.
+    Old VicX UI markers must be gone."""
     html = (APP / rel).read_text()
-    for marker in ('className="picbox"', '>Log in</button>', '>Sign up</button>',
-                   'className="googlebox"', 'Continue with Google',
-                   'or log in / sign up below', 'placeholder="Username or Gmail"',
-                   '.hero{display:block', '.googlebox{'):
-        assert marker in html, f"{rel} missing auth marker {marker!r}"
-    order = [html.index(m) for m in ('className="picbox"', '>Log in</button>',
-             'className="googlebox"', 'placeholder="Username or Gmail"')]
-    assert order == sorted(order), f"{rel} auth order wrong: {order}"
-    print(rel, "auth layout ok (picture -> tabs -> Google box -> login form)")
-    # ngrok free warning interstitial: every API fetch must send skip header;
-    # media via src/href cannot set headers, so it must go through apiBlob.
+    for marker in ('figma-full-workspace', 'function Landing', 'function Onboarding',
+                   'function Workspace', 'function Reply', 'function Modal',
+                   'Your own AI-powered', 'Roblox maker.', 'What are we building?',
+                   'Chat history', 'New chat', 'maker-mode', 'Build summary',
+                   'Command log', 'Describe what you want to build…',
+                   'Continue with Google', 'Enter your 6-digit code',
+                   'Upload subscription proof', 'Application sent!',
+                   '#0d0b11', '#a486ff', '#150d29', '#34254a', '#18131f',
+                   '#1a1423', '#141019', 'Space Grotesk', 'HERO_IMG'):
+        assert marker in html, f"{rel} missing figma-source marker {marker!r}"
+    for banned in ('Liquid Glass', 'backdrop-filter', 'className="sendrow"',
+                   'className="bubble', 'sideicons', 'engineswitch',
+                   'className="picbox"', 'className="googlebox"',
+                   'className="tryrow"', 'profilerow', 'Demo workspace',
+                   'demo code', 'test@example.com'):
+        assert banned not in html, f"{rel} old/demo UI marker still present {banned!r}"
+    # landing first: features + Discord before onboarding modal wiring
+    assert html.index('Automated VicGuard 24/7 security') < html.index('function Onboarding')
+    assert html.index('Join our Discord') < html.index('function Onboarding')
+    print(rel, "figma landing/onboarding/workspace ok, old UI gone")
     assert "'ngrok-skip-browser-warning':'true'" in html, f"{rel} missing ngrok skip header"
     assert '...NGROK_HDR' in html and 'apiBlob' in html, f"{rel} api/apiBlob must spread NGROK_HDR"
     assert 'src={API_BASE' not in html and 'href={API_BASE' not in html, \
@@ -78,12 +88,11 @@ def check_auth_layout(rel):
 
 def check_one_chat(rel):
     html = (APP / rel).read_text()
-    assert html.count('className="sendrow"') == 1, f"{rel} must have exactly ONE chat input"
-    assert 'data-vicx-single-chat="1"' in html, f"{rel} missing single chatpane"
-    assert html.index('className="hubcards"') < html.index('data-vicx-single-chat'), \
-        f"{rel} hub cards must be above the one chat"
-    assert html.index('data-vicx-single-chat') < html.index('className="sendrow"')
-    print(rel, "one-chat ok (hub cards top, single working chat below)")
+    assert html.count('className="composer"') == 1, f"{rel} must have exactly ONE chat composer"
+    assert html.count('aria-label="Send message"') == 1
+    assert html.index('className="ws-feed"') < html.index('className="composer"')
+    assert 'function HubPanel' in html and 'function AdminPanel' in html
+    print(rel, "one workspace composer ok (feed above, single composer below)")
 
 
 def main():

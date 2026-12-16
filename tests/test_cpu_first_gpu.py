@@ -113,7 +113,7 @@ print("job_public interim flags, paths hidden")
 # 7) frontend: interim video card + polling, both copies
 pub_html = (ROOT / "public/index.html").read_text()
 assert pub_html == (ROOT / "deploy-vercel/index.html").read_text()
-assert "interim_ready_gpu_pending" in pub_html and "j.interim_ready" in pub_html
+assert "interim_ready_gpu_pending" in pub_html and "job.interim_ready" in pub_html
 assert "CPU video ready" in pub_html
 print("frontend interim markers OK")
 print("ALL CPU-FIRST/GPU TESTS PASSED")
