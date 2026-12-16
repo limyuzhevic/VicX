@@ -1,4 +1,8 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<meta name="vicx-version" content="2026-12-16-loading-fix-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>VicX beta — Chat. Pick a rule. Get a town story.</title>
 <link rel="icon" id="favicon">
@@ -280,11 +284,26 @@ const HERO="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEB
 document.getElementById("favicon").href=HERO;
 const API_BASE=(window.VICX_API_BASE||'').replace(/\/$/,'');
 const NGROK_HDR={'ngrok-skip-browser-warning':'true'};
-async function api(path,opts={}){const r=await fetch(API_BASE+path,{credentials:'include',...opts,
-  headers:{'Content-Type':'application/json','X-VicX-Client':'1',...NGROK_HDR,...(opts.headers||{})}});
-  const d=await r.json().catch(()=>({})); if(!r.ok){const e=new Error(d.error||r.status);e.data=d;throw e} return d}
+async function fetchTimeout(url,opts={},ms=8000){const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),ms);
+  try{return await fetch(url,{...opts,signal:ctl.signal});}
+  catch(e){if(e&&e.name==='AbortError')throw new Error('Server took too long to respond — tap Retry.');throw e;}
+  finally{clearTimeout(timer);}}
+async function api(path,opts={}){const {headers:extraHeaders,...rest}=opts;
+  const r=await fetchTimeout(API_BASE+path,{credentials:'include',...rest,
+  headers:{'Content-Type':'application/json','Accept':'application/json','X-VicX-Client':'1',...NGROK_HDR,...(extraHeaders||{})}});
+  const ct=(r.headers.get('content-type')||'').toLowerCase();
+  const text=await r.text();
+  if(!ct.includes('application/json')&&!ct.includes('+json')){
+    const e=new Error('Server returned a non-JSON response (possible tunnel warning page) — tap Retry.');
+    e.status=r.status;e.nonJson=true;throw e;}
+  let d;try{d=JSON.parse(text);}catch(_){const e=new Error('Server returned invalid JSON — tap Retry.');e.status=r.status;e.nonJson=true;throw e;}
+  if(!d||typeof d!=='object'||Array.isArray(d)){const e=new Error('Server returned an unexpected response — tap Retry.');e.status=r.status;throw e;}
+  if(!r.ok){const e=new Error(d.error||('Request failed ('+r.status+')'));e.data=d;e.status=r.status;throw e}
+  return d}
 const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
-async function apiBlob(path){const r=await fetch(API_BASE+path,{credentials:'include',headers:{...NGROK_HDR}});if(!r.ok)throw new Error(r.status);return r.blob();}
+async function apiBlob(path){const r=await fetchTimeout(API_BASE+path,{credentials:'include',headers:{...NGROK_HDR}},30000);
+  const ct=(r.headers.get('content-type')||'').toLowerCase();
+  if(!r.ok||ct.includes('text/html'))throw new Error('File request failed ('+r.status+')');return r.blob();}
 function useApiObjectUrl(path){const [url,setUrl]=useState(null);useEffect(()=>{let live=true,obj=null;apiBlob(path).then(b=>{obj=URL.createObjectURL(b);if(live)setUrl(obj);}).catch(()=>{});return()=>{live=false;if(obj)URL.revokeObjectURL(obj);};},[path]);return url;}
 function ProofImg({id}){const url=useApiObjectUrl(`/api/admin/proof/${id}`);return url?<img src={url}/>:<div className="steps">Loading proof…</div>;}
 
@@ -770,12 +789,13 @@ function Admin(){
 }
 
 function Root(){
-  const [me,setMe]=useState(undefined),[unlock,setUnlock]=useState(null);
-  function refresh(){api('/api/me').then(d=>{setMe(d.user);setUnlock(d.unlock);}).catch(()=>setMe(null));}
-  useEffect(refresh,[]);
+  const [me,setMe]=useState(undefined),[unlock,setUnlock]=useState(null),[bootErr,setBootErr]=useState('');
+  async function refresh(){try{const d=await api('/api/me');setBootErr('');setMe(d.user??null);setUnlock(d.unlock??null);}
+    catch(e){setMe(null);setUnlock(null);setBootErr((e&&e.message)||'Could not reach the VicX server.');}}
+  useEffect(()=>{refresh();},[]);
   if(location.pathname==='/admin')return <Admin/>;
   if(me===undefined)return <section className="hero"><div className="card"><img className="pic authpic" src={HERO} alt="VicX character"/><h1>VicX <span>beta</span></h1><p className="sub">Loading log in / sign up…</p></div></section>;
-  if(!me)return <Auth onLogin={refresh}/>;
+  if(!me)return <div>{bootErr&&<div role="alert" style={{position:'fixed',top:12,left:'50%',transform:'translateX(-50%)',zIndex:50,width:'min(520px,calc(100% - 24px))',background:'#2a1207',border:'1px solid #9a3412',color:'#fed7aa',borderRadius:16,padding:'12px 14px',display:'flex',gap:10,alignItems:'center',boxShadow:'0 18px 50px #000'}}><span style={{flex:1,fontSize:14,lineHeight:1.4}}>{bootErr}</span><button onClick={refresh}>Retry</button></div>}<Auth onLogin={refresh}/></div>;
   if(unlock&&!unlock.unlocked)return <Locked unlock={unlock} onUnlocked={refresh}/>;
   return <ChatApp me={me} unlock={unlock}/>;
 }
