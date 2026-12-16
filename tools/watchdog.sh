@@ -27,7 +27,7 @@ ngrok_ready(){
 import json,pathlib,sys
 try: sys.exit(0 if json.loads(pathlib.Path('$DATA/secrets.json').read_text()).get('ngrok_authtoken') else 1)
 except Exception: sys.exit(1)" 2>/dev/null \
-  && { [ -x "$HOME/workspace/tools/ngrok" ] || command -v ngrok >/dev/null; }
+  && [ -d "$HOME/workspace/tools/ngrok-sdk/node_modules/@ngrok" ]
 }
 start_tunnel(){
   if ngrok_ready; then
@@ -51,7 +51,7 @@ while true; do
     if [ -f "$DATA/tunnel-url.txt" ] && [ $(( $(date +%s) - $(stat -c %Y "$DATA/tunnel-url.txt") )) -gt 60 ]; then
       log "tunnel down, restarting"
       pkill -f run_tunnel.sh 2>/dev/null; pkill -f run_ngrok.sh 2>/dev/null
-      pkill -f tunnelmole 2>/dev/null; sleep 2
+      pkill -f tunnelmole 2>/dev/null; pkill -f vicx-ngrok.js 2>/dev/null; sleep 2
       start_tunnel; sleep 12
       tunnel_ok && log "tunnel recovered: $(cat $DATA/tunnel-url.txt)" || log "tunnel still down"
     elif [ ! -f "$DATA/tunnel-url.txt" ]; then

@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://uzfhds-ip-87-81-226-88.tunnelmole.net/api/:path*"
+      "destination": "https://imaging-eastward-squirt.ngrok-free.dev/api/:path*"
     },
     {
       "source": "/admin",
