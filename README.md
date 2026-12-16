@@ -367,3 +367,9 @@ Colab/Kaggle operator + personal-email loops — not done).
   Google Sign-In client ID -> Save keys. Until then the login page
   honestly shows setup-needed and no Google button. Tests:
   `tests/test_google_auth.py` (mocked tokeninfo), `tests/test_direct_mail.py`.
+
+## 💬 Join the Discord
+
+Come hang out in **VicMod** — announcements, leaks/teasers, video ideas, showcase, help, and updates for Vic Engine, Vic Engine Light and VicX:
+
+**https://discord.gg/Vt2Gv4EPs**

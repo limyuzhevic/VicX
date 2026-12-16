@@ -258,6 +258,10 @@ body{overscroll-behavior:none}
 .googlebox .glabel{font-weight:750;font-size:14.5px;margin-bottom:10px}
 .googlebox .gbtnwrap{display:flex;justify-content:center;min-height:44px}
 .googlebox .gnote{font-size:12px;opacity:.65;margin-top:9px;line-height:1.45}
+.discordbtn{display:flex;align-items:center;justify-content:center;gap:8px;margin:12px 0 4px;padding:12px 14px;border-radius:16px;font-weight:750;font-size:14.5px;text-decoration:none;color:#fff;background:linear-gradient(135deg,rgba(88,101,242,.85),rgba(88,101,242,.55));border:1px solid rgba(255,255,255,.22);box-shadow:var(--spec);backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%)}
+.discordbtn:hover{filter:brightness(1.12)}
+.discordbtn.side{margin:0 0 8px;padding:10px 12px;font-size:13.5px}
+body.light .discordbtn{color:#fff}
 .divider{display:flex;align-items:center;gap:10px;margin:14px 2px 6px;color:#8a8a8a;font-size:12.5px}
 .divider::before,.divider::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.14)}
 body.light .googlebox{background:linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,.5));border-color:rgba(0,0,0,.09)}
@@ -510,7 +514,8 @@ function Auth({onLogin}){
         : <p className="steps" style={{margin:'2px 0'}}>{googleCfg?'Sign in with Google: setup needed — owner adds the Google OAuth client ID in settings.':'Loading Google sign-in…'}</p>}
       <div className="gnote">Google sign-in still sends a verification code once, then proof picture + owner approval.</div>
     </div>
-    <div className="divider"><span>or log in / sign up below</span></div></div>}
+    <div className="divider"><span>or log in / sign up below</span></div><a className="discordbtn" href="https://discord.gg/Vt2Gv4EPs" target="_blank" rel="noopener noreferrer">💬 Join our Discord — VicMod</a>
+    </div>}
     {tab==='login'
       ? <form onSubmit={login}><input placeholder="Username or Gmail" autoComplete="username" value={id} onChange={e=>setId(e.target.value)} required/>
           <input type="password" placeholder="Password" autoComplete="current-password" value={pw} onChange={e=>setPw(e.target.value)} required/>
@@ -884,6 +889,8 @@ function ChatApp({me,unlock}){
         {chats.length===0&&<div className="sideempty">No chats yet.<br/>Start one and tell VicX your town rule.</div>}
       </div>
       <div className="profilewrap" ref={profileWrapRef}>
+        <a className="discordbtn side" href="https://discord.gg/Vt2Gv4EPs" target="_blank" rel="noopener noreferrer">💬 Join Discord</a>
+        
         {showProfile&&<div className="profilemenu">
           <button onClick={()=>{setShowProfile(false);setSide(false);setPanel('settings');loadSettings();}}>⚙️ Settings</button>
           <button onClick={()=>{setShowProfile(false);setSide(false);setPanel('appearance');loadSettings();}}>🎨 Appearance</button>
