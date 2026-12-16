@@ -20,6 +20,14 @@ h1{font-size:48px;letter-spacing:-1px;margin:16px 0 2px;text-align:center}h1 spa
 .tabs{display:flex;gap:8px;background:#111;padding:5px;border-radius:999px}.tabs button{flex:1;background:transparent;color:#a3a3a3}.tabs button.on{background:#fff;color:#000}
 .msg{white-space:pre-wrap;background:#111;border:1px solid #262626;border-radius:14px;padding:11px 13px;margin:12px 0;color:#d4d4d4;font-size:14px;line-height:1.5}
 .steps{font-size:13px;color:#8a8a8a;line-height:1.6}.steps b{color:#fff}
+.proofpick{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;min-height:56px;margin:10px 0;padding:14px 16px;border:1.5px dashed rgba(56,189,248,.65);border-radius:16px;background:rgba(56,189,248,.10);color:#e0f2fe;font-weight:800;font-size:16px;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.proofpick:active{transform:scale(.99);background:rgba(56,189,248,.20)}
+.proofpick input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.prooffile{font-size:13px;color:#a3a3a3;margin:4px 0 10px;word-break:break-word}
+.proofprev{display:block;max-width:100%;max-height:320px;margin:0 auto 12px;border-radius:14px;object-fit:contain}
+.proofsent{border:1px solid rgba(34,197,94,.55);background:rgba(34,197,94,.12);border-radius:16px;padding:16px;margin:10px 0}
+body.light .proofpick{color:#075985;background:rgba(56,189,248,.14)}
+button:disabled{opacity:.45;cursor:not-allowed;transform:none}
 .app{display:grid;height:100svh;grid-template-columns:260px 1fr;background:#000}
 .side{background:#000;border-right:1px solid #161616;padding:16px;overflow:auto}
 .chat{display:flex;gap:6px;align-items:center;padding:9px 10px;border-radius:14px}.chat:hover,.chat.on{background:#151515}
@@ -569,13 +577,47 @@ function Auth({onLogin}){
     if(d.status==='approved'){onLogin();return}
     setStep(d.step||(d.status==='pending'?4:3));setMsg(d.message||'Gmail verified ✓')}catch(err){setMsg(err.message)}});
   const resend=guard(async()=>{try{const d=await post('/api/resend-code',{pending_token:token});setMsg(d.message)}catch(err){setMsg(err.message)}});
-  const upload=guard(async()=>{if(!proof)return setMsg('Pick a picture first');
-    if(proof.size>5*1024*1024)return setMsg('Picture max 5 MB — pick a smaller one');
-    if(!['image/png','image/jpeg','image/webp'].includes(proof.type))
-      return setMsg('Picture must be PNG, JPG or WebP');
-    const buf=await proof.arrayBuffer();let bin='';new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
-    try{const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});
-      setStep(4);setMsg(d.message);}catch(err){setMsg(err.message)}});
+  async function prepareProof(file){
+    // Phone screenshots/photos are often >5MB or HEIC. Decode + shrink to
+    // JPEG in-browser so the Send tap actually works on mobile.
+    const okType=['image/png','image/jpeg','image/webp'].includes(file.type);
+    try{
+      let bmp=null;
+      if(window.createImageBitmap){try{bmp=await createImageBitmap(file);}catch(e){}}
+      if(!bmp){bmp=await new Promise((res,rej)=>{const img=new Image();
+        const u=URL.createObjectURL(file);
+        img.onload=()=>{URL.revokeObjectURL(u);res(img);};
+        img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('decode'));};
+        img.src=u;});}
+      const w0=bmp.width||bmp.naturalWidth,h0=bmp.height||bmp.naturalHeight;
+      if(!w0||!h0)throw new Error('decode');
+      const scale=Math.min(1,1600/Math.max(w0,h0));
+      const cv=document.createElement('canvas');
+      cv.width=Math.max(1,Math.round(w0*scale));cv.height=Math.max(1,Math.round(h0*scale));
+      const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
+      ctx.drawImage(bmp,0,0,cv.width,cv.height);
+      if(bmp.close)bmp.close();
+      const blob=await new Promise(res=>cv.toBlob(res,'image/jpeg',0.85));
+      if(blob&&blob.size>0&&blob.size<=5*1024*1024&&(scale<1||!okType||blob.size<file.size))return blob;
+      if(okType&&file.size<=5*1024*1024)return file;
+      if(blob&&blob.size>0)return blob;
+    }catch(e){if(okType&&file.size<=5*1024*1024)return file;}
+    throw new Error('That picture could not be read on this phone. Take a screenshot of your subscription (PNG/JPG) and pick that instead.');}
+  function pickProof(e){const f=e.target.files&&e.target.files[0];
+    if(!f)return;
+    if(f.type&&!f.type.startsWith('image/')&&!/\.(png|jpe?g|webp|heic|heif)$/i.test(f.name||'')){
+      setProof(null);setMsg('Pick a picture (screenshot/photo), not another file type.');e.target.value='';return;}
+    setProof(f);setMsg('Picture ready ✓ Now press Send application.');}
+  const upload=guard(async()=>{if(!proof)return setMsg('Pick a picture first — tap the blue upload box.');
+    setMsg('Preparing picture…');
+    try{const ready=await prepareProof(proof);
+      if(ready.size>5*1024*1024)return setMsg('Picture is still over 5 MB — crop it or take a screenshot, then try again.');
+      const buf=new Uint8Array(await ready.arrayBuffer());let bin='';
+      for(let i=0;i<buf.length;i+=32768)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));
+      setMsg('Sending application…');
+      const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});
+      setStep(4);setMsg(d.message||'Application sent ✓');}
+    catch(err){setMsg(err.message||'Could not send — check connection and press Send again. Your picture is still picked.');}});
   return <section className="hero"><div className="card">
     <img className="pic authpic" src={HERO} alt="VicX character"/>
     <h1>VicX <span>beta</span></h1>
@@ -607,14 +649,15 @@ function Auth({onLogin}){
             <input placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength="9" value={code} onChange={e=>setCode(e.target.value.replace(/[\s-]/g,''))}/>
             <button style={{width:'100%'}} disabled={busy}>{busy?'Checking…':'Verify code'}</button>
             <button type="button" style={{width:'100%',marginTop:8}} disabled={busy} onClick={resend}>Resend code (one at a time)</button></form>}
-          {step===3&&<div><label className="steps">Picture proving you subscribed (PNG/JPG/WebP, max 5 MB)</label>
-            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files[0];
-              if(f&&f.size>5*1024*1024){setMsg('Picture max 5 MB — pick a smaller one');return;}
-              if(f&&!['image/png','image/jpeg','image/webp'].includes(f.type)){setMsg('Picture must be PNG, JPG or WebP');return;}
-              setProof(f||null);}}/>
-            {proofUrl&&<img src={proofUrl} style={{maxWidth:'100%',borderRadius:14}}/>}
-            <button style={{width:'100%'}} disabled={busy} onClick={upload}>{busy?'Sending…':'Send application for approval'}</button></div>}
-          {step===4&&<div><p className="steps">⏳ Application sent — the owner personally checks your Gmail + subscription picture. Login unlocks after approval; sign in again once approved.</p></div>}
+          {step===3&&<div><p className="steps"><b>Step 3:</b> upload a picture proving you subscribed. Big phone photos are shrunk automatically.</p>
+            <label className="proofpick" htmlFor="vicx-proof-file">📷 {proof?'Change picture':'Tap to upload subscription picture'}
+              <input id="vicx-proof-file" type="file" accept="image/*,.heic,.heif" onChange={pickProof}/></label>
+            {proof&&<div className="prooffile">✓ {proof.name||'picture'} ({Math.max(1,Math.round(proof.size/1024))} KB) — check the preview, then press Send.</div>}
+            {proofUrl&&<img className="proofprev" src={proofUrl} alt="Your subscription proof preview" onError={e=>{e.currentTarget.style.display='none';}}/>}
+            <button className="green" style={{width:'100%',minHeight:52,fontSize:16}} disabled={busy||!proof} onClick={upload}>{busy?'Sending…':'📤 Send application for approval'}</button>
+            {!proof&&<p className="steps">Send unlocks after you pick a picture.</p>}</div>}
+          {step===4&&<div className="proofsent"><p className="steps" style={{fontSize:16}}><b>✅ Application sent!</b></p>
+            <p className="steps">⏳ The owner personally checks your Gmail + subscription picture. Login unlocks after approval — sign in again once approved.</p></div>}
         </div>}
     {msg&&<div className="msg" ref={msgRef}>{msg}</div>}
   </div></section>;
