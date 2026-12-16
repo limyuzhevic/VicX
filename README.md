@@ -303,13 +303,13 @@ responses. Tests: `python3 tests/test_hosting.py`.
 ## Run in background (supervised, no chat open needed)
 
 ```bash
-tools/install_services.sh   # systemd user units if available, else watchdog
+tools/install_services.sh   # install+start systemd units (PID 1 parent)
 tools/watchdog.sh           # health-checks backend+tunnel every 20s, auto-restarts
 python3 tools/minibot.py    # mini-bot: sees errors, fixes them itself
 ```
 
-**Mini-bot** (`tools/minibot.py`, started by the watchdog; mutual
-supervision — it also restarts the watchdog): every 30s checks backend,
+**Mini-bot** (`tools/minibot.py`, systemd `vicx-minibot.service`;
+mutual supervision — it restarts the watchdog via systemd): every 15s checks backend,
 tunnel, live site, DB, watchdog, VicMod Discord bot, Colab render queue
 and verification outbox. Auto-fixes with cooldowns: restart
 backend/tunnel/watchdog/Discord bot, stuck Colab job → `gpu_full`
@@ -320,10 +320,14 @@ Analytics → 🤖 Mini-bot watchdog card), log in `data/minibot.log`.
 `--once` runs one cycle, `--status` prints last status,
 `MINIBOT_DISABLE_FIXES=1` = check+log only.
 
-Units in `deploy/systemd/` (`vicx-backend`, `vicx-tunnel`,
-`vicx-watchdog`, `Restart=always`, linger for reboot). This VM has no
-systemd user bus, so the watchdog runs directly and supervises both
-processes; render queue state is in SQLite, so queued Colab jobs and
+Units in `tools/systemd/` (`vicx-watchdog`, `vicx-minibot`, system
+units parented to PID 1, `Restart=always`; see `tools/systemd/README.md`).
+Agent/cron-session-spawned processes are killed when the session ends
+even with setsid/nohup (killed VicX + VicMod bot 2026-12-16/17), so
+supervision must live in systemd, never in a chat/cron session. A VM
+replacement wipes `/etc/systemd/system` — rerun
+`tools/install_services.sh` once to reinstall from `tools/systemd/`.
+Render queue state is in SQLite, so queued Colab jobs and
 the operator loops continue without any chat open. Honest limit: when
 the tunnel restarts its URL changes — `run_tunnel.sh` auto-updates
 `deploy-vercel/vercel.json` locally, but pushing that to GitHub/Vercel

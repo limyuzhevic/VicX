@@ -30,7 +30,7 @@ try:
     assert code == 200, code
     assert hdr.get("Server", "").startswith("VicX"), hdr.get("Server")
     assert "Python" not in hdr.get("Server", "")
-    for h in ("X-Content-Type-Options", "X-Frame-Options",
+    for h in ("Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options",
               "Permissions-Policy", "Cross-Origin-Opener-Policy",
               "Strict-Transport-Security"):
         assert h in hdr, h
@@ -69,7 +69,9 @@ assert "ensure_standby" in wd
 # vercel headers
 vj = json.loads((ROOT / "deploy-vercel/vercel.json").read_text())
 keys = {h["key"] for grp in vj["headers"] for h in grp["headers"]}
-assert {"Permissions-Policy", "Cross-Origin-Opener-Policy"} <= keys
+assert {"Content-Security-Policy", "Permissions-Policy", "Cross-Origin-Opener-Policy"} <= keys
+csp = [h["value"] for grp in vj["headers"] for h in grp["headers"] if h["key"] == "Content-Security-Policy"][0]
+assert "frame-ancestors 'none'" in csp and "accounts.google.com" in csp and "wasm-unsafe-eval" in csp
 
 # minibot: standby check + daily DB backup (temp data dir)
 os.environ["VICX_DATA_DIR"] = tmp
@@ -100,3 +102,30 @@ assert "watchdog.pid" in mb_src and "standby_tunnel" in mb_src
 vg = (ROOT / "vicguard.py").read_text()
 assert '_proc_alive("bot.py")' not in vg and "watchdog.pid" in vg
 print("flock/self-match assertions PASSED")
+
+# systemd supervision regressions (2026-12-17): agent/cron-session
+# processes are killed at session end even with setsid/nohup, so
+# watchdog + minibot must be PID-1 systemd units restarting each
+# other via systemctl, with unit sources kept durably in tools/systemd.
+for unit in ("vicx-watchdog.service", "vicx-minibot.service"):
+    src = (ROOT / "tools/systemd" / unit).read_text()
+    assert "Restart=always" in src and "WantedBy=multi-user.target" in src
+    assert "hatch-egress-proxy:3128" in src
+    # no credentialed proxy / secrets in units
+    assert "@hatch-egress-proxy" not in src
+    assert "secrets.json" not in src.split("ExecStart")[1]
+wd = (ROOT / "tools/watchdog.sh").read_text()
+assert "systemctl start vicx-minibot.service" in wd
+assert "tools/systemd/vicx-minibot.service" in wd  # reinstall if /etc wiped
+mb_src = (ROOT / "tools/minibot.py").read_text()
+assert '"vicx-watchdog.service"' in mb_src
+assert "tools/systemd/vicx-watchdog.service" in mb_src
+# watchdog must not spawn minibot detached anymore
+assert "nohup python3 tools/minibot.py" not in wd
+# ngrok MITM relay must work with the unauthenticated proxy in units
+mitm = (ROOT / "tools/ngrok/mitm.js").read_text()
+assert "proxy.username" in mitm and "auth ?" in mitm
+install = (ROOT / "tools/install_services.sh").read_text()
+assert "tools/systemd/vicx-watchdog.service" in install
+assert "/etc/systemd/system" in install
+print("systemd supervision assertions PASSED")

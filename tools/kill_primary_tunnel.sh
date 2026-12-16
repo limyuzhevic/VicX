@@ -26,8 +26,13 @@ if [ $STANDBY -eq 1 ]; then
     if [ $DRY -eq 1 ]; then echo "would kill $pid (standby wrapper)"; else kill "$pid" 2>/dev/null; fi
   done
   for pid in $(pgrep -x tunnelmole 2>/dev/null); do
-    if is_standby "$pid"; then
-      if [ $DRY -eq 1 ]; then echo "would kill $pid (standby tunnelmole)"; else kill "$pid" 2>/dev/null; fi
+    # Orphaned tunnelmoles (PPID 1, wrapper dead) are stale standby
+    # instances from previous restarts — they accumulate and compete
+    # for relay 8766 (found 2026-12-16). A live primary tunnelmole
+    # still has its run_tunnel.sh wrapper as ancestor, not PPID 1.
+    ppid=$(awk '{print $4}' /proc/$pid/stat 2>/dev/null)
+    if is_standby "$pid" || [ "$ppid" = "1" ]; then
+      if [ $DRY -eq 1 ]; then echo "would kill $pid (standby/orphan tunnelmole)"; else kill "$pid" 2>/dev/null; fi
     fi
   done
   exit 0

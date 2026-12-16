@@ -158,9 +158,11 @@ try:
     assert s == 200 and d["status"] == "verified", d
     s, d = call(g, "/api/proof", {"pending_token": token, "data_base64": PNG})
     assert s == 200 and d["status"] == "pending", d
-    # pending gate: Google login blocked until owner approves, no new code
+    # pending gate: Google login resumes to the "application sent" step
+    # (no session, no new code) until the owner approves
     s, d = call(opener(), "/api/auth/google", {"credential": "tok-new"})
-    assert s == 403 and d["status"] == "pending", d
+    assert s == 200 and d["status"] == "pending" and d["step"] == 4, d
+    assert d.get("pending_token"), d
     assert sent_count("newgoogler@gmail.com") == 1, SENT
     print("new google user -> code -> proof -> pending gate OK")
 

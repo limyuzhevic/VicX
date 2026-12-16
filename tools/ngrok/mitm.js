@@ -5,7 +5,7 @@
 // an incomplete chain and the egress proxy intercepts TLS (verified
 // 2026-12-16: rejectUnauthorized:true fails "unable to get local issuer
 // certificate" even with the proxy CA bundle). Mitigation: fixed host via
-// authenticated proxy + peer-cert hostname (SAN/CN) check below; relay
+// egress proxy + peer-cert hostname (SAN/CN) check below; relay
 // listens on 127.0.0.1 only. Pinning the intermediate CA was rejected:
 // cert rotation would kill the tunnel (resilience > that check here).
 const tls = require('tls'), net = require('net'), fs = require('fs'), path = require('path');
@@ -13,7 +13,12 @@ const PORT = Number(process.env.MITM_PORT || 18444);
 const CERTS = process.env.MITM_CERTS || path.join(__dirname, 'certs');
 if (!process.env.https_proxy) { console.error('https_proxy not set'); process.exit(2); }
 const proxy = new URL(process.env.https_proxy);
-const auth = Buffer.from(decodeURIComponent(proxy.username) + ':' + decodeURIComponent(proxy.password)).toString('base64');
+// Credentials optional: systemd units use the unauthenticated egress
+// proxy (verified 2026-12-17); only send Proxy-Authorization if the
+// proxy URL actually carries a username.
+const auth = proxy.username
+  ? Buffer.from(decodeURIComponent(proxy.username) + ':' + decodeURIComponent(proxy.password)).toString('base64')
+  : null;
 function certMatchesHost(cert, host) {
   const san = (cert && cert.subjectaltname) || '';
   if (san.split(',').some(s => s.trim() === 'DNS:' + host)) return true;
@@ -34,7 +39,7 @@ const server = tls.createServer({
   });
   const up = net.connect(Number(proxy.port), proxy.hostname, () => {
     up.setKeepAlive(true, 10000); up.setNoDelay(true);
-    up.write(`CONNECT connect.ngrok-agent.com:443 HTTP/1.1\r\nHost: connect.ngrok-agent.com:443\r\nProxy-Authorization: Basic ${auth}\r\nProxy-Connection: Keep-Alive\r\n\r\n`);
+    up.write(`CONNECT connect.ngrok-agent.com:443 HTTP/1.1\r\nHost: connect.ngrok-agent.com:443\r\n${auth ? `Proxy-Authorization: Basic ${auth}\r\n` : ''}Proxy-Connection: Keep-Alive\r\n\r\n`);
   });
   up.setTimeout(30000, () => { if (!upTls) { client.destroy(); up.destroy(); } });
   let buf = Buffer.alloc(0), ready = false;

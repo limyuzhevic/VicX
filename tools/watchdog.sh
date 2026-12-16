@@ -74,8 +74,17 @@ BACKEND_FAILS=0; TUNNEL_FAILS=0; LAST_TUNNEL_START=0
 # flock in minibot.py prevents duplicates.
 ensure_minibot(){
   if ! pgrep -f "tools/minibot.py" >/dev/null 2>&1; then
-    log "starting minibot"
-    (cd "$APP" && nohup python3 tools/minibot.py >> "$DATA/minibot.log" 2>&1 9>&- &) 9>&-
+    # Via systemd, never nohup/setsid: agent-session-spawned processes
+    # are killed when the session ends (VicX died 2026-12-16/17).
+    # Reinstall unit if a VM reboot wiped /etc.
+    log "starting minibot via systemd"
+    if [ ! -f /etc/systemd/system/vicx-minibot.service ] \
+       && [ -f "$APP/tools/systemd/vicx-minibot.service" ]; then
+      cp "$APP/tools/systemd/vicx-minibot.service" /etc/systemd/system/
+      systemctl daemon-reload >/dev/null 2>&1
+      systemctl enable vicx-minibot.service >/dev/null 2>&1
+    fi
+    systemctl start vicx-minibot.service >/dev/null 2>&1
   fi
 }
 ensure_minibot
@@ -97,8 +106,17 @@ ensure_discord(){
   [ -d "$DISCORD_DIR" ] || return 0
   if ! pgrep -f "python.* -u bot\.py$" >/dev/null 2>&1 \
      && ! pgrep -f "bash run_bot\.sh$" >/dev/null 2>&1; then
-    log "starting VicMod discord bot"
-    (cd "$DISCORD_DIR" && nohup bash run_bot.sh >> bot.log 2>&1 9>&- < /dev/null &) 9>&-
+    # Via systemd, never nohup/setsid: agent-session-spawned processes
+    # are killed when the session ends (bot died every <15 min until
+    # 2026-12-17). Reinstall unit if a VM reboot wiped /etc.
+    log "starting VicMod discord bot via systemd"
+    if [ ! -f /etc/systemd/system/vicmod-bot.service ] \
+       && [ -f "$DISCORD_DIR/vicmod-bot.service" ]; then
+      cp "$DISCORD_DIR/vicmod-bot.service" /etc/systemd/system/
+      systemctl daemon-reload >/dev/null 2>&1
+      systemctl enable vicmod-bot.service >/dev/null 2>&1
+    fi
+    systemctl start vicmod-bot.service >/dev/null 2>&1
   fi
 }
 ensure_discord

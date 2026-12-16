@@ -529,7 +529,8 @@ def _migrate(c):
     if "folder_id" not in ccols:
         c.execute("ALTER TABLE chats ADD COLUMN folder_id INTEGER")
     for col,typ in (("display_name","TEXT"),("avatar_color","TEXT"),
-                    ("theme","TEXT DEFAULT 'black'"),("accent","TEXT DEFAULT 'sky'")):
+                    ("theme","TEXT DEFAULT 'black'"),("accent","TEXT DEFAULT 'sky'"),
+                    ("default_mode","TEXT")):
         if col not in ucols: c.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
     c.execute('''CREATE TABLE IF NOT EXISTS notebook_deletions(id INTEGER PRIMARY KEY,
       job_id INTEGER, chat_id INTEGER, kind TEXT, ref TEXT, status TEXT,
@@ -1839,6 +1840,7 @@ def profile_of(usr):
             "avatar_color": (usr["avatar_color"] if "avatar_color" in usr.keys() else None) or "#0ea5e9",
             "theme": (usr["theme"] if "theme" in usr.keys() else None) or "black",
             "accent": (usr["accent"] if "accent" in usr.keys() else None) or "sky",
+            "default_mode": (usr["default_mode"] if "default_mode" in usr.keys() else None) or "Lite",
             "status": usr["status"], "is_owner": bool(usr["is_owner"]),
             "priority": bool(usr["priority"])}
 
@@ -2292,6 +2294,8 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", o)
             self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Vary", "Origin")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -3036,8 +3040,12 @@ class H(BaseHTTPRequestHandler):
                     "pending_token": token, "next": "upload subscription-proof picture",
                     "message": "Gmail verified \u2713 Now upload your subscription-proof picture \u2014 it gets auto-checked (owner reviews anything unsure)."})
             if usr["status"] == "pending":
-                return self.send_json({"error": "account is pending \u2014 login unlocks after the owner approves your application",
-                                       "status": "pending"}, 403)
+                token = secrets.token_urlsafe(32)
+                c.execute("UPDATE users SET pending_token_hash=?,pending_token_expires=? WHERE id=?",
+                          (h(token), time.time()+PENDING_TOKEN_TTL, usr["id"])); c.commit()
+                return self.send_json({"ok": True, "status": "pending", "step": 4,
+                    "username": usr["username"], "pending_token": token,
+                    "message": "Application sent! Login unlocks as soon as the owner approves it."})
             if usr["status"] != "approved":
                 return self.send_json({"error": f"account is {usr['status']} \u2014 login unlocks after the owner approves your application",
                                        "status": usr["status"]}, 403)
@@ -3401,11 +3409,13 @@ class H(BaseHTTPRequestHandler):
             color = color_in.strip()
             theme = d.get("theme") if d.get("theme") in ("black", "white") else None
             accent = d.get("accent") if d.get("accent") in ("sky","green","purple","pink","orange") else None
+            default_mode = d.get("default_mode") if d.get("default_mode") in ("Lite","Blender") else None
             if name: c.execute("UPDATE users SET display_name=? WHERE id=?", (name, usr["id"]))
             if re.fullmatch(r"#[0-9a-fA-F]{6}", color):
                 c.execute("UPDATE users SET avatar_color=? WHERE id=?", (color, usr["id"]))
             if theme: c.execute("UPDATE users SET theme=? WHERE id=?", (theme, usr["id"]))
             if accent: c.execute("UPDATE users SET accent=? WHERE id=?", (accent, usr["id"]))
+            if default_mode: c.execute("UPDATE users SET default_mode=? WHERE id=?", (default_mode, usr["id"]))
             c.commit()
             usr = c.execute("SELECT * FROM users WHERE id=?", (usr["id"],)).fetchone()
             return self.send_json({"ok": True, "profile": profile_of(usr), "usage": usage_of(c, usr)})

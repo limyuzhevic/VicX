@@ -14,12 +14,14 @@ ROOT = Path(__file__).resolve().parent.parent
 pub = (ROOT / "public/index.html").read_text()
 dep = (ROOT / "deploy-vercel/index.html").read_text()
 assert pub == dep, "frontend copies differ"
+assert "image_b64:proof" not in pub, "proof field must be data_base64 (backend)"
 for marker in ('className="proofbox"', 'htmlFor="proof-file"',
                'accept="image/*,.heic,.heif"', "prepareProof", "createImageBitmap",
                "1600/Math.max", "toBlob(res,'image/jpeg'",
                "32768",  # chunked base64 (per-byte concat hangs phones)
                "disabled={busy||(step==='proof'&&!proof)}", "Send application for approval",
-               "Application sent!", "proofprev"):
+               "Application sent!", "proofprev",
+               "data_base64:proof.b64"):  # backend field name
     assert marker in pub, f"missing proof UI marker: {marker}"
 assert "new Uint8Array(buf).forEach" not in pub, "slow per-byte base64 is back"
 print("mobile proof UI markers OK")

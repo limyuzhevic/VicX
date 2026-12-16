@@ -1,19 +1,24 @@
 #!/bin/bash
-# Install VicX as systemd user services (auto-start on login/reboot,
-# auto-restart on crash). Falls back to watchdog-only where systemd
-# user bus is unavailable (this VM): watchdog is started directly.
+# Install VicX supervision as SYSTEM systemd units (parented to PID 1,
+# Restart=always): vicx-watchdog + vicx-minibot. Unit sources live in
+# tools/systemd/ (durable); installed copies go to /etc/systemd/system
+# (wiped by VM replacement — rerun this script then; see
+# tools/systemd/README.md).
+# Why system units: processes spawned from agent/cron sessions are
+# killed when the session ends even with setsid/nohup — that killed
+# VicX and the VicMod bot repeatedly on 2026-12-16/17.
 set -e
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 chmod +x "$APP/tools/"*.sh
-if systemctl --user show-environment >/dev/null 2>&1; then
-  mkdir -p ~/.config/systemd/user
-  cp "$APP/deploy/systemd/"*.service ~/.config/systemd/user/
-  systemctl --user daemon-reload
-  systemctl --user enable --now vicx-backend vicx-tunnel vicx-watchdog
-  loginctl enable-linger "$USER" 2>/dev/null || true
-  echo "systemd user services enabled: vicx-backend, vicx-tunnel, vicx-watchdog"
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  cp "$APP/tools/systemd/vicx-watchdog.service" \
+     "$APP/tools/systemd/vicx-minibot.service" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now vicx-watchdog.service vicx-minibot.service
+  echo "systemd units enabled: vicx-watchdog, vicx-minibot"
+  systemctl --no-pager --lines=0 status vicx-watchdog.service vicx-minibot.service || true
 else
-  echo "no systemd user bus here — starting watchdog directly (supervises backend+tunnel)"
+  echo "no systemd here — starting watchdog directly (supervises backend+tunnel)"
   pkill -f tools/watchdog.sh 2>/dev/null || true
   nohup "$APP/tools/watchdog.sh" >> "$APP/data/watchdog.log" 2>&1 &
   echo "watchdog started pid $!"

@@ -59,7 +59,7 @@ def check_auth_layout(rel):
     Workspace sidebar/feed/composer exactly as source structures it.
     Old VicX UI markers must be gone."""
     html = (APP / rel).read_text()
-    for marker in ('figma-full-workspace', 'function Landing', 'function Onboarding',
+    for marker in ('figma-full-workspace', 'onlyGreeting', 'Move to folder', 'folder_id:c.folder_id||null', 'function Landing', 'function Onboarding',
                    'function Workspace', 'function Reply', 'function Modal',
                    'Your own AI-powered', 'Roblox maker.', 'What are we building?',
                    'Chat history', 'New chat', 'maker-mode', 'Build summary',

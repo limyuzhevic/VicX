@@ -87,7 +87,8 @@ try:
         html = (ROOT / rel).read_text()
         for marker in ("SetViewer", "viewercanvas", "Open in 3D", "WebGPU",
                        "WASM", "edit it: make it night", "delete it",
-                       "/public/vendor/vicx3d.js", "Auto-rotate", "← Hub"):
+                       "/public/vendor/vicx3d.js", "Auto-rotate", "← Hub",
+                       "onInfo:(i)=>setInfo(typeof i==='string'"):  # vicx3d sends {renderer,wasm,boxes}; rendering it crashed the app (#31)
             assert marker in html, (rel, marker)
     assert (ROOT / "public/index.html").read_bytes() == \
            (ROOT / "deploy-vercel/index.html").read_bytes()

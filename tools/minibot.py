@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """VicX mini-bot — local watchdog that sees errors and fixes them itself.
 
-Runs 24/7 on this computer next to the backend (started by
-tools/watchdog.sh, and it restarts the watchdog if that dies — mutual
-supervision). Pure stdlib, no Muse / AI usage, no network beyond the
+Runs 24/7 on this computer next to the backend (systemd unit
+vicx-minibot.service, parented to PID 1; it restarts the watchdog
+via systemd if that dies — mutual supervision). Pure stdlib, no Muse / AI usage, no network beyond the
 health endpoints it checks.
 
 Every MINIBOT_INTERVAL seconds (default 30) it checks:
@@ -20,8 +20,8 @@ Fixes (each with a cooldown so it never restart-loops, and it gives the
 main watchdog first chance on backend/tunnel):
   backend down 3 checks   -> restart backend (run_backend.sh)
   tunnel down 3 checks    -> kill tunnel procs (watchdog relaunches)
-  watchdog down           -> start watchdog.sh
-  discord bot down        -> start run_bot.sh (its flock prevents dupes)
+  watchdog down           -> systemctl start vicx-watchdog.service
+  discord bot down        -> systemctl start vicmod-bot.service
   colab job past GPU wait -> mark gpu_full (CPU-cores interim, rendered
                              first, becomes the final; user sees
                              "GPU on queue — using CPU cores"); a stuck
@@ -205,7 +205,9 @@ class MiniBot:
 
     def check_live(self):
         ok = http_ok(f"{LIVE_URL}/api/health")
-        home = http_ok(LIVE_URL + "/", needle="VicX")
+        # needle in <head>: first exact "VicX" is ~666KB into the page,
+        # past http_ok's 64KB read window (permanent false alarm)
+        home = http_ok(LIVE_URL + "/", needle="vicx-version")
         self.record("live", ok and home,
                     f"{LIVE_URL} api={'ok' if ok else 'FAIL'} "
                     f"home={'ok' if home else 'FAIL'}")
@@ -241,7 +243,31 @@ class MiniBot:
             url = (DATA / "tunnel-standby-url.txt").read_text().strip()
         except Exception:
             pass
-        ok = bool(url) and http_ok(f"{url}/api/health")
+        ok = False
+        if url:
+            # Public check through the egress proxy false-negatives
+            # often for tunnelmole (daemon check failed all evening
+            # 2026-12-16 while manual/--once checks passed and the
+            # tunnel served 200s). Retry, then fall back to proving
+            # the standby path locally: wrapper process alive + relay
+            # 8766 -> backend health + a fresh URL file. Restarting a
+            # healthy standby every 2 min only churns its URL.
+            for attempt in range(3):
+                if http_ok(f"{url}/api/health"):
+                    ok = True
+                    break
+                if attempt < 2:
+                    time.sleep(2)
+            if not ok:
+                try:
+                    fresh = time.time() - (DATA / "tunnel-standby-url.txt").stat().st_mtime < 900
+                except Exception:
+                    fresh = False
+                ok = bool(fresh
+                          and proc_alive(r"run_standby_tunnel\.sh")
+                          and http_ok("http://127.0.0.1:8766/api/health"))
+                if ok:
+                    url = url + " (public check flaky, local relay ok)"
         self.record("standby_tunnel", ok, url or "no standby url yet")
         if not ok and self.fails["standby_tunnel"] >= 3:
             def start():
@@ -268,9 +294,27 @@ class MiniBot:
             ok = False
         self.record("watchdog", ok, "watchdog.sh process")
         if not ok:
+            def start_watchdog():
+                # Via systemd, NOT setsid/nohup: agent/cron-session
+                # processes are killed when the session ends even when
+                # detached (root cause of VicX deaths 2026-12-16/17).
+                # vicx-watchdog.service is parented to PID 1.
+                # Reinstall the unit first if a VM reboot wiped /etc.
+                unit = Path("/etc/systemd/system/vicx-watchdog.service")
+                src = ROOT / "tools/systemd/vicx-watchdog.service"
+                if not unit.exists() and src.exists():
+                    subprocess.run(["cp", str(src), str(unit)],
+                                   timeout=10, check=False)
+                    subprocess.run(["systemctl", "daemon-reload"],
+                                   timeout=30, check=False)
+                    subprocess.run(["systemctl", "enable",
+                                    "vicx-watchdog.service"],
+                                   timeout=30, check=False)
+                subprocess.run(["systemctl", "start",
+                                "vicx-watchdog.service"],
+                               timeout=60, check=False)
             self.act("restart_watchdog", "watchdog process down",
-                     lambda: spawn(["bash", "tools/watchdog.sh"],
-                                   ROOT, "watchdog.log"))
+                     start_watchdog)
 
     def check_discord(self):
         if not DISCORD_DIR.exists():
@@ -286,14 +330,24 @@ class MiniBot:
         self.record("discord", ok, "VicMod bot process")
         if not ok and self.fails["discord"] >= 2:
             def start():
-                # Spawn detached from minibot (own session, no stdin) so
-                # the bot survives agent/cron sessions ending; minibot
-                # itself lives in the long-lived watchdog tree.
-                out = (DISCORD_DIR / "bot.log").open("ab")
-                subprocess.Popen(["bash", "run_bot.sh"], cwd=str(DISCORD_DIR),
-                                 stdout=out, stderr=out,
-                                 stdin=subprocess.DEVNULL,
-                                 start_new_session=True, close_fds=True)
+                # Start via systemd, NOT setsid/nohup: processes spawned
+                # from an agent/cron session are killed when that
+                # session ends even when detached (root cause of the
+                # bot dying every <15 min, found 2026-12-17). The
+                # vicmod-bot.service process is parented to PID 1.
+                # Reinstall the unit first if a VM reboot wiped /etc.
+                unit = Path("/etc/systemd/system/vicmod-bot.service")
+                src = DISCORD_DIR / "vicmod-bot.service"
+                if not unit.exists() and src.exists():
+                    subprocess.run(["cp", str(src), str(unit)],
+                                   timeout=10, check=False)
+                    subprocess.run(["systemctl", "daemon-reload"],
+                                   timeout=30, check=False)
+                    subprocess.run(["systemctl", "enable",
+                                    "vicmod-bot.service"],
+                                   timeout=30, check=False)
+                subprocess.run(["systemctl", "start", "vicmod-bot.service"],
+                               timeout=60, check=False)
             if self.act("restart_discord", "VicMod bot process down", start):
                 self.fails["discord"] = 0
 

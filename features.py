@@ -181,6 +181,9 @@ def secrets_status():
             "mail_from": cfg.get("mail_from") or "",
             "smtp_configured": bool(cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password")),
             "smtp_host": cfg.get("smtp_host") or "",
+            "smtp_port": cfg.get("smtp_port") or "",
+            "smtp_user": cfg.get("smtp_user") or "",
+            "smtp_from": cfg.get("smtp_from") or "",
             "zapier_webhook_configured": bool(cfg.get("zapier_webhook_url")),
             "direct_mail_configured": bool(cfg.get("zapier_webhook_url") or cfg.get("resend_api_key") or
                 (cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"))),

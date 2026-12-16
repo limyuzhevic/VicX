@@ -5,7 +5,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-16-figma-full-workspace">
+<meta name="vicx-version" content="2026-12-17-figma-full-workspace-hub-import-modern">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <title>vicX — Your AI-powered Roblox maker</title>
 <meta name="description" content="A workspace for building Roblox experiences, from your first prompt to your next playtest.">
@@ -100,7 +100,7 @@ textarea.input{padding:10px 12px;resize:vertical}
 .l-foot p{margin:0;font-size:14px;color:#c0b6cb}
 dialog.modal{position:fixed;inset:0;margin:auto;max-height:calc(100dvh - 2rem);width:calc(100% - 2rem);max-width:460px;overflow:auto;border-radius:16px;border:1px solid #43344f;background:#17121f;padding:24px;color:#faf7ff;box-shadow:0 25px 50px rgba(0,0,0,.5)}
 dialog.modal::backdrop{background:rgba(0,0,0,.75)}
-dialog.modal.wide{max-width:920px}
+dialog.modal.wide{max-width:920px;border-radius:20px}
 @media(min-width:640px){dialog.modal{padding:32px}}
 .modal-head{margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:16px}
 .modal-title{margin:0;font-family:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:28px;line-height:1.15;font-weight:700;letter-spacing:-.02em}
@@ -123,30 +123,45 @@ dialog.modal.wide{max-width:920px}
 .workspace{position:relative;display:flex;height:100dvh;min-height:0;background:#100d15}
 .ws-scrim{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.65)}
 @media(min-width:768px){.ws-scrim{display:none}}
-.ws-side{position:absolute;top:0;bottom:0;left:0;z-index:20;display:flex;width:min(88vw,300px);flex-direction:column;border-right:1px solid #30263b;background:#141019;padding:12px}
+.ws-side{position:absolute;top:0;bottom:0;left:0;z-index:20;display:flex;width:min(88vw,300px);flex-direction:column;border-right:1px solid #28202f;background:linear-gradient(180deg,#17121f 0,#141019 220px);padding:16px 12px 12px}
 @media(min-width:768px){.ws-side{position:static;width:284px;flex:none}}
-.ws-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
-.ws-new{margin-top:20px;width:100%}
-.ws-hist{margin:24px 0 8px;padding:0 8px;font-size:14px;font-weight:600;color:#c0b6cb}
-.ws-chats{min-height:0;flex:1;overflow:auto;margin:0;padding:0;list-style:none}
-.ws-chat{display:flex;align-items:center;border-radius:8px}
-.ws-chat.on{background:#292035}
+.ws-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 6px}
+.ws-new{margin-top:18px;width:100%;min-height:46px;border-radius:12px;box-shadow:0 6px 20px rgba(164,134,255,.18)}
+.ws-nav{margin-top:14px;display:grid;gap:2px}
+.ws-navrow{display:flex;min-height:40px;align-items:center;gap:10px;border-radius:10px;padding:0 10px;font-size:14px;font-weight:500;color:#d8cde4;text-decoration:none;text-align:left;width:100%}
+.ws-navrow:hover{background:#21192b;color:#fff}
+.ws-navrow svg{color:#a98de3;flex:none}
+.ws-hist-row{margin:22px 0 6px;display:flex;align-items:center;justify-content:space-between;padding:0 6px 0 10px}
+.ws-newfolder{display:inline-flex;min-height:32px;align-items:center;gap:5px;border-radius:8px;padding:0 8px;font-size:12.5px;font-weight:600;color:#a99bbd}
+.ws-newfolder:hover{background:#21192b;color:#fff}
+.ws-hist{margin:0;font-size:11.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#8f81a3}
+.ws-chats{min-height:0;flex:1;overflow:auto;margin:0;padding:0 2px 8px 0;list-style:none;scrollbar-width:thin;scrollbar-color:#3a2e49 transparent}
+.ws-chats::-webkit-scrollbar{width:6px}.ws-chats::-webkit-scrollbar-thumb{background:#3a2e49;border-radius:99px}
+.ws-row-actions{display:flex;flex:none;opacity:0;transition:opacity .12s}
+.ws-chat:hover .ws-row-actions,.ws-chat:focus-within .ws-row-actions,.ws-folder-head:hover .ws-row-actions,.ws-folder-head:focus-within .ws-row-actions{opacity:1}
+@media(hover:none){.ws-row-actions{opacity:.5}}
+.ws-chat{display:flex;align-items:center;border-radius:10px;margin-top:1px}
+.ws-chat.on{background:#2b2138;box-shadow:inset 2px 0 0 #a486ff}
 .ws-chat:not(.on):hover{background:#21192b}
-.ws-chat-title{min-height:44px;min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px;text-align:left;font-size:14px;color:#faf7ff}
-.ws-chat .iconbtn{width:36px;height:36px}
-.ws-folder{margin-top:6px}
-.ws-folder-head{display:flex;align-items:center;border-radius:8px}
+.ws-chat-title{min-height:40px;min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 10px;text-align:left;font-size:14px;color:#e9e2f2}
+.ws-chat.on .ws-chat-title{color:#fff;font-weight:600}
+.ws-chat .iconbtn{width:32px;height:32px;color:#a99bbd}
+.ws-folder{margin-top:10px}
+.ws-folder-head{display:flex;align-items:center;border-radius:10px}
 .ws-folder-head:hover{background:#21192b}
-.ws-folder-name{min-height:40px;min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px;text-align:left;font-size:14px;font-weight:600;color:#d8cde4}
-.ws-folder .iconbtn{width:32px;height:32px}
-.ws-folder-chats{margin-left:10px;border-left:1px solid #30263b;padding-left:4px}
-.ws-side-foot{margin-top:12px;border-top:1px solid #3b2f47;padding-top:12px;display:grid;gap:8px}
-.ws-profile{display:flex;min-width:0;align-items:center;gap:12px;padding:8px 4px}
-.ws-avatar{display:grid;width:40px;height:40px;flex:none;place-items:center;border-radius:999px;background:#382952;font-weight:700;color:#ead7ff}
+.ws-folder-name{min-height:36px;min-width:0;flex:1;display:flex;align-items:center;gap:7px;overflow:hidden;padding:0 10px;text-align:left;font-size:13.5px;font-weight:600;color:#cbbfd9}
+.ws-chev{flex:none;font-size:11px;color:#8f81a3}
+.ws-folder-count{flex:none;border-radius:99px;background:#292035;padding:1px 7px;font-size:11px;font-weight:600;color:#b7a8cc}
+.ws-folder .iconbtn{width:30px;height:30px;color:#a99bbd}
+.ws-folder-chats{margin-left:16px;border-left:1px solid #2c2338;padding-left:6px;list-style:none}
+.ws-side-foot{margin-top:10px;border-top:1px solid #28202f;padding-top:10px}
+.ws-profile{display:flex;width:100%;min-width:0;align-items:center;gap:10px;border-radius:12px;padding:8px;text-align:left}
+.ws-profile:hover{background:#21192b}
+.ws-profile .gear{margin-left:auto;flex:none;color:#a99bbd;display:grid;place-items:center;width:32px;height:32px}
+.ws-avatar{display:grid;width:36px;height:36px;flex:none;place-items:center;border-radius:999px;background:#382952;font-weight:700;color:#ead7ff}
 .ws-profile-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600}
 .ws-profile-name .tag{margin-left:8px;font-weight:500;color:#d0b8ff}
-.ws-profile-email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:#c0b6cb}
-.ws-side-foot .secondary{width:100%;justify-content:flex-start}
+.ws-profile-email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:#a99bbd}
 .ws-main{display:flex;min-width:0;flex:1;flex-direction:column}
 .ws-header{display:flex;min-height:65px;align-items:center;gap:8px;border-bottom:1px solid #30263b;padding:0 12px}
 @media(min-width:640px){.ws-header{padding:0 24px}}
@@ -208,26 +223,63 @@ dialog.modal.wide{max-width:920px}
 .jobcard{border-radius:12px;border:1px solid #332740;background:#18131f;padding:16px}
 .jobcard p{margin:8px 0 0;color:#d8cde4;font-size:14px;line-height:1.6}
 .jobcard .vrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.panel-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
-.panel-tabs .secondary.on{border-color:#ac89ee;background:#2b1f3f}
-.panel-grid{margin-top:16px;display:grid;gap:12px}
-@media(min-width:640px){.panel-grid{grid-template-columns:1fr 1fr}}
-.panel-card{border-radius:12px;border:1px solid #32273f;background:#18131f;padding:16px;text-align:left;color:#faf7ff;width:100%}
-.panel-card.on{border-color:#ac89ee;background:#2b1f3f}
-.panel-card h3{margin:8px 0 0;font-family:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:17px}
-.panel-card p{margin:6px 0 0;font-size:14px;line-height:22px;color:#c0b6cb}
-.panel-card img.thumb{width:64px;height:64px;border-radius:12px;object-fit:cover;background:#241837}
-.panel-card .emoji{font-size:28px}
-.panel-card .vrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.panel-card .secondary{min-height:38px;font-size:13px;padding:4px 12px}
+.panel-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:18px}
+.panel-tabs .secondary{min-height:38px;border-radius:999px;border-color:transparent;background:transparent;padding:0 14px;font-size:13.5px;color:#c0b6cb}
+.panel-tabs .secondary:hover{background:#262033;color:#fff}
+.tab-count{border-radius:99px;background:#332646;padding:1px 7px;font-size:11.5px;font-weight:700;color:#d5bfff}
+.hub-tools{margin-top:14px;display:flex;gap:8px;align-items:center}
+.hub-tools .input{flex:1;min-width:0;border-radius:12px}
+.hub-refresh{min-height:44px;flex:none;border-radius:12px;padding:0 14px;font-size:13.5px;font-weight:600;color:#c0b6cb}
+.hub-refresh:hover{background:#262033;color:#fff}
+.hub-selection{margin-top:14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;color:#a99bbd}
+.hub-selection .chip{border-radius:99px;background:#292035;padding:4px 11px;font-weight:600;color:#e5d2ff}
+.hub-empty{grid-column:1/-1;margin:0;border:1px dashed #3a2e49;border-radius:14px;padding:28px 16px;text-align:center;font-size:14px;color:#a99bbd}
+.make-row{margin-top:18px;display:grid;gap:8px}
+.make-row .field{font-size:11.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#8f81a3}
+.make-line{display:flex;gap:8px}.make-line .input{flex:1;min-width:0;border-radius:12px}
+.make-line .primary{flex:none;border-radius:12px}
+.quiet-link{min-height:36px;padding:0 6px;font-size:13px;font-weight:600;color:#a99bbd}
+.quiet-link:hover{color:#fff;text-decoration:underline;text-underline-offset:4px}
+.sel-badge{position:absolute;top:12px;right:12px;border-radius:99px;background:#a486ff;padding:2px 9px;font-size:11px;font-weight:700;color:#150d29}
+.panel-tabs .secondary.on{border-color:transparent;background:#a486ff;color:#150d29}
+.panel-tabs .secondary.on .tab-count{background:rgba(21,13,41,.16);color:#150d29}
+.panel-grid{margin-top:16px;display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:640px){.panel-grid{gap:12px;grid-template-columns:repeat(auto-fill,minmax(215px,1fr))}}
+.panel-card{position:relative;display:flex;flex-direction:column;border-radius:16px;border:1px solid #2c2338;background:#18131f;padding:14px;text-align:left;color:#faf7ff;width:100%;transition:border-color .15s,background-color .15s}
+.panel-card:hover{border-color:#46365c}
+.panel-card.on{border-color:#a486ff;background:#241a36;box-shadow:0 0 0 1px #a486ff inset}
+.panel-card h3{margin:10px 0 0;font-family:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:16px;line-height:1.25;overflow-wrap:anywhere}
+.panel-card p{margin:5px 0 0;font-size:13px;line-height:19px;color:#b3a6c4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.panel-card p.meta{font-size:12px;color:#8f81a3;-webkit-line-clamp:2}
+.panel-card img.thumb{width:48px;height:48px;border-radius:14px;object-fit:cover;background:#241837}
+.panel-card .emoji{display:grid;width:48px;height:48px;place-items:center;border-radius:14px;background:#241837;font-size:24px}
+.panel-card .vrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:auto;padding-top:14px}
+.panel-card .secondary{min-height:38px;border-color:transparent;background:transparent;font-size:13px;padding:4px 10px;color:#cbbfd9}
+.panel-card .secondary:hover{background:#262033;color:#fff}
+.panel-card .primary{min-height:38px;border-radius:10px;font-size:13px;padding:0 14px}
+.panel-card .delbtn{margin-left:auto;display:grid;width:36px;height:36px;place-items:center;border-radius:10px;color:#8f81a3}
+.panel-card .delbtn:hover{background:#3a1f2e;color:#ffbfd5}
+.hub-import{margin-top:16px;border-radius:16px;border:1px solid #3a2c50;background:linear-gradient(135deg,#221839,#1a1426);padding:16px}
+.hub-import-head{display:flex;align-items:center;gap:9px;color:#c7aaff}
+.hub-import h3{margin:0;color:#faf7ff;font-family:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:17px;font-weight:700}
+.hub-import h3 svg{color:#c7aaff}
+.hub-import p{margin:5px 0 0;font-size:13.5px;line-height:20px;color:#b3a6c4}
+.hub-import .form{margin-top:12px;display:flex;gap:8px;align-items:stretch}
+.hub-import .field{flex:1;min-width:0}
+.hub-import textarea{min-height:46px;border-radius:12px;resize:none}
+.hub-import .primary{flex:none;border-radius:12px;padding:0 18px}
+@media(max-width:560px){.hub-import .form{flex-direction:column}.hub-import .primary{width:100%}}
+@media(min-width:640px){.hub-import{padding:18px 20px}}
 .kv-grid{margin-top:16px;display:grid;gap:12px}
 @media(min-width:640px){.kv-grid{grid-template-columns:1fr 1fr}}
 .kv{border-radius:12px;border:1px solid #32273f;background:#18131f;padding:16px}
 .kv b{display:block;font-family:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:22px}
 .kv span{font-size:13px;color:#c0b6cb}
-.viewer{margin-top:16px;border-radius:12px;border:1px solid #3a2e49;background:#110e17;padding:12px}
-.viewer canvas{width:100%;height:360px;display:block;border-radius:8px;background:#0d0b11;touch-action:none}
-.viewer .vrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.viewer{margin-top:16px;border-radius:16px;border:1px solid #2c2338;background:#110e17;padding:16px}
+.viewer canvas{width:100%;height:360px;display:block;border-radius:14px;background:#0d0b11;touch-action:none}
+.viewer .vrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;align-items:center}
+.viewer .vrow .input{border-radius:12px}
+.viewer .vrow .primary,.viewer .vrow .secondary{min-height:42px;border-radius:11px;font-size:13.5px}
 .admin-user{border-radius:12px;border:1px solid #32273f;background:#18131f;padding:16px;margin-top:12px}
 .admin-user .vrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .admin-user .secondary{min-height:38px;font-size:13px;padding:4px 12px}
@@ -241,6 +293,42 @@ body.light .composer{background:#fff}
 body.light .composer input{color:#241837}
 body.light dialog.modal{background:#fff;color:#241837}
 body.light .input{background:#fff;color:#241837}
+body.light .brand,body.light .hero h1,body.light .features h2,body.light .modal-title,body.light .ws-title,body.light .ws-empty h2,body.light .reply-name,body.light .hub-import h3,body.light .feat-card h3,body.light .panel-card h3{color:#241837}
+body.light .muted,body.light .modal-sub,body.light .hero p,body.light .features .sub,body.light .ws-empty p,body.light .hub-import p,body.light .composer-note,body.light .ws-profile-email,body.light .ws-hist{color:#5a4a73}
+body.light .l-head{background:#fff;border-color:#ddd2f2}
+body.light .l-signin,body.light .l-how{color:#4c3f63}
+body.light .features{background:#efe9fb;border-color:#ddd2f2}
+body.light .secondary{background:#fff;border-color:#cfc0e8;color:#241837}
+body.light .secondary:hover{background:#efe9fb}
+body.light .iconbtn{color:#5a4a73}
+body.light .ws-header{border-color:#ddd2f2}
+body.light .ws-chat-title,body.light .ws-folder-name,body.light .ws-profile-name{color:#241837}
+body.light .ws-chat.on{background:#e2d6f7}
+body.light .mode-card,body.light .hub-import,body.light .sentbox,body.light .proofbox,body.light .viewer,body.light .videocard{background:#fff;border-color:#ddd2f2;color:#241837}
+body.light .mode-card small{color:#5a4a73}
+body.light .reply details{background:#f5f2ff;border-color:#ddd2f2}
+body.light .reply ul{color:#4c3f63}
+body.light .panel-tabs .secondary.on,body.light .panel-card.on{background:#e2d6f7}
+body.light .try-label,body.light .jobcard p,body.light .kv span{color:#5a4a73}
+body.light .kv b{color:#241837}
+body.light .ws-navrow{color:#4c3f63}body.light .ws-navrow:hover{background:#e2d6f7;color:#241837}
+body.light .ws-chat.on{background:#e2d6f7;box-shadow:inset 2px 0 0 #7c5cd6}
+body.light .ws-chat:not(.on):hover,body.light .ws-folder-head:hover,body.light .ws-profile:hover{background:#e9e0f8}
+body.light .ws-hist,body.light .ws-profile-email,body.light .make-row .field{color:#7a6a94}
+body.light .ws-folder-count,body.light .hub-selection .chip{background:#e2d6f7;color:#4c3f63}
+body.light .panel-tabs .secondary{color:#5a4a73}body.light .panel-tabs .secondary:hover{background:#e9e0f8;color:#241837}
+body.light .panel-tabs .secondary.on{background:#7c5cd6;color:#fff}
+body.light .panel-tabs .secondary.on .tab-count{background:rgba(255,255,255,.22);color:#fff}
+body.light .tab-count{background:#e2d6f7;color:#5b4390}
+body.light .panel-card{border-color:#e3d8f5}body.light .panel-card:hover{border-color:#c4aef0}
+body.light .panel-card.on{border-color:#7c5cd6;background:#f0e9fd;box-shadow:0 0 0 1px #7c5cd6 inset}
+body.light .panel-card .emoji{background:#efe9fb}
+body.light .panel-card p{color:#5a4a73}body.light .panel-card p.meta{color:#7a6a94}
+body.light .panel-card .secondary{color:#4c3f63}body.light .panel-card .secondary:hover{background:#efe9fb;color:#241837}
+body.light .hub-import{background:linear-gradient(135deg,#f0e9fd,#faf7ff);border-color:#ddd2f2}
+body.light .hub-empty{border-color:#ddd2f2;color:#7a6a94}
+body.light .hub-refresh,body.light .quiet-link{color:#5a4a73}
+body.light .hub-refresh:hover{background:#efe9fb;color:#241837}
 </style>
 </head>
 <body>
@@ -271,7 +359,7 @@ async function api(path,opts={}){const {headers:extraHeaders,timeoutMs,...rest}=
   headers:{'Content-Type':'application/json','Accept':'application/json','X-VicX-Client':'1',...NGROK_HDR,...(extraHeaders||{})}},timeoutMs||timeoutFor(path));
   const ct=(r.headers.get('content-type')||'').toLowerCase();
   if(!ct.includes('application/json')){
-    if(attempt<NONJSON_RETRY_DELAYS.length){await new Promise(res=>setTimeout(res,NONJSON_RETRY_DELAYS[attempt]));continue;}
+    if((rest.method||'GET').toUpperCase()==='GET'&&attempt<NONJSON_RETRY_DELAYS.length){await new Promise(res=>setTimeout(res,NONJSON_RETRY_DELAYS[attempt]));continue;}
     const e=new Error('Server hiccup (non-JSON response) — tap Retry.');e.nonJson=true;throw e;}
   let d;try{d=JSON.parse(await r.text());}
   catch(e){const err=new Error('Server sent invalid JSON — tap Retry.');err.nonJson=true;throw err;}
@@ -386,7 +474,7 @@ async function prepareProof(file){
     finally{/* keep url until drawn below */}
   }
   const w=bmp.width||bmp.naturalWidth,h=bmp.height||bmp.naturalHeight;
-  if(!w||!h)throw new Error('Could not read that picture — try a PNG or JPG screenshot.');
+  if(!w||!h)throw new Error(/heic|heif/i.test(file.name||file.type||'')?'This browser cannot read HEIC pictures — screenshot it first, then upload the screenshot.':'Could not read that picture — try a PNG or JPG screenshot.');
   const scale=Math.min(1,1600/Math.max(w,h));
   const cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(w*scale));cv.height=Math.max(1,Math.round(h*scale));
   cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
@@ -403,17 +491,17 @@ function Onboarding({initial,close,finish}){
   const [token,setToken]=useState(null),[msg,setMsg]=useState(''),[error,setError]=useState('');
   const [busy,setBusy]=useState(false),[proof,setProof]=useState(null),[proofName,setProofName]=useState('');
   const [googleCfg,setGoogleCfg]=useState(null),[googleErr,setGoogleErr]=useState('');
-  const formStart=useRef(Date.now()),googleBtn=useRef(null),googleDoneRef=useRef(null),codeRef=useRef(null);
+  const formStart=useRef(Date.now()),googleBtn=useRef(null),googleDoneRef=useRef(null),codeRef=useRef(null),proofSeq=useRef(0),googleBusy=useRef(false);
   const title={signup:'Create your account',signin:'Welcome back',code:'Enter your 6-digit code',proof:'Upload subscription proof',sent:'Application sent!'}[step];
   function resume(d){setToken(d.pending_token||null);setMsg(d.message||'');setError('');
     const st=d.step||(d.status==='code_required'?2:d.status==='pending'?4:3);
     setStep(st===2?'code':st===3?'proof':'sent');
     if(st===2)setTimeout(()=>{try{codeRef.current&&codeRef.current.focus();}catch(e){}},80);}
-  const googleDone=async(resp)=>{setBusy(true);setError('');
+  const googleDone=async(resp)=>{if(googleBusy.current)return;googleBusy.current=true;setBusy(true);setError('');
     try{const d=await post('/api/auth/google',{credential:resp.credential});
       if(d.pending_token||d.status==='code_required')resume(d);else finish();}
     catch(err){setError(err.message||'Google sign-in failed — try again.');}
-    finally{setBusy(false);}};
+    finally{googleBusy.current=false;setBusy(false);}};
   googleDoneRef.current=googleDone;
   useEffect(()=>{api('/api/auth/google/config').then(setGoogleCfg).catch(()=>setGoogleCfg({configured:false}));},[]);
   useEffect(()=>{if(!googleCfg||!googleCfg.configured||(step!=='signup'&&step!=='signin'))return;
@@ -431,7 +519,7 @@ function Onboarding({initial,close,finish}){
     sc.onerror=()=>setGoogleErr('Google button could not load — use email below.');
     document.head.appendChild(sc);
     return ()=>{cancelled=true;};},[googleCfg,step]);
-  async function guard(fn){if(busy)return;setBusy(true);setError('');
+  async function guard(fn){if(busy)return;setBusy(true);setError('');setMsg('');
     try{await fn();}catch(err){setError(err.message||'Something went wrong — try again.');}
     finally{setBusy(false);}}
   const submit=(e)=>{e.preventDefault();
@@ -446,7 +534,7 @@ function Onboarding({initial,close,finish}){
       else if(d.step===4||d.status==='pending')setStep('sent');
       else setStep('proof');});
     else if(step==='proof')guard(async()=>{if(!proof)throw new Error('Pick your subscription picture first.');
-      const d=await post('/api/proof',{pending_token:token,image_b64:proof.b64});
+      const d=await post('/api/proof',{pending_token:token,data_base64:proof.b64});
       setMsg(d.message||'Application sent!');
       if(d.status==='approved'){setStep('sent');}
       else if(d.status==='rejected'){setProof(null);setProofName('');}
@@ -471,9 +559,11 @@ function Onboarding({initial,close,finish}){
       {step==='proof'&&<div style={{display:'grid',gap:8}}><label htmlFor="proof-file" style={{fontSize:14,fontWeight:500}}>Subscription screenshot</label>
         <div className="proofbox"><input id="proof-file" type="file" accept="image/*,.heic,.heif" onChange={async e=>{
           const chosen=e.target.files&&e.target.files[0];if(!chosen)return;
+          const seq=++proofSeq.current;
           setError('');setProofName(chosen.name);
-          try{const p=await prepareProof(chosen);setProof(p);}
-          catch(err){setProof(null);setError(err.message||'Could not read that picture.');}}}/></div>
+          try{const p=await prepareProof(chosen);if(seq!==proofSeq.current){URL.revokeObjectURL(p.preview);return;}
+            setProof(prev=>{if(prev&&prev.preview)URL.revokeObjectURL(prev.preview);return p;});}
+          catch(err){if(seq===proofSeq.current){setProof(null);setError(err.message||'Could not read that picture.');}}}}/></div>
         {proof&&<><img className="proofprev" src={proof.preview} alt="Subscription proof preview"/>
           <p className="okmsg">Picture ready ✓ {proofName} — now press Send.</p></>}</div>}
       {msg&&<p className="okmsg" role="status">{msg}</p>}
@@ -490,10 +580,10 @@ function Onboarding({initial,close,finish}){
     {(step==='signup'||step==='signin')&&<button className="switchlink" onClick={()=>{setError('');setMsg('');setStep(step==='signup'?'signin':'signup');}}>{step==='signup'?'Already have an account? Sign in':'New to '+brandName+'? Sign up'}</button>}
   </Modal>;}
 /* ===== work.ink lock (source Modal language) ===== */
-function Locked({unlock,onUnlocked,onLogout}){
-  const [key,setKey]=useState(''),[msg,setMsg]=useState(''),[busy,setBusy]=useState(false);
+function Locked({unlock,onUnlocked,onLogout,initialMsg}){
+  const [key,setKey]=useState(''),[msg,setMsg]=useState(initialMsg||''),[busy,setBusy]=useState(false);
   async function verify(raw){const text=(raw||'').trim();if(!text||busy)return;
-    let token=text;const m=text.match(/[?&#](?:hash|token)=([^&\s]+)/);if(m)token=decodeURIComponent(m[1]);
+    let token=text;const m=text.match(/[?&#](?:hash|token)=([^&\s]+)/);if(m){try{token=decodeURIComponent(m[1]);}catch(e){setMsg('That key link looks broken — paste the key itself instead.');return;}}
     setBusy(true);setMsg('');
     try{const d=await post('/api/unlock/verify',{token});setMsg(d.message||'Unlocked ✓');onUnlocked();}
     catch(e){setMsg(e.message);}finally{setBusy(false);}}
@@ -522,13 +612,14 @@ function Reply({reply}){return <div className="reply">
     <ul className="cmds">{reply.commands.map((c,i)=><li key={i}><code>{c.command}</code><span className="status-pill">{c.status}</span></li>)}</ul></details>}
 </div>;}
 function VideoCard({job}){const [url,setUrl]=useState(null),[blob,setBlob]=useState(null),[state,setState]=useState('loading'),[err,setErr]=useState('');
-  const busyRef=useRef(false);
-  async function load(){if(busyRef.current)return blob;busyRef.current=true;setState('loading');setErr('');
+  const busyRef=useRef(false),urlRef=useRef(null),wantVersion=useRef(null);
+  async function load(){if(busyRef.current){wantVersion.current=job.video_version||job.updated_at;return blob;}busyRef.current=true;setState('loading');setErr('');
     try{const b=await apiBlob('/api/jobs/'+job.id+'/video?v='+encodeURIComponent(job.video_version||job.updated_at||Date.now()));
-      setBlob(b);setUrl(URL.createObjectURL(b));setState('ready');return b;}
+      setBlob(b);if(urlRef.current)URL.revokeObjectURL(urlRef.current);urlRef.current=URL.createObjectURL(b);setUrl(urlRef.current);setState('ready');return b;}
     catch(e){setState('error');setErr(e.message||'Video failed to load');return null;}
-    finally{busyRef.current=false;}}
+    finally{busyRef.current=false;if(wantVersion.current&&wantVersion.current!==(job.video_version||job.updated_at)){wantVersion.current=null;load();}}}
   useEffect(()=>{load();},[job.id,job.video_version]);
+  useEffect(()=>()=>{if(urlRef.current)URL.revokeObjectURL(urlRef.current);},[]);
   function saveName(){return 'vicx-'+String(job.prompt||job.rule||'video').replace(/[^A-Za-z0-9]+/g,'-').slice(0,50)+'.mp4';}
   async function download(){const b=blob||await load();if(!b)return;
     const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=saveName();a.click();
@@ -561,15 +652,15 @@ function loadVicx3d(){if(window.VicX3D)return Promise.resolve(window.VicX3D);
   if(window.__vicx3dLoading)return window.__vicx3dLoading;
   window.__vicx3dLoading=new Promise((resolve,reject)=>{
     const sc=document.createElement('script');sc.src='/public/vendor/vicx3d.js';
-    sc.onload=()=>resolve(window.VicX3D);sc.onerror=reject;document.head.appendChild(sc);});
+    sc.onload=()=>resolve(window.VicX3D);sc.onerror=(e)=>{window.__vicx3dLoading=null;reject(e);};document.head.appendChild(sc);});
   return window.__vicx3dLoading;}
 function SetViewer({set,onClose,onEdited,onDeleted}){
-  const canvasRef=useRef(null),engineRef=useRef(null);
+  const canvasRef=useRef(null),engineRef=useRef(null),viewerRef=useRef(null);
   const [cur,setCur]=useState(set),[info,setInfo]=useState('Loading 3D…'),[prompt,setPrompt]=useState('');
   const [busy,setBusy]=useState(false),[say,setSay]=useState('');
-  useEffect(()=>{let dead=false;
+  useEffect(()=>{try{viewerRef.current&&viewerRef.current.scrollIntoView({block:'start'});}catch(e){}let dead=false;
     loadVicx3d().then(V=>{if(dead||!canvasRef.current)return;
-      engineRef.current=V.mount(canvasRef.current,cur,{onInfo:setInfo});})
+      engineRef.current=V.mount(canvasRef.current,cur,{onInfo:(i)=>setInfo(typeof i==='string'?i:((i&&i.renderer?i.renderer:'3D')+' · '+(i&&i.wasm?'WASM':'')+' · '+((i&&i.boxes)||0)+' boxes — drag to turn, pinch/scroll to zoom'))});})
     .catch(()=>setInfo('3D viewer failed to load.'));
     return ()=>{dead=true;try{engineRef.current&&engineRef.current.destroy&&engineRef.current.destroy();}catch(e){}};},[]);
   async function edit(){const clean=prompt.trim();if(!clean||busy)return;setBusy(true);setSay('');
@@ -577,12 +668,12 @@ function SetViewer({set,onClose,onEdited,onDeleted}){
       setCur(d.set);if(engineRef.current&&engineRef.current.setSet)engineRef.current.setSet(d.set);
       setSay(d.message+' Props: '+((d.set.props||[]).join(', ')));setPrompt('');onEdited&&onEdited(d.set);}
     catch(e){setSay(e.message);}finally{setBusy(false);}}
-  async function del(){if(busy)return;setBusy(true);
+  async function del(){if(busy||!confirm('Delete this set?'))return;setBusy(true);
     try{const d=await post('/api/sets/delete',{set_key:cur.key});onDeleted&&onDeleted(cur,d.message);onClose();}
     catch(e){setSay(e.message);setBusy(false);}}
-  return <div className="viewer" role="dialog" aria-label={'3D viewer: '+cur.name}>
-    <p className="reply-name">{cur.emoji||'🎬'} {cur.name}</p>
-    <p className="muted" style={{fontSize:14}}>{cur.description} Drag to turn it around · WebGPU + WASM, WebGL fallback.</p>
+  return <div ref={viewerRef} className="viewer" role="dialog" aria-label={'3D viewer: '+cur.name}>
+    <p className="reply-name" style={{fontFamily:"'Space Grotesk',ui-sans-serif,system-ui,sans-serif",fontSize:18}}>{cur.emoji||'🎬'} {cur.name}</p>
+    <p className="muted" style={{fontSize:13.5,margin:'4px 0 12px'}}>{cur.description} Drag to turn it around · WebGPU + WASM, WebGL fallback.</p>
     <canvas ref={canvasRef} className="viewercanvas" aria-label="3D set preview"/>
     <p className="muted" style={{fontSize:13}}>{info}</p>
     <div className="vrow">
@@ -590,30 +681,87 @@ function SetViewer({set,onClose,onEdited,onDeleted}){
         placeholder="Tell the AI to edit it: make it night…" aria-label="Edit set with AI"/>
       <button className="primary" disabled={busy||!prompt.trim()} onClick={edit}>Edit with AI</button>
       <button className="secondary" onClick={()=>engineRef.current&&engineRef.current.toggleRotate&&engineRef.current.toggleRotate()}>Auto-rotate</button>
-      <button className="secondary danger" disabled={busy} onClick={del}>delete it</button>
+      <button className="secondary danger" disabled={busy} onClick={del}><Icon name="trash" size={15}/> delete it</button>
       <button className="secondary" onClick={onClose}>← Hub</button>
     </div>
     {say&&<p className="okmsg" role="status">{say}</p>}
   </div>;}
 /* ===== Hub (source panel language) ===== */
-function HubPanel({hub,loading,err,selection,onSelect,onReload,close}){
+function HubPanel({hub,loading,err,selection,onSelect,onReload,close,onDismissJob}){
   const [tab,setTab]=useState('sets'),[q,setQ]=useState(''),[msg,setMsg]=useState('');
   const [importLink,setImportLink]=useState(''),[importBusy,setImportBusy]=useState(false);
+  const [importProgress,setImportProgress]=useState(''),[importMsg,setImportMsg]=useState('');
   const [makePrompt,setMakePrompt]=useState(''),[makeBusy,setMakeBusy]=useState(false);
   const [viewer,setViewer]=useState(null);
   const sets=hub?(hub.sets||[]):[],chars=hub?(hub.characters||[]):[],videos=hub?(hub.videos||[]):[];
   const creatures=hub?(hub.creatures||[]):[],props=hub?(hub.props||[]):[],customChars=hub?(hub.custom_characters||[]):[];
   const setKey=selection?selection.set_key:null,castIds=selection?(selection.character_ids||[]):[];
   const match=(x)=>!q.trim()||((x.name||'')+' '+(x.description||'')+' '+((x.props||[]).join(' '))+' '+(x.username||'')+' '+(x.prompt||'')).toLowerCase().includes(q.trim().toLowerCase());
-  async function act(fn){try{await fn();}catch(e){setMsg(e.message);}}
-  const tabs=[['sets','Sets · '+sets.length],['characters','Characters · '+(chars.length+customChars.length)],
-    ['creatures','Creatures · '+creatures.length],['props','Props · '+props.length],['videos','My Videos · '+videos.length]];
+  async function act(fn){try{await fn();}catch(e){setMsg('');setErr(e.message);}}
+  async function importCharacters(e){
+    e.preventDefault();if(importBusy)return;
+    const seen=new Set(),entries=[];
+    importLink.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{
+      const k=x.toLowerCase();if(!seen.has(k)){seen.add(k);entries.push(x);}});
+    if(!entries.length)return;
+    if(entries.length>10){setImportMsg('Import up to 10 characters at a time — split that list and try again.');return;}
+    setImportBusy(true);setImportMsg('');
+    const successes=[],failures=[];
+    for(let i=0;i<entries.length;i++){
+      setImportProgress(entries.length>1?('Importing '+(i+1)+'/'+entries.length+'…'):'Importing…');
+      try{successes.push(await post('/api/import',{link:entries[i]}));}
+      catch(err2){failures.push({entry:entries[i],message:err2.message||'import failed'});}
+    }
+    let added=0,already=0,castFull=0,castSaved=true;
+    if(successes.length){
+      const nextCast=[...castIds];
+      successes.forEach(d=>{
+        if(nextCast.includes(d.character_id))already++;
+        else if(nextCast.length<6){nextCast.push(d.character_id);added++;}
+        else castFull++;});
+      if(added)castSaved=await onSelect(setKey,nextCast);
+      setQ('');await onReload();setTab('characters');
+    }
+    setImportLink(failures.map(f=>f.entry).join('\n'));
+    const parts=[];
+    if(entries.length===1&&successes.length)parts.push(successes[0].message||'Imported ✓');
+    else if(successes.length)parts.push('Imported '+successes.length+'/'+entries.length+': '+
+      successes.map(d=>d.username||('character '+d.character_id)).join(', ')+' ✓');
+    if(added&&castSaved!==false)parts.push('Added '+added+' to your cast.');
+    if(added&&castSaved===false)parts.push('Imported ✓ but saving the cast failed — add them from Characters below.');
+    if(already)parts.push(already+' already in your cast.');
+    if(castFull)parts.push('Cast is full (6), so '+castFull+' imported character'+(castFull===1?' was':'s were')+
+      ' saved in Characters but not added — remove someone from the cast first, then add them.');
+    if(failures.length)parts.push('Could not import: '+
+      failures.map(f=>f.entry+' ('+f.message+')').join('; ')+'.');
+    setImportMsg(parts.join(' '));
+    setImportProgress('');setImportBusy(false);
+  }
+  const tabs=[['sets','Sets',sets.length],['characters','Characters',chars.length+customChars.length],
+    ['creatures','Creatures',creatures.length],['props','Props',props.length],['videos','My Videos',videos.length]];
+  const selectedSet=sets.find(x=>x.key===setKey);
   return <Modal title="Hub" close={close} wide>
-    <p className="modal-sub">Pick a set and up to 6 characters for your next video. Import your Roblox avatar, or ask the AI to make something new — it is saved here for reuse.</p>
+    <p className="modal-sub">Pick a set and up to 6 cast for your next video. Everything you import or make is saved here for reuse.</p>
+    <div className="hub-selection" aria-label="Current selection">
+      <span className="chip">{selectedSet?('🎬 '+selectedSet.name):'No set picked'}</span>
+      <span className="chip">Cast {castIds.length}/6</span></div>
+    <section className="hub-import" data-hub-import="always-visible" aria-label="Import characters">
+      <div className="hub-import-head"><Icon name="upload" size={18}/><h3>Import characters</h3></div>
+      <p>Roblox usernames or profile links — separate multiple with commas or new lines. They join your cast automatically.</p>
+      <form className="form" onSubmit={importCharacters}>
+        <label className="field"><span className="sr-only">Roblox profile link or username</span>
+          <textarea className="input" rows={1} value={importLink} onChange={e=>setImportLink(e.target.value)}
+            placeholder="Roblox profile link or username" aria-label="Roblox profile link or username"/></label>
+        <button className="primary" disabled={importBusy||!importLink.trim()}>
+          {importBusy?(importProgress||'Importing…'):'Import character'} <Icon name="upload" size={17}/></button>
+      </form>
+      {importMsg&&<p className="okmsg" role="status" style={{marginTop:12}}>{importMsg}</p>}
+    </section>
     <div className="panel-tabs" role="tablist">{tabs.map(t=><button key={t[0]} role="tab" aria-selected={tab===t[0]}
-      className={'secondary'+(tab===t[0]?' on':'')} onClick={()=>setTab(t[0])}>{t[1]}</button>)}</div>
-    <div className="form" style={{marginTop:16}}>
+      className={'secondary'+(tab===t[0]?' on':'')} onClick={()=>{setTab(t[0]);setMakePrompt('');}}>{t[1]}<span className="tab-count">{t[2]}</span></button>)}</div>
+    <div className="hub-tools">
       <input className="input" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search the Hub…" aria-label="Search Hub"/>
+      <button type="button" className="hub-refresh" onClick={onReload}>Refresh Hub</button>
     </div>
     {loading&&<p className="ws-status">Loading Hub…</p>}
     {err&&<p className="err" role="alert">{err} <button className="secondary" onClick={onReload}>Retry</button></p>}
@@ -622,78 +770,73 @@ function HubPanel({hub,loading,err,selection,onSelect,onReload,close}){
       onDeleted={(s,m)=>{setMsg(m||'Set removed.');if(setKey===s.key)onSelect(null,castIds);onReload();}}/>}
     {!viewer&&tab==='sets'&&<><div className="panel-grid">{sets.filter(match).map(x=>
       <div key={x.key} className={'panel-card'+(setKey===x.key?' on':'')}>
+        {setKey===x.key&&<span className="sel-badge">✓ Selected</span>}
         <span className="emoji">{x.emoji||'🎬'}</span><h3>{x.name}</h3><p>{x.description}</p>
-        <p>{(x.props||[]).join(' · ')}</p>
+        {(x.props||[]).length>0&&<p className="meta">{(x.props||[]).join(' · ')}</p>}
         <div className="vrow">
           <button className={setKey===x.key?'primary':'secondary'} onClick={()=>act(async()=>{await onSelect(setKey===x.key?null:x.key,castIds);setMsg(setKey===x.key?'Set cleared.':'Using set: '+x.name);})}>{setKey===x.key?'Selected ✓':'Use this set'}</button>
           <button className="secondary" onClick={()=>setViewer(x)}>Open in 3D</button>
-          {x.custom&&<button className="secondary danger" aria-label={'Delete '+x.name} onClick={()=>act(async()=>{await post('/api/sets/'+x.id+'/delete');if(setKey===x.key)await onSelect(null,castIds);onReload();})}>Delete</button>}
+          {x.custom&&<button className="delbtn" aria-label={'Delete '+x.name} title={'Delete '+x.name} onClick={()=>{if(!confirm('Delete this set?'))return;act(async()=>{await post('/api/sets/'+x.id+'/delete');if(setKey===x.key)await onSelect(null,castIds);onReload();});}}><Icon name="trash" size={16}/></button>}
         </div></div>)}
-      {sets.filter(match).length===0&&<p className="muted">No sets match.</p>}</div>
-      <form className="form" onSubmit={e=>{e.preventDefault();if(!makePrompt.trim()||makeBusy)return;setMakeBusy(true);
+        {sets.filter(match).length===0&&<p className="hub-empty">No sets match your search.</p>}</div>
+      <form className="make-row" onSubmit={e=>{e.preventDefault();if(!makePrompt.trim()||makeBusy)return;setMakeBusy(true);
         post('/api/sets/ai',{prompt:makePrompt.trim()}).then(d=>{setMsg(d.message||('Set made: '+d.set.name));setMakePrompt('');onReload();})
         .catch(err2=>setMsg(err2.message)).finally(()=>setMakeBusy(false));}}>
-        <label className="field">Ask the AI to make a set<input className="input" value={makePrompt} onChange={e=>setMakePrompt(e.target.value)} placeholder="a dragon cave with lava and gold…"/></label>
-        <button className="primary" disabled={makeBusy||!makePrompt.trim()}>{makeBusy?'Making…':'Make set with AI'} <Icon name="spark" size={17}/></button>
+        <label className="field" htmlFor="make-set">Ask the AI to make a set</label>
+        <div className="make-line"><input id="make-set" className="input" value={makePrompt} onChange={e=>setMakePrompt(e.target.value)} placeholder="a dragon cave with lava and gold…"/>
+        <button className="primary" disabled={makeBusy||!makePrompt.trim()}>{makeBusy?'Making…':'Make set'} <Icon name="spark" size={17}/></button></div>
       </form>
-      <p style={{marginTop:16}}><button className="secondary" onClick={()=>act(async()=>{const d=await post('/api/sets/unhide',{});setMsg(d.message);onReload();})}>Restore hidden built-in sets</button></p></>}
-    {!viewer&&tab==='characters'&&<><form className="form" onSubmit={e=>{e.preventDefault();if(!importLink.trim()||importBusy)return;setImportBusy(true);
-        post('/api/import',{link:importLink.trim()}).then(async d=>{setMsg(d.message||'Imported ✓');setImportLink('');
-          if(!castIds.includes(d.character_id))await onSelect(setKey,[...castIds,d.character_id].slice(0,6));onReload();})
-        .catch(err2=>setMsg(err2.message)).finally(()=>setImportBusy(false));}}>
-        <label className="field">Import a Roblox avatar<input className="input" value={importLink} onChange={e=>setImportLink(e.target.value)} placeholder="Roblox profile link or username"/></label>
-        <button className="primary" disabled={importBusy||!importLink.trim()}>{importBusy?'Importing…':'Import character'} <Icon name="upload" size={17}/></button>
-      </form>
-      <div className="panel-grid">{chars.filter(match).map(ch=>
+      <p style={{margin:'8px 0 0'}}><button className="quiet-link" onClick={()=>act(async()=>{const d=await post('/api/sets/unhide',{});setMsg(d.message);onReload();})}>Restore hidden built-in sets</button></p></>}
+    {!viewer&&tab==='characters'&&<><div className="panel-grid">{chars.filter(match).map(ch=>
         <div key={ch.id} className={'panel-card'+(castIds.includes(ch.id)?' on':'')}>
+          {castIds.includes(ch.id)&&<span className="sel-badge">✓ In cast</span>}
           {ch.thumbnail?<img className="thumb" src={ch.thumbnail} alt=""/>:<span className="emoji">🧍</span>}
-          <h3>{ch.display_name||ch.username}</h3><p>@{ch.username}{ch.import_note?(' · '+ch.import_note):''}</p>
+          <h3>{ch.display_name||ch.username}</h3><p className="meta">@{ch.username}{ch.import_note?(' · '+ch.import_note):''}</p>
           <div className="vrow">
             <button className={castIds.includes(ch.id)?'primary':'secondary'} onClick={()=>act(async()=>{
               if(castIds.includes(ch.id))await onSelect(setKey,castIds.filter(x=>x!==ch.id));
               else{if(castIds.length>=6){setMsg('Cast is full (6) — remove someone first.');return;}await onSelect(setKey,[...castIds,ch.id]);}})}>
               {castIds.includes(ch.id)?'In cast ✓':'Add to cast'}</button>
-            <button className="secondary danger" aria-label={'Delete '+ch.username} onClick={()=>act(async()=>{
-              await post('/api/characters/'+ch.id+'/delete');await onSelect(setKey,castIds.filter(x=>x!==ch.id));onReload();})}>Delete</button>
+            <button className="delbtn" aria-label={'Delete '+ch.username} title={'Delete '+ch.username} onClick={()=>{if(!confirm('Delete this character?'))return;act(async()=>{
+              await post('/api/characters/'+ch.id+'/delete');await onSelect(setKey,castIds.filter(x=>x!==ch.id));onReload();});}}><Icon name="trash" size={16}/></button>
           </div></div>)}
         {customChars.filter(match).map(x=><div key={'c'+x.id} className="panel-card">
           <span className="emoji">{x.emoji||'🧍'}</span><h3>{x.name}</h3><p>{x.description}</p>
-          <p>AI-made · {x.parts} parts · used {x.use_count||0}×</p>
-          <div className="vrow"><button className="secondary danger" onClick={()=>act(async()=>{
-            await post('/api/library/character/'+x.id+'/delete');onReload();})}>Delete</button></div></div>)}
-        {chars.length+customChars.length===0&&<p className="muted">No characters yet — import your Roblox avatar above.</p>}</div></>}
+          <p className="meta">AI-made · {x.parts} parts · used {x.use_count||0}×</p>
+          <div className="vrow"><button className="delbtn" aria-label={'Delete '+x.name} title={'Delete '+x.name} onClick={()=>{if(!confirm('Delete this character?'))return;act(async()=>{
+            await post('/api/library/character/'+x.id+'/delete');onReload();});}}><Icon name="trash" size={16}/></button></div></div>)}
+        {chars.filter(match).length+customChars.filter(match).length===0&&<p className="hub-empty">{chars.length+customChars.length===0?'No characters yet — import your Roblox avatar above.':'No characters match your search.'}</p>}</div></>}
     {!viewer&&(tab==='creatures'||tab==='props')&&<><div className="panel-grid">
       {(tab==='creatures'?creatures:props).filter(match).map(x=><div key={x.id} className="panel-card">
         <span className="emoji">{x.emoji||'✨'}</span><h3>{x.name}</h3><p>{x.description}</p>
-        <p>AI-made · {x.parts} parts · used {x.use_count||0}×</p>
-        <div className="vrow"><button className="secondary danger" onClick={()=>act(async()=>{
-          await post('/api/library/'+x.kind+'/'+x.id+'/delete');onReload();})}>Delete</button></div></div>)}
-      {(tab==='creatures'?creatures:props).filter(match).length===0&&<p className="muted">Nothing here yet — ask the AI in chat to make one, or make it below.</p>}</div>
-      <form className="form" onSubmit={e=>{e.preventDefault();if(!makePrompt.trim()||makeBusy)return;setMakeBusy(true);
+        <p className="meta">AI-made · {x.parts} parts · used {x.use_count||0}×</p>
+        <div className="vrow"><button className="delbtn" aria-label={'Delete '+x.name} title={'Delete '+x.name} onClick={()=>{if(!confirm('Delete this?'))return;act(async()=>{
+          await post('/api/library/'+x.kind+'/'+x.id+'/delete');onReload();});}}><Icon name="trash" size={16}/></button></div></div>)}
+      {(tab==='creatures'?creatures:props).filter(match).length===0&&<p className="hub-empty">Nothing here yet — ask the AI in chat to make one, or make it below.</p>}</div>
+      <form className="make-row" onSubmit={e=>{e.preventDefault();if(!makePrompt.trim()||makeBusy)return;setMakeBusy(true);
         post('/api/library/ai',{kind:tab==='creatures'?'creature':'prop',prompt:makePrompt.trim()})
         .then(d=>{setMsg(d.message||('Made: '+d.item.name));setMakePrompt('');onReload();})
         .catch(err2=>setMsg(err2.message)).finally(()=>setMakeBusy(false));}}>
-        <label className="field">{'Ask the AI to make a '+(tab==='creatures'?'creature':'prop')}
-          <input className="input" value={makePrompt} onChange={e=>setMakePrompt(e.target.value)} placeholder={tab==='creatures'?'a friendly purple dragon…':'a treasure chest…'} /></label>
-        <button className="primary" disabled={makeBusy||!makePrompt.trim()}>{makeBusy?'Making…':'Make with AI'} <Icon name="spark" size={17}/></button>
+        <label className="field" htmlFor="make-item">{'Ask the AI to make a '+(tab==='creatures'?'creature':'prop')}</label>
+        <div className="make-line"><input id="make-item" className="input" value={makePrompt} onChange={e=>setMakePrompt(e.target.value)} placeholder={tab==='creatures'?'a friendly purple dragon…':'a treasure chest…'} />
+        <button className="primary" disabled={makeBusy||!makePrompt.trim()}>{makeBusy?'Making…':'Make'} <Icon name="spark" size={17}/></button></div>
       </form></>}
     {!viewer&&tab==='videos'&&<div style={{display:'grid',gap:12,marginTop:16}}>
       {videos.filter(match).map(j=><JobCard key={j.id} job={j}
         onRetry={job=>act(async()=>{await post('/api/jobs/'+job.id+'/retry');onReload();})}
-        onDismiss={()=>{}}/>)}
-      {videos.length===0&&<p className="muted">No videos yet — ask the AI to make one in chat.</p>}</div>}
+        onDismiss={(job)=>onDismissJob&&onDismissJob(job)}/>)}
+      {videos.filter(match).length===0&&<p className="hub-empty">{videos.length===0?'No videos yet — ask the AI to make one in chat.':'No videos match your search.'}</p>}</div>}
   </Modal>;}
 /* ===== Settings (source Workspace settings modal, real backend) ===== */
 function SettingsModal({profile,usage,defaultMode,setDefaultMode,close,onSaved,onLogout,isOwner,onAdmin}){
   const [name,setName]=useState(profile?profile.display_name||'':'');
   const [color,setColor]=useState(profile?profile.avatar_color||'#382952':'#382952');
   const [theme,setTheme]=useState(profile?profile.theme||'black':'black');
-  const [accent,setAccent]=useState(profile?profile.accent||'sky':'sky');
   const [mode,setMode]=useState(defaultMode);
   const [curPw,setCurPw]=useState(''),[newPw,setNewPw]=useState('');
   const [msg,setMsg]=useState(''),[busy,setBusy]=useState(false);
   async function save(e){e.preventDefault();if(busy)return;setBusy(true);setMsg('');
-    try{const d=await post('/api/settings',{display_name:name.trim(),avatar_color:color,theme,accent});
+    try{const d=await post('/api/settings',{display_name:name.trim(),avatar_color:color,theme,default_mode:mode});
       setDefaultMode(mode);try{localStorage.setItem('vicx-default-mode',mode);}catch(err){}
       onSaved(d.profile,d.usage);setMsg('Settings saved ✓');}
     catch(err){setMsg(err.message);}finally{setBusy(false);}}
@@ -704,18 +847,15 @@ function SettingsModal({profile,usage,defaultMode,setDefaultMode,close,onSaved,o
   return <Modal title="Workspace settings" close={close}>
     <p className="modal-sub">{profile?profile.email:''} · @{profile?profile.username:''}</p>
     <form className="form" onSubmit={save}>
-      <label className="field">Display name<input className="input" value={name} maxLength={50} required onChange={e=>setName(e.target.value)}/></label>
+      <label className="field">Display name<input className="input" value={name} maxLength={40} required onChange={e=>setName(e.target.value)}/></label>
       <label className="field">Default mode for new chats<select className="input" value={mode} onChange={e=>setMode(e.target.value)}><option>Lite</option><option>Blender</option></select></label>
       <label className="field">Avatar colour<input className="input" type="color" value={/^#[0-9a-fA-F]{6}$/.test(color)?color:'#382952'} onChange={e=>setColor(e.target.value)}/></label>
       <label className="field">Appearance<select className="input" value={theme} onChange={e=>setTheme(e.target.value)}>
         <option value="black">Black</option><option value="white">White</option></select></label>
-      <label className="field">Accent<select className="input" value={accent} onChange={e=>setAccent(e.target.value)}>
-        <option value="sky">Sky</option><option value="green">Green</option><option value="purple">Purple</option>
-        <option value="pink">Pink</option><option value="orange">Orange</option></select></label>
       <button className="primary" disabled={busy}>Save settings</button>
     </form>
     {usage&&<div className="kv-grid">
-      <div className="kv"><b>{usage.exempt?'∞':usage.videos_remaining}</b><span>videos left today</span></div>
+      <div className="kv"><b>{usage.exempt?'∞':usage.videos_remaining}</b><span>videos left in 24h</span></div>
       <div className="kv"><b>{usage.total_videos}</b><span>videos made ({usage.videos_done} finished)</span></div>
       <div className="kv"><b>{usage.my_messages}</b><span>your messages</span></div>
       <div className="kv"><b>{usage.ai_messages}</b><span>AI replies</span></div>
@@ -759,19 +899,19 @@ const SECRET_LABELS=[
 function AdminPanel({close}){
   const [apps,setApps]=useState(null),[users,setUsers]=useState([]),[actions,setActions]=useState([]);
   const [an,setAn]=useState(null),[sec,setSec]=useState(null),[form,setForm]=useState({});
-  const [msg,setMsg]=useState(''),[err,setErr]=useState('');
+  const [msg,setMsg]=useState(''),[err,setErr]=useState(''),[saveNonce,setSaveNonce]=useState(0);
   async function load(){try{const d=await api('/api/admin/applications');setApps(d.applications);}catch(e){setErr(e.message);}}
   async function loadUsers(){try{const d=await api('/api/admin/users');setUsers(d.users);
-    const a=await api('/api/admin/actions');setActions(a.actions);}catch(e){}}
-  async function loadAnalytics(){try{const d=await api('/api/admin/analytics');setAn(d.analytics);}catch(e){}}
-  async function loadSec(){try{const d=await api('/api/admin/secrets');setSec(d.secrets);}catch(e){}}
+    const a=await api('/api/admin/actions');setActions(a.actions);}catch(e){setErr(e.message);}}
+  async function loadAnalytics(){try{const d=await api('/api/admin/analytics');setAn(d.analytics);}catch(e){setErr(e.message);}}
+  async function loadSec(){try{const d=await api('/api/admin/secrets');setSec(d.secrets);}catch(e){setErr(e.message);}}
   useEffect(()=>{load();loadUsers();loadAnalytics();loadSec();},[]);
   async function decide(id,what){try{await post('/api/admin/applications/'+id+'/'+what);load();loadUsers();}
-    catch(e){setMsg(e.message);}}
+    catch(e){setMsg('');setErr(e.message);}}
   async function uact(u,act,body){if(act==='delete'&&!confirm('Delete user '+u.username+'?'))return;
     if(act==='ban'&&!confirm('Ban '+u.username+'? They will be logged out.'))return;
     try{await post('/api/admin/users/'+u.id+'/'+act,body||{});loadUsers();load();}
-    catch(e){setMsg(e.message);}}
+    catch(e){setMsg('');setErr(e.message);}}
   const pending=(apps||[]).filter(a=>a.status==='pending');
   return <Modal title="Admin" close={close} wide>
     <p className="modal-sub">Pending applications: check Gmail + subscription proof, then approve or reject. Everything here is enforced server-side.</p>
@@ -834,21 +974,21 @@ function AdminPanel({close}){
       Google: {sec.google_configured?'✅ configured':'❌ setup needed'} ·
       owner bypass: {sec.owner_bypass?'ON':'OFF'}</p>}
     <div className="form">
-      {SECRET_LABELS.map(([key,label,type,ph])=><label key={key} className="field">{label}
+      {SECRET_LABELS.map(([key,label,type,ph])=><label key={key+'-'+saveNonce} className="field">{label}
         <input className="input" type={type} placeholder={ph} autoComplete="off"
           defaultValue={key==='kilo_model'&&sec?sec.kilo_model:key==='workink_link_url'&&sec?sec.workink_link_url:
             key==='workink_link_id'&&sec?sec.workink_link_id:key==='mail_from'&&sec?sec.mail_from:
-            key==='smtp_host'&&sec?sec.smtp_host:key==='google_client_id'&&sec?sec.google_client_id:
+            key==='smtp_host'&&sec?sec.smtp_host:key==='smtp_port'&&sec?sec.smtp_port:key==='smtp_user'&&sec?sec.smtp_user:key==='smtp_from'&&sec?sec.smtp_from:key==='google_client_id'&&sec?sec.google_client_id:
             key==='proof_channel_names'&&sec?sec.proof_channel_names:key==='owner_notify_email'&&sec?sec.owner_notify_email:''}
           onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
       <button className="primary" onClick={async()=>{try{const d=await post('/api/admin/secrets',form);
-        setSec(d.secrets);setForm({});setMsg('Saved securely ✓');}catch(e){setMsg(e.message);}}}>Save keys</button>
+        setSec(d.secrets);setForm({});setMsg('Saved securely ✓');}catch(e){setMsg('');setErr(e.message);}}}>Save keys</button>
       <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
-        <button className="secondary" onClick={async()=>{try{const d=await post('/api/admin/secrets/test-roblox');setMsg(d.message);}catch(e){setMsg(e.message);}}}>Test Open Cloud</button>
-        <button className="secondary" onClick={async()=>{try{const d=await post('/api/admin/secrets/test-workink');setMsg(d.message);}catch(e){setMsg(e.message);}}}>Test work.ink</button>
-        <button className="secondary" onClick={async()=>{setMsg('Testing Kilo AI…');try{const d=await post('/api/admin/secrets/test-kilo');setMsg(d.message);}catch(e){setMsg(e.message);}}}>Test Kilo AI</button>
+        <button className="secondary" onClick={async()=>{try{const d=await post('/api/admin/secrets/test-roblox');setMsg(d.message);}catch(e){setMsg('');setErr(e.message);}}}>Test Open Cloud</button>
+        <button className="secondary" onClick={async()=>{try{const d=await post('/api/admin/secrets/test-workink');setMsg(d.message);}catch(e){setMsg('');setErr(e.message);}}}>Test work.ink</button>
+        <button className="secondary" onClick={async()=>{setMsg('Testing Kilo AI…');try{const d=await post('/api/admin/secrets/test-kilo');setMsg(d.message);}catch(e){setMsg('');setErr(e.message);}}}>Test Kilo AI</button>
         <button className="secondary" onClick={async()=>{const to=prompt('Send test email to:','');if(to===null)return;
-          setMsg('Sending test email…');try{const d=await post('/api/admin/secrets/test-mail',{email:to});setMsg(d.message);}catch(e){setMsg(e.message);}}}>Test email</button>
+          setMsg('Sending test email…');try{const d=await post('/api/admin/secrets/test-mail',{email:to});setMsg(d.message);}catch(e){setMsg('');setErr(e.message);}}}>Test email</button>
       </div>
     </div>
     <h3 className="modal-title" style={{fontSize:20,marginTop:28}}>Action log</h3>
@@ -881,7 +1021,8 @@ function Workspace({me,unlock,onLogout,refreshMe}){
   const [defaultMode,setDefaultMode]=useState(()=>{try{return localStorage.getItem('vicx-default-mode')==='Blender'?'Blender':'Lite';}catch(e){return 'Lite';}});
   const [mode,setMode]=useState(defaultMode);
   const [dismissed,setDismissed]=useState(()=>{try{return JSON.parse(localStorage.getItem('vicx-dismissed-jobs')||'[]');}catch(e){return [];}});
-  const feedRef=useRef(null),busyRef=useRef(false),openSeq=useRef(0),activityCursor=useRef(0),suggestSeq=useRef(0);
+  const feedRef=useRef(null),busyRef=useRef(false),openSeq=useRef(0),activityCursor=useRef(0),suggestSeq=useRef(0),currentRef=useRef(null),jobsSeq=useRef(0),newChatBusy=useRef(false);
+  const [unlockLeft,setUnlockLeft]=useState(null);
   const nearBottomRef=useRef(true),forceScrollRef=useRef(true);
   const active=chats.find(c=>c.id===current)||null;
   const account={name:(profile&&profile.display_name)||me.username,email:me.email,
@@ -889,6 +1030,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
   async function loadChats(){const d=await api('/api/chats');setChats(d.chats);return d.chats;}
   async function loadFolders(){try{const d=await api('/api/folders');setFolders(d.folders||[]);}catch(e){}}
   async function loadSettings(){try{const d=await api('/api/settings');setProfile(d.profile);setUsage(d.usage);
+    if(d.profile&&d.profile.default_mode){setDefaultMode(d.profile.default_mode);try{localStorage.setItem('vicx-default-mode',d.profile.default_mode);}catch(e){}}
     document.body.classList.toggle('light',d.profile.theme==='white');
     try{localStorage.setItem('vicx-theme',d.profile.theme);}catch(e){}}catch(e){}}
   async function loadHub(){setHubLoading(true);try{const d=await api('/api/hub');setHubErr('');setHub(d);
@@ -897,17 +1039,21 @@ function Workspace({me,unlock,onLogout,refreshMe}){
     finally{setHubLoading(false);}}
   async function loadSuggestions(id){const seq=++suggestSeq.current;
     try{const d=await api(id?'/api/chats/'+id+'/suggestions':'/api/suggestions');
-      if(seq===suggestSeq.current&&d.suggestions&&d.suggestions.length)setSuggestions(d.suggestions);}catch(e){}}
+      if(seq===suggestSeq.current)setSuggestions(d.suggestions||[]);}catch(e){if(seq===suggestSeq.current)setSuggestions([]);}}
   async function loadActivity(id,reset){try{const after=reset?0:activityCursor.current;
       const d=await api('/api/chats/'+id+'/activity?after='+after);
-      if(d.latest_id)activityCursor.current=Math.max(activityCursor.current,d.latest_id);
+      if(id!==currentRef.current)return;
+      if(reset)activityCursor.current=d.latest_id||0;
+      else if(d.latest_id)activityCursor.current=Math.max(activityCursor.current,d.latest_id);
       if(reset||!after)setActivity(d.events||[]);
       else if(d.events&&d.events.length)setActivity(prev=>{const seen=new Set(prev.map(e=>e.id));
         return [...prev,...d.events.filter(e=>!seen.has(e.id))];});}catch(e){}}
-  async function loadJobs(chatId){try{const id=chatId!==undefined?chatId:current;
+  async function loadJobs(chatId){const seq=++jobsSeq.current;try{const id=chatId!==undefined?chatId:currentRef.current;
       const d=await api(id?'/api/jobs?chat_id='+id:'/api/jobs');
+      if(seq!==jobsSeq.current)return;
+      if(id&&id!==currentRef.current)return;
       setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);}catch(e){}}
-  async function openChat(id){const seq=++openSeq.current;setCurrent(id);setError('');
+  async function openChat(id){const seq=++openSeq.current;setCurrent(id);currentRef.current=id;activityCursor.current=0;setActivity([]);setSuggestions([]);setError('');
     if(window.innerWidth<768)setSidebar(false);
     const chat=chats.find(c=>c.id===id);if(chat&&chat.engine)setMode(modeOf(chat.engine));
     forceScrollRef.current=true;
@@ -918,7 +1064,13 @@ function Workspace({me,unlock,onLogout,refreshMe}){
   useEffect(()=>{try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');}catch(e){}
     loadSettings();loadFolders();loadHub();loadSuggestions(null);
     loadChats().then(list=>{if(list.length)openChat(list[0].id);}).catch(e=>setError(e.message));
-    loadJobs(null);},[]);
+  },[]);
+  useEffect(()=>{setUnlockLeft(unlock&&unlock.seconds_left>0?unlock.seconds_left:null);},[unlock&&unlock.seconds_left]);
+  useEffect(()=>{if(unlockLeft===null)return;if(unlockLeft<=0){refreshMe&&refreshMe();return;}
+    const t=setTimeout(()=>setUnlockLeft(v=>v===null?null:v-30),30000);return ()=>clearTimeout(t);},[unlockLeft]);
+  useEffect(()=>{if(!modal||modal.kind!=='hub')return;
+    if(!hub||!(hub.videos||[]).some(j=>!['done','failed'].includes(j.status)))return;
+    const t=setTimeout(loadHub,5000);return ()=>clearTimeout(t);},[modal,hub]);
   useEffect(()=>{const el=feedRef.current;if(!el)return;
     if(forceScrollRef.current||nearBottomRef.current){el.scrollTop=el.scrollHeight;forceScrollRef.current=false;}},[msgs,jobs,activity,busy]);
   useEffect(()=>{if(!jobs.some(j=>['queued_local','queued','running','running_cpu','queued_colab_gpu','interim_ready_gpu_pending','rendering_colab_gpu'].includes(j.status)))return;
@@ -926,15 +1078,16 @@ function Workspace({me,unlock,onLogout,refreshMe}){
       api('/api/chats/'+id+'/messages').then(d=>{if(id===current)setMsgs(d.messages);}).catch(()=>{});
       loadActivity(id);}},3500);
     return ()=>clearTimeout(t);},[jobs]);
-  async function newChat(folderId){try{const d=await post('/api/chats',{engine:engineOf(defaultMode),folder_id:folderId||null});
-      setMode(defaultMode);await loadChats();setMsgs([]);setActivity([]);setJobs([]);openChat(d.chat_id);}
-    catch(e){setError(e.message);}}
+  async function newChat(folderId){if(newChatBusy.current)return;newChatBusy.current=true;
+    try{const d=await post('/api/chats',{engine:engineOf(defaultMode),folder_id:folderId||null});
+      setMode(defaultMode);await loadChats();setMsgs([]);setActivity([]);setJobs([]);activityCursor.current=0;openChat(d.chat_id);}
+    catch(e){setError(e.message);}finally{newChatBusy.current=false;}}
   async function send(textArg){const text=(textArg!==undefined?textArg:draft).trim();
     if(!text||busy||busyRef.current)return;
-    busyRef.current=true;setBusy(true);setError('');setDraft('');
+    busyRef.current=true;setBusy(true);setError('');if(textArg===undefined)setDraft('');
     let id=current;
     try{
-      if(!id){const d=await post('/api/chats',{engine:engineOf(mode)});id=d.chat_id;setCurrent(id);loadChats();}
+      if(!id){const d=await post('/api/chats',{engine:engineOf(mode)});id=d.chat_id;setCurrent(id);currentRef.current=id;activityCursor.current=0;loadChats();}
       setMsgs(m=>[...m,{role:'user',text}]);forceScrollRef.current=true;
       const runId='run-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
       const poll=setInterval(()=>loadActivity(id),700);loadActivity(id);
@@ -944,27 +1097,31 @@ function Workspace({me,unlock,onLogout,refreshMe}){
         if(d.video_quota)setQuota(d.video_quota);
         if(d.created_set||(d.created_items&&d.created_items.length))loadHub();
       }finally{clearInterval(poll);}
-      const d2=await api('/api/chats/'+id+'/messages');setMsgs(d2.messages);
-      loadChats();loadJobs(id);loadActivity(id);loadSuggestions(id);loadSettings();
-    }catch(e){setError('The maker could not respond. '+(e.message||'')+' Send your prompt again to retry.');
-      if(id){api('/api/chats/'+id+'/messages').then(d=>setMsgs(d.messages)).catch(()=>{});loadJobs(id);}}
+      const d2=await api('/api/chats/'+id+'/messages');
+      if(id===currentRef.current){setMsgs(d2.messages);loadJobs(id);loadActivity(id);loadSuggestions(id);}
+      loadChats();loadSettings();
+    }catch(e){if(id===currentRef.current){setError('The maker could not respond. '+(e.message||'')+' Your prompt is back in the box — send it again to retry.');
+        setDraft(prev=>prev||text);}
+      if(id&&id===currentRef.current){api('/api/chats/'+id+'/messages').then(d=>{if(id===currentRef.current)setMsgs(d.messages);}).catch(()=>{});loadJobs(id);}}
     finally{busyRef.current=false;setBusy(false);}}
   async function saveSelection(setKey,castIds){setSelection({set_key:setKey,character_ids:castIds});
-    try{await post('/api/hub/select',{set_key:setKey,character_ids:castIds});}
-    catch(e){setError(e.message);loadHub();}}
+    try{await post('/api/hub/select',{set_key:setKey,character_ids:castIds});return true;}
+    catch(e){setError(e.message);loadHub();return false;}}
   const chatRow=(c)=><li key={c.id} className={'ws-chat'+(c.id===current?' on':'')}>
     <button aria-current={c.id===current?'true':undefined} className="ws-chat-title" onClick={()=>openChat(c.id)}>{c.title||'New chat'}</button>
-    <button className="iconbtn" aria-label={'Rename '+(c.title||'chat')} onClick={e=>{e.stopPropagation();setEdit(c.title||'');setModal({kind:'rename',id:c.id});}}><Icon name="edit" size={15}/></button>
-    <button className="iconbtn" aria-label={'Delete '+(c.title||'chat')} onClick={e=>{e.stopPropagation();setModal({kind:'delete',id:c.id});}}><Icon name="trash" size={15}/></button>
+    <span className="ws-row-actions">
+    <button className="iconbtn" aria-label={'Rename '+(c.title||'chat')} onClick={e=>{e.stopPropagation();setEdit(c.title||'');setModal({kind:'rename',id:c.id,folder_id:c.folder_id||null});}}><Icon name="edit" size={15}/></button>
+    <button className="iconbtn" aria-label={'Delete '+(c.title||'chat')} onClick={e=>{e.stopPropagation();setModal({kind:'delete',id:c.id});}}><Icon name="trash" size={15}/></button></span>
   </li>;
   const loose=chats.filter(c=>!c.folder_id);
   const visibleJobs=jobs.filter(j=>!dismissed.includes(j.id));
+  const onlyGreeting=msgs.length===1&&msgs[0].role==='assistant'&&/Hey! I'm the VicX AI/.test(msgs[0].text||'');
   const summary=activity.slice(-6).map(e=>e.title+(e.detail?(' — '+e.detail):''));
   const commands=activity.slice(-12).map(e=>({command:e.title,
-    status:e.status==='running'?'running':e.status==='failed'||e.status==='stopped'?'failed':'completed'}));
-  const remaining=quota?(quota.exempt?'Unlimited videos (owner)':quota.remaining+' of '+quota.limit+' videos left today'):'';
-  const unlockNote=unlock&&unlock.owner_bypass?'owner bypass':unlock&&unlock.seconds_left>0?
-    ('unlocked '+Math.floor(unlock.seconds_left/3600)+'h '+Math.floor(unlock.seconds_left%3600/60)+'m left'):'';
+    status:e.status==='running'?'running':['failed','stopped','error'].includes(e.status)?'failed':'completed'}));
+  const remaining=quota?(quota.exempt?'Unlimited videos (owner)':quota.remaining+' of '+quota.limit+' videos left in 24h'):'';
+  const unlockNote=unlock&&unlock.owner_bypass?'owner bypass':unlockLeft>0?
+    ('unlocked '+Math.floor(unlockLeft/3600)+'h '+Math.floor(unlockLeft%3600/60)+'m left'):'';
   return <div className="workspace">
     {sidebar&&<><button className="ws-scrim" tabIndex={-1} aria-label="Dismiss chat sidebar" onClick={()=>setSidebar(false)}/>
     <aside id="chat-sidebar" className="ws-side">
@@ -972,33 +1129,40 @@ function Workspace({me,unlock,onLogout,refreshMe}){
         <button className="iconbtn" aria-label="Close chat sidebar" aria-controls="chat-sidebar" aria-expanded="true"
           onClick={()=>{setSidebar(false);requestAnimationFrame(()=>{const el=document.getElementById('open-sidebar');el&&el.focus();});}}><Icon name="panel"/></button></div>
       <button className="primary ws-new" onClick={()=>newChat(null)}><Icon name="plus" size={19}/> New chat</button>
-      <p className="ws-hist">Chat history</p>
+      <nav className="ws-nav" aria-label="Workspace">
+        <button className="ws-navrow" onClick={()=>{setModal({kind:'hub'});loadHub();}}><Icon name="cube" size={18}/> Hub</button>
+        <a className="ws-navrow" href={DISCORD_URL} target="_blank" rel="noreferrer"><Icon name="chat" size={18}/> Join Discord</a>
+        {me.is_owner&&<button className="ws-navrow" onClick={()=>setModal({kind:'admin'})}><Icon name="settings" size={18}/> Admin</button>}
+      </nav>
+      <div className="ws-hist-row"><p className="ws-hist">Chat history</p>
+        <button className="ws-newfolder" onClick={async()=>{const name=prompt('Folder name');if(name===null)return;
+          try{await post('/api/folders',{name:name||'New folder'});loadFolders();}catch(e){setError(e.message);}}}>
+          <Icon name="plus" size={14}/> Create folder</button></div>
       <ul className="ws-chats">
         {folders.map(f=>{const fc=chats.filter(c=>c.folder_id===f.id);return <li key={'f'+f.id} className="ws-folder">
           <div className="ws-folder-head">
             <button className="ws-folder-name" aria-expanded={!f.collapsed}
-              onClick={async()=>{await post('/api/folders/'+f.id+'/collapse',{collapsed:!f.collapsed});loadFolders();}}>
-              {f.collapsed?'▸':'▾'} {f.name}</button>
+              onClick={async()=>{try{await post('/api/folders/'+f.id+'/collapse',{collapsed:!f.collapsed});loadFolders();}catch(e){setError(e.message);}}}>
+              <span className="ws-chev" aria-hidden="true">{f.collapsed?'▸':'▾'}</span>
+              <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{f.name}</span>
+              {fc.length>0&&<span className="ws-folder-count">{fc.length}</span>}</button>
+            <span className="ws-row-actions">
             <button className="iconbtn" aria-label={'New chat in '+f.name} onClick={()=>newChat(f.id)}><Icon name="plus" size={14}/></button>
             <button className="iconbtn" aria-label={'Rename folder '+f.name} onClick={()=>{setEdit(f.name);setModal({kind:'folder-rename',id:f.id});}}><Icon name="edit" size={14}/></button>
-            <button className="iconbtn" aria-label={'Delete folder '+f.name} onClick={()=>setModal({kind:'folder-delete',id:f.id,name:f.name})}><Icon name="trash" size={14}/></button>
+            <button className="iconbtn" aria-label={'Delete folder '+f.name} onClick={()=>setModal({kind:'folder-delete',id:f.id,name:f.name})}><Icon name="trash" size={14}/></button></span>
           </div>
-          {!f.collapsed&&<ul className="ws-folder-chats" style={{listStyle:'none',margin:0,padding:0}}>{fc.map(chatRow)}</ul>}
+          {!f.collapsed&&<ul className="ws-folder-chats" style={{margin:0}}>{fc.map(chatRow)}</ul>}
         </li>;})}
         {loose.map(chatRow)}
-        {chats.length===0&&<li className="muted" style={{padding:'8px',fontSize:14}}>No chats yet — start one above.</li>}
+        {chats.length===0&&<li className="muted" style={{padding:'10px',fontSize:13.5}}>No chats yet — start one above.</li>}
       </ul>
       <div className="ws-side-foot">
-        <button className="secondary" onClick={async()=>{const name=prompt('Folder name');if(name===null)return;
-          try{await post('/api/folders',{name:name||'New folder'});loadFolders();}catch(e){setError(e.message);}}}>
-          <Icon name="plus" size={18}/> Create folder</button>
-        <button className="secondary" onClick={()=>{setModal({kind:'hub'});loadHub();}}><Icon name="cube" size={18}/> Hub</button>
-        <a className="secondary" href={DISCORD_URL} target="_blank" rel="noreferrer"><Icon name="chat" size={18}/> Join Discord</a>
-        {me.is_owner&&<button className="secondary" onClick={()=>setModal({kind:'admin'})}><Icon name="settings" size={18}/> Admin</button>}
-        <div className="ws-profile"><span className="ws-avatar" style={profile&&profile.avatar_color&&profile.avatar_color!=='#0ea5e9'?{background:profile.avatar_color}:{}}>{(account.name[0]||'?').toUpperCase()}</span>
-          <div style={{minWidth:0}}><p className="ws-profile-name" style={{margin:0}}>{account.name}{account.tag&&<span className="tag">{account.tag}</span>}</p>
-          <p className="ws-profile-email" style={{margin:0}}>{account.email}</p></div></div>
-        <button className="secondary" onClick={()=>setModal({kind:'settings'})}><Icon name="settings" size={18}/> Settings</button>
+        <button className="ws-profile" aria-label="Settings" title="Settings"
+          onClick={()=>{loadSettings();setModal({kind:'settings'});}}>
+          <span className="ws-avatar" style={profile&&profile.avatar_color&&profile.avatar_color?{background:profile.avatar_color}:{}}>{(account.name[0]||'?').toUpperCase()}</span>
+          <span style={{minWidth:0}}><span className="ws-profile-name" style={{display:'block'}}>{account.name}{account.tag&&<span className="tag">{account.tag}</span>}</span>
+          <span className="ws-profile-email" style={{display:'block'}}>{account.email}</span></span>
+          <span className="gear"><Icon name="settings" size={18}/></span></button>
       </div>
     </aside></>}
     <main className="ws-main">
@@ -1013,7 +1177,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
       <div ref={feedRef} className="ws-feed" onScroll={e=>{const el=e.currentTarget;
           nearBottomRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<160;}}>
         <div className="ws-feed-in">
-          {msgs.length===0&&visibleJobs.length===0?<section className="ws-empty">
+          {(msgs.length===0||onlyGreeting)&&visibleJobs.length===0?<section className="ws-empty">
             <span className="ws-empty-ic"><Icon name="spark"/></span>
             <h2>What are we building?</h2>
             <p>Pick a mode and describe what you want to make.</p>
@@ -1062,8 +1226,8 @@ function Workspace({me,unlock,onLogout,refreshMe}){
         try{await post('/api/chats/'+modal.id+'/rename',{title:edit.trim()});loadChats();setModal(null);}
         catch(err){setError(err.message);}}}>
         <label className="field">Chat name<input autoFocus className="input" maxLength={70} required value={edit} onChange={e=>setEdit(e.target.value)}/></label>
-        {current===modal.id&&folders.length>0&&<label className="field">Move to folder
-          <select className="input" defaultValue="" onChange={async e=>{const v=e.target.value;
+        {folders.length>0&&<label className="field">Move to folder
+          <select className="input" defaultValue={modal.folder_id||""} onChange={async e=>{const v=e.target.value;
             try{await post('/api/chats/'+modal.id+'/move',{folder_id:v?Number(v):null});loadChats();}
             catch(err){setError(err.message);}}}>
             <option value="">Chat history (no folder)</option>
@@ -1075,7 +1239,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
         <button autoFocus className="secondary" onClick={()=>setModal(null)}>Cancel</button>
         <button className="secondary danger" onClick={async()=>{
           try{await post('/api/chats/'+modal.id+'/delete');
-            if(current===modal.id){setCurrent(null);setMsgs([]);setActivity([]);setJobs([]);setSuggestions([]);activityCursor.current=0;}
+            if(current===modal.id){setCurrent(null);currentRef.current=null;setMsgs([]);setActivity([]);setJobs([]);setSuggestions([]);activityCursor.current=0;}
             loadChats();setModal(null);}
           catch(e){setError(e.message);setModal(null);}}}>Delete chat</button>
       </div></Modal>}
@@ -1095,37 +1259,46 @@ function Workspace({me,unlock,onLogout,refreshMe}){
       </div></Modal>}
     {modal&&modal.kind==='settings'&&<SettingsModal profile={profile} usage={usage}
       defaultMode={defaultMode} setDefaultMode={setDefaultMode} close={()=>setModal(null)}
-      onSaved={(p,u)=>{setProfile(p);setUsage(u);document.body.classList.toggle('light',p.theme==='white');refreshMe&&refreshMe();}}
+      onSaved={(p,u)=>{setProfile(p);setUsage(u);document.body.classList.toggle('light',p.theme==='white');if(p.default_mode){setDefaultMode(p.default_mode);if(msgs.length===0||onlyGreeting)setMode(p.default_mode);}refreshMe&&refreshMe();}}
       onLogout={onLogout} isOwner={me.is_owner} onAdmin={()=>setModal({kind:'admin'})}/>}
     {modal&&modal.kind==='hub'&&<HubPanel hub={hub} loading={hubLoading} err={hubErr}
-      selection={selection} onSelect={saveSelection} onReload={loadHub} close={()=>setModal(null)}/>}
+      selection={selection} onSelect={saveSelection} onReload={loadHub} close={()=>setModal(null)}
+      onDismissJob={(job)=>{const next=[...new Set([...dismissed,job.id])];setDismissed(next);
+        try{localStorage.setItem('vicx-dismissed-jobs',JSON.stringify(next));}catch(e){}loadHub();}}/>}
     {modal&&modal.kind==='admin'&&me.is_owner&&<AdminPanel close={()=>setModal(null)}/>}
   </div>;}
 /* ===== Root ===== */
 function Root(){
   const [me,setMe]=useState(undefined),[unlock,setUnlock]=useState(null);
-  const [blocked,setBlocked]=useState(''),[bootErr,setBootErr]=useState('');
+  const [blocked,setBlocked]=useState(''),[bootErr,setBootErr]=useState(''),[unlockErr,setUnlockErr]=useState('');
+  const meRef=useRef(undefined);
   const [onboarding,setOnboarding]=useState(null);
   const pendingHash=useRef(null);
   async function refresh(){try{const d=await api('/api/me');setBootErr('');
+      meRef.current=d.user??null;
       setMe(d.user??null);setUnlock(d.unlock??null);setBlocked(d.blocked||'');
       return d;}
-    catch(e){setMe(null);setUnlock(null);setBootErr(e.message||'Could not reach the vicX server.');return null;}}
+    catch(e){if(!meRef.current){setMe(null);setUnlock(null);}
+      setBootErr(e.message||'Could not reach the vicX server.');return null;}}
   useEffect(()=>{const q=new URLSearchParams(location.search);
     const h=q.get('hash')||q.get('token');
     if(h){pendingHash.current=h;
       try{history.replaceState(null,'',location.pathname);}catch(e){}}
     refresh();},[]);
-  useEffect(()=>{if(me&&unlock&&!unlock.unlocked&&pendingHash.current){
+  useEffect(()=>{if(me&&unlock&&unlock.unlocked)pendingHash.current=null;
+    if(me&&unlock&&!unlock.unlocked&&pendingHash.current){
       const token=pendingHash.current;pendingHash.current=null;
-      post('/api/unlock/verify',{token}).then(()=>refresh()).catch(()=>{});}},[me,unlock]);
-  async function logout(){try{await post('/api/logout');}catch(e){}
+      post('/api/unlock/verify',{token}).then(()=>{setUnlockErr('');refresh();})
+        .catch(e=>setUnlockErr((e.message||'That key did not work')+' — get a fresh key below.'));}},[me,unlock]);
+  async function logout(){try{await post('/api/logout');}
+    catch(e){setBootErr('Logout failed — you are still signed in. Check your connection and try again.');return;}
+    pendingHash.current=null;meRef.current=null;setUnlockErr('');setBlocked('');
     document.body.classList.remove('light');setMe(null);setUnlock(null);setOnboarding(null);
     if(location.pathname.startsWith('/admin'))history.replaceState(null,'','/');}
   if(me===undefined)return <div className="landing"><main className="hero" style={{minHeight:'100dvh',justifyContent:'center'}}>
     <div aria-hidden="true" className="hero-glow"/><Brand/><p>Loading vicX…</p></main></div>;
   if(location.pathname==='/admin'||location.pathname==='/admin/'){
-    if(!me||!me.is_owner)return <><Landing begin={setOnboarding} blocked={blocked} bootErr={bootErr} onRetry={refresh}/>
+    if(!me||!me.is_owner)return <><Landing begin={setOnboarding} blocked={blocked||(me?'Admin is owner-only — sign in with the owner account.':'')} bootErr={bootErr} onRetry={refresh}/>
       {onboarding&&<Onboarding initial={onboarding} close={()=>setOnboarding(null)}
         finish={async()=>{setOnboarding(null);await refresh();}}/>}</>;
     return <div className="workspace"><main className="ws-main"><div className="ws-feed"><div className="ws-feed-in" style={{maxWidth:920}}>
@@ -1134,7 +1307,13 @@ function Root(){
   if(!me)return <><Landing begin={setOnboarding} blocked={blocked} bootErr={bootErr} onRetry={refresh}/>
     {onboarding&&<Onboarding initial={onboarding} close={()=>setOnboarding(null)}
       finish={async()=>{setOnboarding(null);await refresh();}}/>}</>;
-  if(unlock&&!unlock.unlocked)return <Locked unlock={unlock} onUnlocked={refresh} onLogout={logout}/>;
+  if(blocked&&me)return <div className="landing"><main className="hero" style={{minHeight:'100dvh',justifyContent:'center'}}>
+    <div aria-hidden="true" className="hero-glow"/><Brand/>
+    <p className="err" role="alert" style={{maxWidth:520,textAlign:'center'}}>{blocked}</p>
+    {bootErr&&<p className="err" role="alert">{bootErr}</p>}
+    <div style={{display:'flex',gap:10}}><button className="secondary" onClick={refresh}>Check again</button>
+    <button className="primary" onClick={logout}>Log out</button></div></main></div>;
+  if(unlock&&!unlock.unlocked)return <Locked unlock={unlock} onUnlocked={refresh} onLogout={logout} initialMsg={unlockErr}/>;
   return <Workspace me={me} unlock={unlock} onLogout={logout} refreshMe={refresh}/>;}
 ReactDOM.createRoot(document.getElementById('root')).render(<Root/>);
 </script></body>

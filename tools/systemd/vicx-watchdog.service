@@ -1,0 +1,37 @@
+[Unit]
+Description=VicX watchdog (backend + tunnel + VicGuard supervision)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/vicx-app
+# Egress proxy without credentials (verified working 2026-12-17,
+# incl. CONNECT to connect.ngrok-agent.com). No secrets in this unit:
+# ngrok/Kilo/OpenCloud keys stay in data/secrets.json (0600).
+# NOTE: processes spawned from agent/cron sessions are killed when the
+# session ends even with setsid/nohup (root cause of VicX + VicMod bot
+# deaths 2026-12-16/17). This unit is parented to PID 1.
+Environment=HOME=/home/hatch
+Environment=https_proxy=http://hatch-egress-proxy:3128
+Environment=http_proxy=http://hatch-egress-proxy:3128
+Environment=HTTPS_PROXY=http://hatch-egress-proxy:3128
+Environment=HTTP_PROXY=http://hatch-egress-proxy:3128
+Environment=no_proxy=localhost,127.0.0.1,::1
+Environment=NO_PROXY=localhost,127.0.0.1,::1
+Environment=PYTHONUNBUFFERED=1
+Environment=NODE_USE_ENV_PROXY=1
+# watchdog.sh: flock single-instance, health-checks backend/tunnel
+# every 20s, restarts them, ensures MiniBot (via systemd), VicGuard,
+# standby tunnel and the VicMod bot (via systemd). Logs to
+# data/watchdog.log itself.
+ExecStart=/bin/bash /home/hatch/workspace/vicx-app/tools/watchdog.sh
+Restart=always
+RestartSec=5
+# Children (backend/tunnel/VicGuard) must survive a watchdog restart;
+# flock + health checks prevent duplicates when it comes back.
+KillMode=process
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

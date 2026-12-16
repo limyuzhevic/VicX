@@ -110,5 +110,11 @@ assert "Mini-bot watchdog" in pub and "an.minibot" in pub
 # watchdog starts minibot
 wd = (ROOT / "tools/watchdog.sh").read_text()
 assert "ensure_minibot" in wd and "tools/minibot.py" in wd
+# live homepage needle must occur within http_ok's 64KB read window
+# (first exact "VicX" is ~666KB into the page -> permanent false alarm)
+mb_src = (ROOT / "tools/minibot.py").read_text()
+assert 'needle="vicx-version"' in mb_src
+assert pub.index("vicx-version") < 65536
+print("live needle inside read window OK")
 print("admin card + watchdog integration markers OK")
 print("ALL MINIBOT TESTS PASSED")
