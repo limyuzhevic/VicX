@@ -23,10 +23,10 @@ for col, typ in (("ip_hash", "TEXT"), ("claimed_at", "REAL")):
         c.execute(f"ALTER TABLE verification_outbox ADD COLUMN {col} {typ}")
 now = time.time()
 c.execute("BEGIN IMMEDIATE")
-c.execute("UPDATE verification_outbox SET status='expired' WHERE status IN ('pending_send','sending') AND expires_at<?", (now,))
+c.execute("UPDATE verification_outbox SET status='expired',code='' WHERE status IN ('pending_send','sending') AND expires_at<?", (now,))
 c.execute("UPDATE verification_outbox SET status='pending_send',claimed_at=NULL "
           "WHERE status='sending' AND claimed_at<?", (now - 600,))
-c.execute("""UPDATE verification_outbox SET status='superseded'
+c.execute("""UPDATE verification_outbox SET status='superseded',code=''
   WHERE status IN ('pending_send','sending') AND id NOT IN
     (SELECT MAX(id) FROM verification_outbox
       WHERE status IN ('pending_send','sending') GROUP BY lower(email))""")

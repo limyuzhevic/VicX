@@ -9,19 +9,26 @@
 # flags data/NEEDS_REDEPLOY.txt + logs it; it cannot auto-deploy.
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$APP/data"; mkdir -p "$DATA"
-# single instance
-if [ -f "$DATA/watchdog.pid" ] && kill -0 "$(cat "$DATA/watchdog.pid")" 2>/dev/null \
-   && [ "$(cat "$DATA/watchdog.pid")" != "$$" ]; then
-  echo "watchdog already running (pid $(cat "$DATA/watchdog.pid"))"; exit 0
+# single instance via flock (held for the life of this process)
+exec 9>"$DATA/watchdog.lock"
+if ! flock -n 9; then
+  echo "watchdog already running (flock held)"; exit 0
 fi
 echo $$ > "$DATA/watchdog.pid"
-log(){ echo "$(date -Is) $*" >> "$DATA/watchdog.log"; }
-backend_ok(){ curl -s -m 4 http://127.0.0.1:8765/api/health | grep -q '"ok": true'; }
+NGROK_HDR="ngrok-skip-browser-warning: true"
+log(){
+  echo "$(date -Is) $*" >> "$DATA/watchdog.log"
+  # log size cap / rotation (~512KB, keep one old file)
+  local sz; sz=$(stat -c %s "$DATA/watchdog.log" 2>/dev/null || echo 0)
+  if [ "$sz" -gt 524288 ]; then mv "$DATA/watchdog.log" "$DATA/watchdog.log.1"; fi
+}
+backend_ok(){ curl -s -m 4 -H "$NGROK_HDR" http://127.0.0.1:8765/api/health | grep -q '"ok": true'; }
 tunnel_ok(){
   local url; url=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
-  [ -n "$url" ] && curl -s -m 8 "$url/api/health" | grep -q '"ok": true'
+  [ -n "$url" ] && curl -s -m 8 -H "$NGROK_HDR" "$url/api/health" | grep -q '"ok": true'
 }
-live_ok(){ curl -s -m 8 "${VICX_LIVE_URL:-https://vicx-pi.vercel.app}/api/health" | grep -q '"ok": true'; }
+live_ok(){ curl -s -m 8 -H "$NGROK_HDR" "${VICX_LIVE_URL:-https://vicx-pi.vercel.app}/api/health" | grep -q '"ok": true'; }
+tunnel_running(){ pgrep -f "run_tunnel.sh|run_ngrok.sh|tunnelmole|vicx-ngrok.js" >/dev/null 2>&1; }
 ngrok_ready(){
   python3 -c "
 import json,pathlib,sys
@@ -38,15 +45,26 @@ start_tunnel(){
   fi
 }
 LAST_URL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
+BACKEND_FAILS=0; TUNNEL_FAILS=0; LAST_TUNNEL_START=0
 while true; do
-  if ! backend_ok; then
-    log "backend down, restarting"
-    pkill -f "python3 app.py" 2>/dev/null; sleep 1
-    (cd "$APP" && nohup tools/run_backend.sh >> "$DATA/server.log" 2>&1 &)
-    sleep 4
-    backend_ok && log "backend recovered" || log "backend still down"
+  if backend_ok; then BACKEND_FAILS=0; else
+    BACKEND_FAILS=$((BACKEND_FAILS+1))
+    log "backend check failed ($BACKEND_FAILS/2)"
+    if [ "$BACKEND_FAILS" -ge 2 ]; then
+      log "backend down, restarting"
+      pkill -f "python3 app.py" 2>/dev/null; sleep 1
+      (cd "$APP" && nohup tools/run_backend.sh >> "$DATA/server.log" 2>&1 &)
+      sleep 4
+      if backend_ok; then log "backend recovered"; BACKEND_FAILS=0; else log "backend still down"; fi
+    fi
   fi
+  if backend_ok && tunnel_ok; then TUNNEL_FAILS=0; fi
   if backend_ok && ! tunnel_ok; then
+    TUNNEL_FAILS=$((TUNNEL_FAILS+1))
+    if [ "$TUNNEL_FAILS" -lt 2 ]; then
+      log "tunnel check failed ($TUNNEL_FAILS/2), waiting"
+      sleep 20; continue
+    fi
     # give a fresh tunnel a grace period before killing it
     if [ -f "$DATA/tunnel-url.txt" ] && [ $(( $(date +%s) - $(stat -c %Y "$DATA/tunnel-url.txt") )) -gt 60 ]; then
       log "tunnel down, restarting"
@@ -55,7 +73,12 @@ while true; do
       start_tunnel; sleep 12
       tunnel_ok && log "tunnel recovered: $(cat $DATA/tunnel-url.txt)" || log "tunnel still down"
     elif [ ! -f "$DATA/tunnel-url.txt" ]; then
-      start_tunnel; sleep 12
+      # never spawn a duplicate tunnel: one may already be starting
+      if tunnel_running; then
+        log "tunnel process running but no url yet, waiting"
+      elif [ $(( $(date +%s) - LAST_TUNNEL_START )) -gt 90 ]; then
+        LAST_TUNNEL_START=$(date +%s); start_tunnel; sleep 12
+      fi
     fi
   fi
   # tunnel address change detection + live-site self-check

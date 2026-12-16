@@ -16,7 +16,7 @@ to this backend via a Cloudflare tunnel (see README 'Public hosting').
 All gates are enforced server-side; per-user limit 5 videos / rolling 24h
 (owner exempt).
 """
-import base64, hashlib, hmac, json, os, re, secrets, smtplib, sqlite3, subprocess
+import base64, hashlib, hmac, json, math, os, re, secrets, smtplib, sqlite3, subprocess, traceback
 import shutil, threading, time, urllib.request
 import features
 from email.message import EmailMessage
@@ -56,10 +56,27 @@ RULES = {
 }
 
 # ---------- storage ----------
+_MIGRATED = set(); _MIGRATE_LOCK = threading.Lock()
+RESERVED_USERNAMES = {"vic", "admin", "owner", "support", "vicx"}
+PENDING_TOKEN_TTL = 24 * 3600
+UNVERIFIED_TTL = 7 * 86400
+
 def db():
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "proofs").mkdir(exist_ok=True); (DATA / "jobs").mkdir(exist_ok=True)
-    c = sqlite3.connect(DATA / "vicx.db"); c.row_factory = sqlite3.Row
+    c = sqlite3.connect(DATA / "vicx.db", timeout=5); c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA busy_timeout=5000")
+    c.execute("PRAGMA synchronous=NORMAL")
+    key = str(DATA.resolve())
+    with _MIGRATE_LOCK:
+        if key in _MIGRATED:
+            return c
+        _migrate(c)
+        _MIGRATED.add(key)
+    return c
+
+def _migrate(c):
     c.executescript("""
     CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE,
       email TEXT UNIQUE COLLATE NOCASE, pw_hash TEXT, status TEXT, ip_hash TEXT,
@@ -169,7 +186,30 @@ def db():
         c.execute("ALTER TABLE render_jobs ADD COLUMN character_id INTEGER")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx "
               "ON users(google_sub) WHERE google_sub IS NOT NULL")
-    c.commit(); return c
+    # --- bug-hunt migrations ---
+    if "pending_token_expires" not in ucols:
+        c.execute("ALTER TABLE users ADD COLUMN pending_token_expires REAL")
+        c.execute("UPDATE users SET pending_token_expires=? "
+                  "WHERE pending_token_hash IS NOT NULL", (time.time() + PENDING_TOKEN_TTL,))
+    scols = [r[1] for r in c.execute("PRAGMA table_info(sessions)")]
+    if "revoked" not in scols:
+        c.execute("ALTER TABLE sessions ADD COLUMN revoked TEXT")
+    # quota ledger: survives chat deletion; failed/cancelled refunded
+    c.execute("""CREATE TABLE IF NOT EXISTS quota_ledger(id INTEGER PRIMARY KEY,
+      user_id INTEGER, job_id INTEGER UNIQUE, state TEXT DEFAULT 'counted',
+      created_at REAL)""")
+    c.execute("""INSERT OR IGNORE INTO quota_ledger(user_id,job_id,state,created_at)
+      SELECT user_id,id,CASE WHEN status IN ('failed','cancelled') THEN 'refunded'
+      ELSE 'counted' END,created_at FROM render_jobs""")
+    # one imported character per (user, roblox id): dedupe then unique index
+    c.execute("""DELETE FROM imported_characters WHERE id NOT IN
+      (SELECT MAX(id) FROM imported_characters GROUP BY user_id,roblox_user_id)""")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS imported_char_unique "
+              "ON imported_characters(user_id,roblox_user_id)")
+    # purge plaintext codes that are no longer sendable
+    c.execute("UPDATE verification_outbox SET code='' WHERE status IN "
+              "('sent','superseded','expired') AND code<>''")
+    c.commit()
 
 def salt():
     p = DATA / ".salt"
@@ -189,6 +229,90 @@ def pw_ok(pw, stored):
         return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(s), int(it)).hex(), d)
     except Exception: return False
 
+
+def sfield(d, key, default=""):
+    """String field or None when present-but-not-a-string (type guard)."""
+    v = d.get(key, default)
+    return v if isinstance(v, str) else None
+
+def ifield(d, key):
+    v = d.get(key)
+    if isinstance(v, bool): return None
+    if isinstance(v, int): return v
+    if isinstance(v, str) and re.fullmatch(r"-?\d+", v.strip()): return int(v)
+    return None
+
+def issue_pending_token(c, user_id):
+    token = secrets.token_urlsafe(32)
+    c.execute("UPDATE users SET pending_token_hash=?,pending_token_expires=? WHERE id=?",
+              (h(token), time.time() + PENDING_TOKEN_TTL, user_id)); c.commit()
+    return token
+
+def pending_user(c, token):
+    if not isinstance(token, str) or not token:
+        return None
+    usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(token),)).fetchone()
+    if not usr:
+        return None
+    exp = usr["pending_token_expires"] if "pending_token_expires" in usr.keys() else None
+    if exp and exp < time.time():
+        c.execute("UPDATE users SET pending_token_hash=NULL,pending_token_expires=NULL WHERE id=?",
+                  (usr["id"],)); c.commit()
+        return None
+    return usr
+
+def _delete_data_file(path):
+    try:
+        rp = Path(path).resolve()
+        if DATA.resolve() in rp.parents:
+            if rp.is_dir(): shutil.rmtree(rp, ignore_errors=True)
+            elif rp.exists(): rp.unlink()
+    except Exception:
+        pass
+
+def cleanup_expired_unverified(c):
+    """Unverified (never entered a code) accounts expire after 7 days,
+    freeing the email/username. Owner exempt."""
+    rows = c.execute("SELECT * FROM users WHERE status='unverified' AND is_owner=0 "
+                     "AND email_code_verified_at IS NULL AND created_at<?",
+                     (time.time() - UNVERIFIED_TTL,)).fetchall()
+    for usr in rows:
+        if usr["proof_path"]: _delete_data_file(usr["proof_path"])
+        for app in c.execute("SELECT proof_path FROM applications WHERE user_id=?", (usr["id"],)):
+            if app["proof_path"]: _delete_data_file(app["proof_path"])
+        for tbl in ("applications", "verification_outbox", "sessions"):
+            c.execute(f"DELETE FROM {tbl} WHERE user_id=?", (usr["id"],))
+        c.execute("DELETE FROM users WHERE id=?", (usr["id"],))
+    if rows: c.commit()
+    return len(rows)
+
+def purge_outbox_plaintext(c=None, user_id=None):
+    """Remove plaintext codes from outbox rows + jsonl once sent /
+    superseded / expired (hash on the user row remains)."""
+    own = c is None
+    c = c or db()
+    try:
+        c.execute("UPDATE verification_outbox SET code='' WHERE status IN "
+                  "('sent','superseded','expired') AND code<>''")
+        c.commit()
+        live = {r["id"] for r in c.execute(
+            "SELECT id FROM verification_outbox WHERE status IN ('pending_send','sending')")}
+        jf = DATA / "verification_outbox.jsonl"
+        if jf.exists():
+            out = []
+            for line in jf.read_text().splitlines():
+                try: e = json.loads(line)
+                except Exception: continue
+                if e.get("id") not in live:
+                    e.pop("code", None); e.pop("email_text", None)
+                    e["status"] = e.get("status") if e.get("status") in ("sent",) else "superseded"
+                out.append(json.dumps(e))
+            jf.write_text("\n".join(out) + ("\n" if out else ""))
+            os.chmod(jf, 0o600)
+    except Exception:
+        pass
+    finally:
+        if own: c.close()
 
 # ---------- verification: atlas personally emails the code ----------
 def email_configured():
@@ -221,7 +345,7 @@ def _guard_row(c, key, kind, now):
               (key, kind, now))
     return c.execute("SELECT * FROM verification_guard WHERE key=?", (key,)).fetchone()
 
-def code_attempt(c, email, ip_hash, now=None):
+def code_attempt(c, email, ip_hash, now=None, record_strike=True):
     """One code per signup, auto-sent once by the sender loop. Asking again
     during the 30-min cooldown = strike; CODE_LOCK_STRIKES strikes = 24h
     lock for that email (and IP at a higher threshold). Blocked asks never
@@ -238,22 +362,39 @@ def code_attempt(c, email, ip_hash, now=None):
                        "AND created_at>? ORDER BY created_at",(email,now-86400)).fetchall()
         if len(sent)>=CODE_MAX_PER_DAY:
             retry=int(sent[0]["created_at"]+86400-now)+1
-            c.execute("UPDATE verification_guard SET locked_until=MAX(COALESCE(locked_until,0),?),"
-                      "cooldown_until=MAX(COALESCE(cooldown_until,0),?),last_attempt_at=?,updated_at=? "
-                      "WHERE key=?",(now+retry,now+retry,now,now,keys[0][0]))
+            if record_strike:
+                c.execute("UPDATE verification_guard SET locked_until=MAX(COALESCE(locked_until,0),?),"
+                          "cooldown_until=MAX(COALESCE(cooldown_until,0),?),last_attempt_at=?,updated_at=? "
+                          "WHERE key=?",(now+retry,now+retry,now,now,keys[0][0]))
             c.commit(); return False,retry,"locked"
         blocked=None
         for key,kind in keys:
             r=rows[key]
             if r["locked_until"] and r["locked_until"]>now:
-                blocked=(key,kind,int(r["locked_until"]-now)+1,"locked"); break
+                if kind=="ip":  # soften legacy IP locks to a cooldown
+                    blocked=(key,kind,min(int(r["locked_until"]-now)+1,CODE_COOLDOWN_SEC),"cooldown")
+                else:
+                    blocked=(key,kind,int(r["locked_until"]-now)+1,"locked")
+                break
             if r["cooldown_until"] and r["cooldown_until"]>now:
                 blocked=(key,kind,int(r["cooldown_until"]-now)+1,"cooldown"); break
         if blocked:
             key,kind,retry,level=blocked
+            if not record_strike:
+                # unauthenticated duplicate signup etc: report the block
+                # but never add strikes (can't weaponize someone's lock)
+                c.commit(); return False,retry,level
             strikes=(rows[key]["strikes"] or 0)+1
-            need=CODE_LOCK_STRIKES if kind=="email" else CODE_LOCK_STRIKES+1
-            if level!="locked" and strikes>=need:
+            if kind=="ip":
+                # IP: cooldown only, never a 24h IP lock, and no strike
+                # mirroring onto the email key
+                retry=min(retry, CODE_COOLDOWN_SEC)
+                if level=="locked": level="cooldown"
+                c.execute("UPDATE verification_guard SET strikes=?,"
+                          "cooldown_until=MAX(COALESCE(cooldown_until,0),?),"
+                          "last_attempt_at=?,updated_at=? WHERE key=?",
+                          (strikes,now+retry,now,now,key))
+            elif level!="locked" and strikes>=CODE_LOCK_STRIKES:
                 retry=CODE_LOCK_SEC; level="locked"
                 c.execute("UPDATE verification_guard SET strikes=?,locked_until=?,"
                           "cooldown_until=?,last_attempt_at=?,updated_at=? WHERE key=?",
@@ -261,11 +402,6 @@ def code_attempt(c, email, ip_hash, now=None):
             else:
                 c.execute("UPDATE verification_guard SET strikes=?,last_attempt_at=?,"
                           "updated_at=? WHERE key=?",(strikes,now,now,key))
-            # mirror a strike on the email key too when IP blocked the ask
-            if kind=="ip":
-                ek=keys[0][0]; es=(rows[ek]["strikes"] or 0)+1
-                c.execute("UPDATE verification_guard SET strikes=?,last_attempt_at=?,"
-                          "updated_at=? WHERE key=?",(es,now,now,ek))
             c.commit(); return False,retry,level
         c.commit(); return True,0,"ok"
     except Exception:
@@ -299,35 +435,46 @@ def code_send_allowed(c, email, ip_hash, now=None):
 def queue_verification(user_id, username, email, code, ip_hash=None):
     """Queue code; if direct mail (Resend/SMTP) is configured in Admin
     settings it auto-sends instantly server-side, else atlas personally
-    sends via Muse Mail outbox. ONE pending code per account/email:
-    older pending/claimed entries are superseded in the same transaction."""
+    sends via Muse Mail outbox. ONE pending code per account/email.
+    Returns (outbox_id, delivered_instantly)."""
     c = db(); now = time.time()
     c.execute("BEGIN IMMEDIATE")
-    c.execute("UPDATE verification_outbox SET status='superseded' "
+    c.execute("UPDATE verification_outbox SET status='superseded',code='' "
               "WHERE status IN ('pending_send','sending') AND (user_id=? OR lower(email)=?)",
               (user_id, email.lower()))
     cur = c.execute("INSERT INTO verification_outbox(user_id,username,email,code,status,created_at,expires_at,ip_hash) VALUES(?,?,?,?,?,?,?,?)",
                     (user_id, username, email, code, "pending_send", now, now + CODE_TTL_SEC, ip_hash))
-    c.commit()
-    entry = {"id": cur.lastrowid, "user_id": user_id, "username": username, "email": email,
-             "code": code, "status": "pending_send", "created_at": now, "expires_at": now + CODE_TTL_SEC,
-             "from": "vicx@muse.ai",
-             "email_subject": "Your VicX verification code",
-             "email_text": f"Hi {username}, your VicX verification code is {code}. "
-                           "It expires in 30 minutes. Enter it on VicX, then upload your "
-                           "subscription-proof picture — the owner personally approves every account. — atlas"}
-    # direct auto-send (no approval card) when Resend/SMTP configured
+    c.commit(); outbox_id = cur.lastrowid
+    delivered = False
     if features.mail_configured():
-        ok, method = features.send_verification_email(email, username, code)
+        try:
+            ok, method = features.send_verification_email(email, username, code)
+        except Exception:
+            ok, method = False, "error"
         if ok:
-            c2 = db()
-            c2.execute("UPDATE verification_outbox SET status='sent',sent_at=? WHERE id=? AND status='pending_send'",
-                       (time.time(), cur.lastrowid)); c2.commit()
-            entry["status"] = "sent"; entry["method"] = method
-    with open(DATA / "verification_outbox.jsonl", "a") as f:
-        f.write(json.dumps(entry) + "\n")
-    os.chmod(DATA / "verification_outbox.jsonl", 0o600)
-    return cur.lastrowid
+            delivered = True
+            c.execute("UPDATE verification_outbox SET status='sent',sent_at=?,code='' "
+                      "WHERE id=? AND status='pending_send'", (time.time(), outbox_id))
+            c.commit()
+    entry = {"id": outbox_id, "user_id": user_id, "username": username, "email": email,
+             "status": "sent" if delivered else "pending_send",
+             "created_at": now, "expires_at": now + CODE_TTL_SEC,
+             "from": "vicx@muse.ai"}
+    if not delivered:
+        entry["code"] = code
+        entry["email_subject"] = "Your VicX verification code"
+        entry["email_text"] = (f"Hi {username}, your VicX verification code is {code}. "
+            "It expires in 30 minutes. Enter it on VicX, then upload your "
+            "subscription-proof picture — the owner personally approves every account. — atlas")
+    try:
+        with open(DATA / "verification_outbox.jsonl", "a") as f:
+            f.write(json.dumps(entry) + "\n")
+        os.chmod(DATA / "verification_outbox.jsonl", 0o600)
+    except Exception:
+        pass
+    purge_outbox_plaintext(c)
+    c.close()
+    return outbox_id, delivered
 
 def ensure_verification_code(c, usr, ip):
     """Make sure exactly one valid code is outstanding for this account.
@@ -344,11 +491,16 @@ def ensure_verification_code(c, usr, ip):
     code = f"{secrets.randbelow(900000)+100000:06d}"
     c.execute("UPDATE users SET code_hash=?,code_expires=? WHERE id=?",
               (h(code), time.time()+CODE_TTL_SEC, usr["id"])); c.commit()
-    outbox_id = queue_verification(usr["id"], usr["username"], usr["email"],
-                                   code, ip_hash=h(ip))
+    try:
+        outbox_id, delivered = queue_verification(usr["id"], usr["username"], usr["email"],
+                                       code, ip_hash=h(ip))
+    except Exception:
+        # don't strand the account with a code nobody can deliver
+        c.execute("UPDATE users SET code_hash=NULL,code_expires=NULL WHERE id=?", (usr["id"],))
+        c.commit(); raise
     code_mark_sent(c, usr["email"], h(ip))
     return {"sent": True, "existing": False, "blocked": False,
-            "outbox_id": outbox_id}
+            "delivered": delivered, "outbox_id": outbox_id}
 
 def google_code_required(usr, sub):
     """Google users still verify an email code once: new Google account or
@@ -375,20 +527,23 @@ def seed_owner():
     pw = os.environ.get("VICX_SEED_OWNER_PASSWORD")
     if not pw: return
     c = db()
-    row = c.execute("SELECT id FROM users WHERE username='vic'").fetchone()
+    row = c.execute("SELECT id,is_owner FROM users WHERE username='vic'").fetchone()
+    if row and not row["is_owner"]:
+        c.close(); return  # pre-existing non-owner 'vic' is never promoted
     if row:
         c.execute("UPDATE users SET status='approved',is_owner=1,priority=1,banned=0,timeout_until=NULL WHERE id=?", (row["id"],))
     else:
         c.execute("""INSERT INTO users(username,email,pw_hash,status,ip_hash,created_at,approved_at,is_owner,priority)
                      VALUES('vic','vic@vicx.local',?,'approved',?,?,?,1,1)""",
                   (pw_hash(pw), h("owner"), time.time(), time.time()))
-    c.commit()
+    c.commit(); c.close()
 
 def admin_log(action, target=None, detail=""):
     c = db()
     c.execute("INSERT INTO admin_actions(action,target_user_id,target_username,detail,created_at) VALUES(?,?,?,?,?)",
               (action, target["id"] if target else None,
                target["username"] if target else None, str(detail)[:300], time.time())); c.commit()
+    c.close()
 
 # ---------- AI activity (thinking / thought / commands, persisted) ----------
 def log_activity(chat_id, user_id, run_id, kind, title, detail="", status="done", job_id=None):
@@ -399,11 +554,11 @@ def log_activity(chat_id, user_id, run_id, kind, title, detail="", status="done"
         cur = c.execute("INSERT INTO ai_activity(chat_id,user_id,run_id,job_id,kind,status,title,detail,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                         (chat_id, user_id, run_id, job_id, kind, status,
                          str(title)[:200], detail, time.time())); c.commit()
-        return cur.lastrowid
+        rid = cur.lastrowid; c.close(); return rid
     except Exception:
         return None
 
-def plan_summary(text, reply, action, wants_video):
+def plan_summary(text, reply, action, want):
     """Honest visible plan when the model exposes no reasoning."""
     low = (text or "").lower()
     if action:
@@ -515,6 +670,7 @@ def probe_video(path):
 
 # ---------- render worker (one at a time, priority queue) ----------
 job_lock = threading.Lock()
+_run_lock = threading.Lock()
 import heapq
 _job_heap = []; _job_cond = threading.Condition(); _worker_started = False
 def enqueue_job(job_id, priority=0):
@@ -531,16 +687,40 @@ def _job_worker():
             while not _job_heap: _job_cond.wait()
             _, _, job_id = heapq.heappop(_job_heap)
         try: run_job(job_id)
-        except Exception: pass
+        except Exception as e:
+            try:
+                c = db()
+                c.execute("UPDATE render_jobs SET status='failed',stage=?,updated_at=? "
+                          "WHERE id=? AND status NOT IN ('done','cancelled')",
+                          (f"error: {type(e).__name__}: {e}"[:300], time.time(), job_id))
+                c.execute("UPDATE quota_ledger SET state='refunded' WHERE job_id=?", (job_id,))
+                c.commit(); c.close()
+            except Exception:
+                pass
 def queue_order():
     with _job_cond: return [j for _, _, j in sorted(_job_heap)]
+def recover_jobs():
+    """On startup re-enqueue jobs stranded by a restart (queued/running
+    without a notebook, plus Colab-waiting jobs whose waiter died)."""
+    c = db()
+    rows = c.execute(
+        "SELECT j.id,u.is_owner,u.priority FROM render_jobs j JOIN users u ON u.id=j.user_id "
+        "WHERE j.status IN ('queued_local','queued','running','running_cpu',"
+        "'queued_colab_gpu','rendering_colab_gpu') ORDER BY j.created_at").fetchall()
+    c.close()
+    for r in rows:
+        enqueue_job(r["id"], priority=2 if r["is_owner"] else 1 if r["priority"] else 0)
+    return len(rows)
 def run_job(job_id):
     with job_lock:
         c = db(); job = c.execute("SELECT * FROM render_jobs WHERE id=?", (job_id,)).fetchone()
-        if not job: return
+        if not job or job["status"] in ("done", "failed", "cancelled"): return
         def upd(status, stage, log="", out=None):
             c.execute("UPDATE render_jobs SET status=?,stage=?,log=log||?,output_path=COALESCE(?,output_path),updated_at=? WHERE id=?",
-                      (status, stage, log, out, time.time(), job_id)); c.commit()
+                      (status, stage, log, out, time.time(), job_id))
+            if status in ("failed", "cancelled"):
+                c.execute("UPDATE quota_ledger SET state='refunded' WHERE job_id=?", (job_id,))
+            c.commit()
             log_activity(job["chat_id"], job["user_id"], f"job-{job_id}", "command",
                 f"job #{job_id} → {status}", stage,
                 "error" if status == "failed" else "running" if status not in ("done",) else "done",
@@ -580,7 +760,8 @@ def run_job(job_id):
                 "GPU full / long queue → CPU-cores fallback", "running", job_id=job_id)
             wait = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
             c.execute("""UPDATE render_jobs SET backend='colab_gpu', colab_notebook_path=?,
-                         colab_status='queued', colab_queued_at=?,
+                         colab_status='queued',
+                         colab_queued_at=COALESCE(colab_queued_at,?),
                          backend_message='Queued for Colab GPU' WHERE id=?""",
                       (str(nb), time.time(), job_id)); c.commit()
             upd("queued_colab_gpu",
@@ -692,7 +873,9 @@ def run_job(job_id):
                 c.execute("UPDATE render_jobs SET video_path=? WHERE id=?",(str(video),job_id)); c.commit()
             (jdir / "log.txt").write_text(log + log2)
             if backend_pref != "colab":
-                c.execute("UPDATE render_jobs SET backend=COALESCE(backend,'cpu_fallback') WHERE id=?", (job_id,)); c.commit()
+                c.execute("UPDATE render_jobs SET backend=CASE WHEN backend='colab_gpu' "
+                          "THEN 'cpu_fallback' ELSE COALESCE(backend,'cpu_fallback') END, "
+                          "backend_message='CPU preview render' WHERE id=? AND status<>'done'", (job_id,)); c.commit()
             upd("done" if ok else "failed", stage, log2, str(video) if video else str(jdir / "script.txt"))
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                 (job["chat_id"], "assistant",
@@ -757,7 +940,8 @@ def analytics(c):
         "pending_verification_emails": n(
             "SELECT COUNT(*) n FROM verification_outbox WHERE status='pending_send'"),
     }
-    queue_statuses = ("queued_colab_gpu", "rendering_colab_gpu", "queued", "running")
+    queue_statuses = ("queued_colab_gpu", "rendering_colab_gpu", "queued", "running",
+                      "running_cpu", "queued_local")
     videos = {
         "today": n("SELECT COUNT(*) n FROM render_jobs WHERE created_at>=?", (today0,)),
         "total": n("SELECT COUNT(*) n FROM render_jobs"),
@@ -831,20 +1015,63 @@ def analytics(c):
             "top_users": top_users, "last_14_days": days, "system": system}
 
 # ---------- daily video limit (server-side, rolling 24h) ----------
+def _quota_rows(c, user_id, now=None):
+    """Counted reservations in rolling 24h: ledger rows (survive chat
+    deletion) whose job is not failed/cancelled, plus legacy jobs with
+    no ledger row. Failed/cancelled never burn a slot."""
+    now = now or time.time()
+    rows = c.execute(
+        "SELECT created_at FROM quota_ledger WHERE user_id=? AND created_at>? "
+        "AND state='counted' AND job_id NOT IN "
+        "(SELECT id FROM render_jobs WHERE status IN ('failed','cancelled')) "
+        "UNION ALL "
+        "SELECT created_at FROM render_jobs WHERE user_id=? AND created_at>? "
+        "AND status NOT IN ('failed','cancelled') AND id NOT IN "
+        "(SELECT job_id FROM quota_ledger WHERE job_id IS NOT NULL) "
+        "ORDER BY created_at", (user_id, now - 86400, user_id, now - 86400)).fetchall()
+    return rows
+
 def video_quota(c, usr):
-    """5 videos per rolling 24h for normal+priority users; owner exempt.
-    Returns dict for API/UI. reset_at = when the oldest counted job ages out."""
+    """5 videos per rolling 24h for normal+priority users; owner exempt."""
     now = time.time()
     if usr["is_owner"]:
         return {"limit": None, "used": 0, "remaining": None, "exempt": True,
                 "window": "rolling_24h", "reset_at": None}
-    rows = c.execute("SELECT created_at FROM render_jobs WHERE user_id=? AND created_at>? "
-                     "ORDER BY created_at", (usr["id"], now - 86400)).fetchall()
+    rows = _quota_rows(c, usr["id"], now)
     used = len(rows)
     reset_at = (rows[0]["created_at"] + 86400) if used >= DAILY_VIDEO_LIMIT and rows else None
     return {"limit": DAILY_VIDEO_LIMIT, "used": used,
             "remaining": max(0, DAILY_VIDEO_LIMIT - used), "exempt": False,
             "window": "rolling_24h", "reset_at": reset_at}
+
+def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
+                      character=None):
+    """Atomically reserve quota + insert job (queued_local until the
+    worker has built the notebook). Returns job_id or None if quota out."""
+    now = time.time()
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        if not usr["is_owner"] and len(_quota_rows(c, usr["id"], now)) >= DAILY_VIDEO_LIMIT:
+            c.rollback(); return None
+        # monotonic id: sqlite reuses rowids after chat deletion, which
+        # would collide with the surviving quota ledger
+        next_id = c.execute(
+            "SELECT MAX(COALESCE((SELECT MAX(id) FROM render_jobs),0),"
+            "COALESCE((SELECT MAX(job_id) FROM quota_ledger),0))+1 AS n").fetchone()["n"]
+        cur = c.execute(
+            "INSERT INTO render_jobs(id,user_id,chat_id,engine,rule,prompt,status,stage,"
+            "backend,backend_message,log,character_id,character_name,character_json,"
+            "created_at,updated_at) VALUES(?,?,?,?,?,?,'queued_local',"
+            "'Queued — waiting for the render worker','colab_gpu',"
+            "'Queued for Colab GPU','',?,?,?,?,?)",
+            (next_id, usr["id"], chat_id, engine, rule, prompt, character_id,
+             character["name"] if character else None,
+             json.dumps(character) if character else None, now, now))
+        c.execute("INSERT INTO quota_ledger(user_id,job_id,state,created_at) "
+                  "VALUES(?,?,'counted',?)", (usr["id"], cur.lastrowid, now))
+        c.commit(); return cur.lastrowid
+    except Exception:
+        c.rollback(); raise
 
 def job_public(row):
     """Job dict safe for clients: no server paths, no log, no character JSON."""
@@ -857,28 +1084,100 @@ def job_public(row):
 
 # ---------- http ----------
 RATE = {}
+LOGIN_FAILS = {}
+def login_locked(ident):
+    now = time.time(); k = (ident or "").strip().lower()
+    LOGIN_FAILS[k] = [t for t in LOGIN_FAILS.get(k, []) if now - t < 900]
+    return len(LOGIN_FAILS[k]) >= 10
+def login_failed(ident):
+    k = (ident or "").strip().lower()
+    LOGIN_FAILS.setdefault(k, []).append(time.time())
+def login_succeeded(ident):
+    LOGIN_FAILS.pop((ident or "").strip().lower(), None)
+
 def rate_ok(ip, bucket, limit=20, window=600):
     now = time.time(); k = (ip, bucket)
     RATE[k] = [t for t in RATE.get(k, []) if now - t < window]
     if len(RATE[k]) >= limit: return False
     RATE[k].append(now); return True
 
+def wants_video(text, history=None):
+    """True only for a clear render request. Negations and revision/idea
+    requests never queue; plain yes/go-ahead counts only with a script
+    already in the chat."""
+    t = " " + re.sub(r"\s+", " ", (text or "").lower().strip()) + " "
+    if re.search(r"\b(don't|do not|dont|not yet|no video|never mind|nevermind|"
+                 r"wait|stop|cancel|hold on)\b[^.]{0,40}\b(make|render|create|generate|video|yet)?\b", t) \
+            and not re.search(r"\bbut\b.*\b(make the video|render it)\b", t):
+        # 'don't make yet', 'wait', 'not yet' etc. (but allow 'don't change it, make the video' handled below)
+        if not re.search(r"\b(make the video|render it|render please)\b", t):
+            return False
+        if re.search(r"\b(don't|do not|not yet|no video)\b[^.]{0,25}\b(make|render|video)\b", t):
+            return False
+    # revision / ideas / script-edit requests are not render requests
+    if re.search(r"\bideas?\b", t):
+        if not re.search(r"\b(make the video|render it)\b", t):
+            return False
+    if re.search(r"\b(make it|create|write|rewrite|edit|change|shorten)\b[^.]{0,30}"
+                 r"\b(funnier|shorter|longer|better|script|ending|title)\b", t) \
+            and not re.search(r"\b(make the video|render it|render please)\b", t):
+        return False
+    if re.search(r"\bmake it\b", t) and not re.search(r"\bmake it (now|please)\b", t):
+        return False  # 'make it funnier/shorter/...'
+    # clear render requests
+    if re.search(r"\b(make|create|render|generate|start)\b[^.]{0,40}\b(video|it|this)\b", t) \
+            or re.search(r"\b(make the video|render it|render please|render now|"
+                         r"make video|go render)\b", t):
+        return True
+    # plain yes / go ahead only when a script is already on the table
+    if re.fullmatch(r"\s*(yes|yeah|yep|ok|okay|sure|go ahead|do it|please|"
+                    r"yes please|go|render)[!. ]*", t):
+        hist = history or []
+        return last_ai_script(hist) is not None or any(
+            "script" in str(m.get("text") or "").lower()
+            for m in hist if m.get("role") == "assistant")
+    if re.search(r"\bgo ahead\b", t) and not re.search(r"\b(idea|script|write|give)\b", t):
+        return last_ai_script(history or []) is not None
+    return False
+
 def last_ai_script(history, reply=""):
-    """Find the most recent full script the AI showed (for direct
-    'make the video' without an action block). Returns (title, script)|None.
-    Idea lists (numbered 1/2/3) are not scripts."""
-    for cand in [reply] + [m["text"] for m in reversed(history)
-                           if m.get("role") == "assistant"]:
+    """Most recent full script the AI showed. Idea lists and explanations
+    are not scripts; a fresh ideas list means no older script fallback.
+    Trailing question/CTA lines are stripped."""
+    cands = [reply] + [m["text"] for m in reversed(history or [])
+                       if m.get("role") == "assistant"]
+    for cand in cands:
         t = (cand or "").strip()
-        if not t or re.search(r"(?m)^\s*1[.)]\s", t) and re.search(r"(?m)^\s*2[.)]\s", t):
+        if not t:
+            continue
+        if re.search(r"(?m)^\s*1[.)]\s", t) and re.search(r"(?m)^\s*2[.)]\s", t):
+            return None  # newest thing is ideas — don't use an older topic
+        low = t.lower()
+        if low.startswith(("here's why", "here is why", "this works because",
+                           "explanation", "the reason")):
             continue
         m = re.search(r"[Ss]cript(?: ready)?:\s*(.+)", t, re.S)
-        body = (m.group(1) if m else t).strip()
-        body = re.sub(r"\s*Say \"make the video\".*$", "", body, flags=re.S).strip()
-        # script-like: starts In this town / several sentences, enough words
-        sents = [s for s in re.findall(r"[^.!?]+[.!?]", body) if len(s.split()) >= 3]
+        if m:
+            body = m.group(1).strip()
+        elif "in this town" in low:
+            body = t[t.lower().index("in this town"):]
+        elif re.search(r"(?m)^[A-Z][A-Za-z ]{1,20}:\s", t) and len(t.split()) >= 25:
+            body = t  # dialogue-structured script
+        else:
+            continue  # explanation/chat, not a script
+        # strip trailing question / CTA lines
+        lines = [ln.strip() for ln in re.split(r"\n+", body) if ln.strip()]
+        while lines and (lines[-1].endswith("?")
+                         or re.search(r"(say|want|ready|shall|should i|make the video|"
+                                      r"changes?)\b", lines[-1], re.I)
+                         and len(lines[-1].split()) <= 14):
+            lines.pop()
+        body = " ".join(lines)
+        body = re.sub(r"\s*(Say|Want changes|Ready to render|Shall I|Should I)"
+                      r"[^.!?]*[.!?]?\s*$", "", body, flags=re.I).strip()
+        sents = [x for x in re.findall(r"[^.!?]+[.!?]", body) if len(x.split()) >= 3]
         if len(body.split()) >= 18 and len(sents) >= 3:
-            title_m = re.search(r"[“\"]([^”\"]{3,60})[”\"]", t)
+            title_m = re.search(r"[\u201c\"]([^\u201d\"]{3,60})[\u201d\"]", t)
             title = title_m.group(1) if title_m else body.split(".")[0][:60]
             return title.strip(), re.sub(r"\s+", " ", body)[:2000]
     return None
@@ -951,8 +1250,20 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def client_ip(self):
         if TRUST_PROXY:
+            import ipaddress
+            def _ok(v):
+                try: ipaddress.ip_address(v); return v
+                except Exception: return None
+            vercel = self.headers.get("X-Vercel-Forwarded-For", "")
+            if vercel:
+                ip = _ok(vercel.split(",")[0].strip())
+                if ip: return ip
             xff = self.headers.get("X-Forwarded-For", "")
-            if xff: return xff.split(",")[0].strip()
+            if xff:
+                # last entry is appended by the nearest trusted proxy;
+                # earlier entries are client-spoofable
+                ip = _ok(xff.split(",")[-1].strip())
+                if ip: return ip
         return self.client_address[0]
     def cors_origin(self):
         o = (self.headers.get("Origin") or "").rstrip("/")
@@ -975,6 +1286,7 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Max-Age", "86400")
         self.send_header("Content-Length", "0"); self.end_headers()
     def send_json(self, obj, code=200, cookie=None):
+        self._sent = True
         b = json.dumps(obj).encode()
         self.send_response(code); self.send_header("Content-Type", "application/json")
         self.extra_headers()
@@ -982,19 +1294,35 @@ class H(BaseHTTPRequestHandler):
         if cookie: self.send_header("Set-Cookie", cookie)
         self.end_headers(); self.wfile.write(b)
     def body(self):
-        n = int(self.headers.get("Content-Length", 0))
+        raw = self.headers.get("Content-Length")
+        if raw is None:
+            return {}
+        try: n = int(raw)
+        except Exception: raise ValueError("bad content-length")
+        if n < 0: raise ValueError("bad content-length")
         if n > MAX_BODY: raise ValueError("body too large")
-        return json.loads(self.rfile.read(n) or b"{}") if n else {}
-    def session(self):
+        if not n: return {}
+        d = json.loads(self.rfile.read(n) or b"{}")
+        if not isinstance(d, dict): raise ValueError("body must be an object")
+        return d
+    def raw_session(self):
         ck = SimpleCookie(self.headers.get("Cookie", ""))
         if "vicx_session" not in ck: return None
         c = db()
-        return c.execute("SELECT * FROM sessions WHERE token_hash=? AND expires>?",
-                         (h(ck["vicx_session"].value), time.time())).fetchone()
+        row = c.execute("SELECT * FROM sessions WHERE token_hash=? AND expires>?",
+                        (h(ck["vicx_session"].value), time.time())).fetchone()
+        c.close(); return row
+    def session(self):
+        s = self.raw_session()
+        if s and "revoked" in s.keys() and s["revoked"]:
+            return None
+        return s
     def user(self):
         s = self.session()
         if not s or not s["user_id"]: return None
-        return db().execute("SELECT * FROM users WHERE id=?", (s["user_id"],)).fetchone()
+        c = db()
+        usr = c.execute("SELECT * FROM users WHERE id=?", (s["user_id"],)).fetchone()
+        c.close(); return usr
     def is_admin(self):
         # Server-sided admin: ONLY the logged-in owner account session.
         # No admin password, no client flag — checked on every request.
@@ -1025,7 +1353,7 @@ class H(BaseHTTPRequestHandler):
         return True
     def new_session(self, user_id=None, admin=0):
         tok = secrets.token_urlsafe(32); c = db()
-        c.execute("INSERT INTO sessions VALUES(?,?,?,?)", (h(tok), user_id, admin, time.time() + 7*86400)); c.commit()
+        c.execute("INSERT INTO sessions(token_hash,user_id,is_admin,expires) VALUES(?,?,?,?)", (h(tok), user_id, admin, time.time() + 7*86400)); c.commit(); c.close()
         ss = "None" if COOKIE_SAMESITE == "none" else "Lax"
         sec = "; Secure" if COOKIE_SECURE else ""
         return f"vicx_session={tok}; HttpOnly; SameSite={ss}{sec}; Path=/; Max-Age={7*86400}"
@@ -1034,6 +1362,14 @@ class H(BaseHTTPRequestHandler):
         return self.send_json({"error": "method not allowed"}, 405)
     do_PUT = do_DELETE = do_PATCH = _method_not_allowed
     def do_GET(self):
+        try: self._do_GET()
+        except (BrokenPipeError, ConnectionResetError): pass
+        except Exception:
+            traceback.print_exc()
+            if not getattr(self, '_sent', False):
+                try: self.send_json({'error': 'server error — try again'}, 500)
+                except Exception: pass
+    def _do_GET(self):
         u = urlparse(self.path); p = u.path
         if p.startswith("/api/admin/") and self.require_admin(): return
         if p == "/config.js":
@@ -1042,7 +1378,7 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "text/javascript")
             self.extra_headers()
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
-        if p in ("/", "/admin"):
+        if p in ("/", "/admin", "/admin/"):
             b = (PUBLIC / "index.html").read_bytes()
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
             self.extra_headers()
@@ -1081,10 +1417,24 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"configured": bool(cid), "client_id": cid})
         if p == "/api/me":
             usr = self.user()
+            if not usr:
+                raw = self.raw_session()
+                if raw and "revoked" in raw.keys() and raw["revoked"]:
+                    msg = ("This account is banned by the owner."
+                           if raw["revoked"] == "banned" else
+                           "Your application was rejected by the owner.")
+                    ss = "None" if COOKIE_SAMESITE == "none" else "Lax"
+                    sec = "; Secure" if COOKIE_SECURE else ""
+                    return self.send_json({"user": None, "admin": False, "unlock": None,
+                        "blocked": msg, "status": raw["revoked"]},
+                        cookie=f"vicx_session=; HttpOnly; SameSite={ss}{sec}; Path=/; Max-Age=0")
+            blocked = user_blocked(usr) if usr else None
             return self.send_json({"user": profile_of(usr), "admin": self.is_admin(),
                 "unlock": features.unlock_state(usr, is_admin=self.is_admin()) if usr else None,
                 "is_owner": bool(usr["is_owner"]) if usr else False,
                 "priority": bool(usr["priority"]) if usr else False,
+                "blocked": blocked,
+                "status": usr["status"] if usr else None,
                 "video_quota": video_quota(c, usr) if usr else None})
         if p == "/api/unlock/status":
             usr = self.user()
@@ -1097,7 +1447,11 @@ class H(BaseHTTPRequestHandler):
             rows = c.execute("SELECT id,roblox_user_id,username,display_name,thumbnail,set_json,items_downloaded,items_pending,import_note,created_at FROM imported_characters WHERE user_id=? ORDER BY id DESC", (usr["id"],)).fetchall()
             chars = []
             for r in rows:
-                d = dict(r); d["set"] = json.loads(d.pop("set_json")); chars.append(d)
+                d = dict(r)
+                try: d["set"] = json.loads(d.pop("set_json") or "{}")
+                except Exception: d["set"] = {}
+                if not isinstance(d["set"], dict): d["set"] = {}
+                chars.append(d)
             return self.send_json({"characters": chars})
         if p == "/api/admin/users":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
@@ -1120,11 +1474,17 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/folders":
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
+            if user_blocked(usr) or (not usr["is_owner"] and usr["status"] != "approved"):
+                return self.send_json({"error": user_blocked(usr) or "account not approved",
+                                       "blocked": True}, 403)
             rows = c.execute("SELECT * FROM folders WHERE user_id=? ORDER BY created_at", (usr["id"],)).fetchall()
             return self.send_json({"folders": [dict(r) for r in rows]})
         if p == "/api/settings":
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
+            if user_blocked(usr) or (not usr["is_owner"] and usr["status"] != "approved"):
+                return self.send_json({"error": user_blocked(usr) or "account not approved",
+                                       "blocked": True}, 403)
             return self.send_json({"profile": profile_of(usr), "usage": usage_of(c, usr),
                 "unlock": features.unlock_state(usr, is_admin=self.is_admin())})
         if p == "/api/chats":
@@ -1150,10 +1510,16 @@ class H(BaseHTTPRequestHandler):
             chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (m.group(1), usr["id"])).fetchone()
             if not chat: return self.send_json({"error": "no such chat"}, 404)
             q = parse_qs(u.query)
-            after = int(q.get("after", ["0"])[0] or 0)
+            try: after = int(q.get("after", ["0"])[0] or 0)
+            except Exception: return self.send_json({"error": "after must be a number"}, 400)
+            if after < 0: return self.send_json({"error": "after must be a number"}, 400)
             rows = c.execute("SELECT id,run_id,job_id,kind,status,title,detail,created_at FROM ai_activity WHERE chat_id=? AND id>? ORDER BY id DESC LIMIT 200",
                              (chat["id"], after)).fetchall()
             events = [dict(r) for r in rows][::-1]
+            _now = time.time()
+            for e in events:  # stale running with no finish = stopped
+                if e["status"] == "running" and _now - (e["created_at"] or _now) > 180:
+                    e["status"] = "stopped"
             return self.send_json({"events": events,
                                    "latest_id": events[-1]["id"] if events else after})
         if p == "/api/suggestions" or re.match(r"/api/chats/\d+/suggestions", p):
@@ -1172,16 +1538,35 @@ class H(BaseHTTPRequestHandler):
                     "ORDER BY id DESC LIMIT 12", (chat["id"],)).fetchall()][::-1]
             # AI chips are a nicety: over the hourly budget, serve defaults
             # instead of erroring, so the Try row never breaks the chat.
+            quota = video_quota(c, usr)
+            active_job = False
+            m2 = re.match(r"/api/chats/(\d+)/suggestions", p)
+            if m2:
+                active_job = bool(c.execute(
+                    "SELECT 1 FROM render_jobs WHERE chat_id=? AND status IN "
+                    "('queued_local','queued','running','running_cpu',"
+                    "'queued_colab_gpu','rendering_colab_gpu')", (m2.group(1),)).fetchone())
+            can_render = bool(quota["exempt"] or (quota["remaining"] or 0) > 0) and not active_job
             if rate_ok(f"u{usr['id']}", "suggest", 120, 3600):
-                suggestions, source = features.kilo_suggestions(history, engine=engine)
+                suggestions, source = features.kilo_suggestions(history, engine=engine,
+                                                                can_render=can_render)
             else:
-                suggestions, source = features.fallback_suggestions(history), "fallback"
+                suggestions, source = features._clean_suggestions("", history,
+                                                                  can_render=can_render), "fallback"
             return self.send_json({"suggestions": suggestions, "source": source})
         if p == "/api/jobs":
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
-            rows = c.execute("SELECT * FROM render_jobs WHERE user_id=? ORDER BY id DESC LIMIT 50", (usr["id"],)).fetchall()
+            q = parse_qs(u.query)
+            chat_filter = q.get("chat_id", [None])[0]
+            if chat_filter is not None:
+                try: chat_filter = int(chat_filter)
+                except Exception: return self.send_json({"error": "chat_id must be a number"}, 400)
+                rows = c.execute("SELECT * FROM render_jobs WHERE user_id=? AND chat_id=? "
+                                 "ORDER BY id DESC LIMIT 50", (usr["id"], chat_filter)).fetchall()
+            else:
+                rows = c.execute("SELECT * FROM render_jobs WHERE user_id=? ORDER BY id DESC LIMIT 50", (usr["id"],)).fetchall()
             return self.send_json({"jobs": [job_public(r) for r in rows],
                                    "video_quota": video_quota(c, usr)})
         m = re.match(r"/api/jobs/(\d+)$", p)
@@ -1200,20 +1585,50 @@ class H(BaseHTTPRequestHandler):
             job = c.execute("SELECT * FROM render_jobs WHERE id=?", (m.group(1),)).fetchone()
             if not job or (usr and job["user_id"] != usr["id"] and not self.is_admin()) or not job["video_path"] or not Path(job["video_path"]).exists():
                 return self.send_json({"error": "no finished video for this job"}, 404)
-            data = Path(job["video_path"]).read_bytes()
-            fname = "vicx-" + re.sub(r"[^A-Za-z0-9]+", "-", (job["prompt"] or job["rule"] or "town-story")).strip("-").lower()[:50] + ".mp4"
-            rng = self.headers.get("Range", "")
-            start, end, code = 0, len(data)-1, 200
-            mm = re.match(r"bytes=(\d+)-(\d*)", rng)
-            if mm:
-                start = int(mm.group(1)); end = int(mm.group(2)) if mm.group(2) else end; code = 206
-            chunk = data[start:end+1]
+            vpath = Path(job["video_path"]); size = vpath.stat().st_size
+            fname = "vicx-" + re.sub(r"[^A-Za-z0-9]+", "-", (job["prompt"] or job["rule"] or "town-story")).strip("-").lower()[:50].strip("-") + ".mp4"
+            rng = (self.headers.get("Range") or "").strip()
+            start, end, code = 0, size - 1, 200
+            if rng:
+                mm = re.fullmatch(r"bytes=(\d*)-(\d*)", rng)
+                if not mm or (not mm.group(1) and not mm.group(2)):
+                    self._sent = True
+                    self.send_response(416); self.extra_headers()
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0"); self.end_headers(); return
+                if not mm.group(1):  # suffix range
+                    n = int(mm.group(2))
+                    if n <= 0:
+                        self._sent = True
+                        self.send_response(416); self.extra_headers()
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0"); self.end_headers(); return
+                    start = max(0, size - n)
+                else:
+                    start = int(mm.group(1))
+                    end = int(mm.group(2)) if mm.group(2) else size - 1
+                if start >= size or end < start:
+                    self._sent = True
+                    self.send_response(416); self.extra_headers()
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0"); self.end_headers(); return
+                end = min(end, size - 1); code = 206
+            length = end - start + 1
+            self._sent = True
             self.send_response(code); self.send_header("Content-Type", "video/mp4"); self.extra_headers()
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             if m.group(2) == "download":
                 self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
-            self.send_header("Content-Length", str(len(chunk))); self.end_headers(); self.wfile.write(chunk); return
+            self.send_header("Content-Length", str(length)); self.end_headers()
+            with open(vpath, "rb") as fh:
+                fh.seek(start); remaining = length
+                while remaining > 0:
+                    chunk = fh.read(min(256 * 1024, remaining))
+                    if not chunk: break
+                    self.wfile.write(chunk); remaining -= len(chunk)
+            return
         if p == "/api/admin/applications":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             rows = c.execute("SELECT id,user_id,username,email,status,created_at,decided_at,"
@@ -1232,6 +1647,14 @@ class H(BaseHTTPRequestHandler):
         return self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
+        try: self._do_POST()
+        except (BrokenPipeError, ConnectionResetError): pass
+        except Exception:
+            traceback.print_exc()
+            if not getattr(self, '_sent', False):
+                try: self.send_json({'error': 'server error — try again'}, 500)
+                except Exception: pass
+    def _do_POST(self):
         p = urlparse(self.path).path; ip = self.client_ip(); c = db()
         # CSRF: cookie-auth POSTs must carry a custom header (a cross-site form
         # cannot set it; cross-site fetch would need CORS preflight approval).
@@ -1239,121 +1662,200 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"error": "missing X-VicX-Client header"}, 403)
         if p.startswith("/api/admin/") and self.require_admin(): return
         try: d = self.body()
-        except ValueError: return self.send_json({"error": "request too large"}, 413)
+        except ValueError as e:
+            if "too large" in str(e):
+                return self.send_json({"error": "request too large"}, 413)
+            return self.send_json({"error": str(e)}, 400)
         except Exception: return self.send_json({"error": "bad json"}, 400)
         if p == "/api/signup":
             if not rate_ok(ip, "signup", 10): return self.send_json({"error": "too many signups, wait a bit"}, 429)
-            if str(d.get("website", "")).strip():
+            website = sfield(d, "website", "")
+            if website is None: return self.send_json({"error": "bad request"}, 400)
+            if website.strip():
                 return self.send_json({"error": "slow down \u2014 try again in a bit"}, 429)
-            try: _age=float(d.get("form_age_ms") or 0)
-            except Exception: _age=0
+            try: _age = float(d.get("form_age_ms") or 0)
+            except Exception: _age = 0
+            if not math.isfinite(_age): _age = 0
             if 0 < _age < 1200:
                 return self.send_json({"error": "slow down \u2014 take a breath and try again"}, 429)
-            username, email, pw = d.get("username", "").strip(), d.get("email", "").strip().lower(), d.get("password", "")
+            username, email, pw = sfield(d, "username"), sfield(d, "email"), sfield(d, "password")
+            if username is None or email is None or pw is None:
+                return self.send_json({"error": "username, email and password must be text"}, 400)
+            username, email = username.strip(), email.strip().lower()
             if not re.fullmatch(r"[A-Za-z0-9_]{3,24}", username): return self.send_json({"error": "username: 3-24 letters/numbers/_"}, 400)
+            if username.lower() in RESERVED_USERNAMES:
+                return self.send_json({"error": "that username is reserved"}, 400)
             if not re.fullmatch(r"[^@\s]+@gmail\.com", email): return self.send_json({"error": "use a Gmail address"}, 400)
-            if len(pw) < 8: return self.send_json({"error": "password at least 8 characters"}, 400)
-            ok_code, retry, level = code_attempt(c, email, h(ip))
+            if len(pw) < 8 or len(pw) > 200: return self.send_json({"error": "password 8-200 characters"}, 400)
+            cleanup_expired_unverified(c)
+            if c.execute("SELECT 1 FROM users WHERE username=? OR email=?", (username, email)).fetchone():
+                # duplicate signup: report any code block WITHOUT adding strikes
+                ok_code, retry, level = code_attempt(c, email, h(ip), record_strike=False)
+                if not ok_code:
+                    return self.send_json({"error": code_block_message(retry, level),
+                        "retry_after": retry, "cooldown_level": level}, 429)
+                return self.send_json({"error": "username or Gmail already has an account — log in to continue"}, 409)
+            ok_code, retry, level = code_attempt(c, email, h(ip), record_strike=False)
             if not ok_code:
                 return self.send_json({"error": code_block_message(retry, level),
                     "retry_after": retry, "cooldown_level": level}, 429)
-            if c.execute("SELECT 1 FROM users WHERE username=? OR email=?", (username, email)).fetchone():
-                return self.send_json({"error": "username or Gmail already has an account"}, 409)
             same_ip = c.execute("SELECT COUNT(*) n FROM users WHERE ip_hash=?", (h(ip),)).fetchone()["n"]
             code = f"{secrets.randbelow(900000)+100000:06d}"; token = secrets.token_urlsafe(32)
-            cur = c.execute("INSERT INTO users(username,email,pw_hash,status,ip_hash,code_hash,code_expires,pending_token_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (username, email, pw_hash(pw), "unverified", h(ip), h(code), time.time()+CODE_TTL_SEC, h(token), time.time())); c.commit()
-            outbox_id = queue_verification(cur.lastrowid, username, email, code, ip_hash=h(ip))
+            cur = c.execute("INSERT INTO users(username,email,pw_hash,status,ip_hash,code_hash,code_expires,pending_token_hash,pending_token_expires,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (username, email, pw_hash(pw), "unverified", h(ip), h(code), time.time()+CODE_TTL_SEC, h(token), time.time()+PENDING_TOKEN_TTL, time.time())); c.commit()
+            try:
+                outbox_id, delivered = queue_verification(cur.lastrowid, username, email, code, ip_hash=h(ip))
+            except Exception:
+                c.execute("DELETE FROM users WHERE id=?", (cur.lastrowid,)); c.commit()
+                return self.send_json({"error": "could not queue your verification code — try signing up again"}, 500)
             code_mark_sent(c, email, h(ip))
-            return self.send_json({"ok": True, "pending_token": token, "delivery": "pending_personal_send",
+            if delivered:
+                return self.send_json({"ok": True, "pending_token": token, "step": 2,
+                    "delivery": "sent_instant", "outbox_id": outbox_id,
+                    "same_ip_accounts": same_ip,
+                    "message": "Your verification code was emailed instantly 📧 It expires in 30 minutes — check your Gmail, then enter it here."})
+            return self.send_json({"ok": True, "pending_token": token, "step": 2,
+                "delivery": "pending_personal_send",
                 "outbox_id": outbox_id, "same_ip_accounts": same_ip,
                 "message": "atlas will personally email your code from vicx@muse.ai. "
                            "It expires in 30 minutes — check your Gmail, then enter it here."})
         if p == "/api/resend-code":
             if not rate_ok(ip, "resend", 5): return self.send_json({"error": "too many resends, wait a bit"}, 429)
-            usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(d.get("pending_token", "")),)).fetchone()
+            usr = pending_user(c, d.get("pending_token"))
             if not usr or not code_step_active(usr):
                 return self.send_json({"error": "no unverified signup for this session"}, 401)
+            blocked = user_blocked(usr)
+            if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
             ok_code, retry, level = code_attempt(c, usr["email"], h(ip))
             if not ok_code:
                 return self.send_json({"error": code_block_message(retry, level),
                     "retry_after": retry, "cooldown_level": level}, 429)
             code = f"{secrets.randbelow(900000)+100000:06d}"
             c.execute("UPDATE users SET code_hash=?,code_expires=? WHERE id=?", (h(code), time.time()+CODE_TTL_SEC, usr["id"])); c.commit()
-            outbox_id = queue_verification(usr["id"], usr["username"], usr["email"], code, ip_hash=h(ip))
+            try:
+                outbox_id, delivered = queue_verification(usr["id"], usr["username"], usr["email"], code, ip_hash=h(ip))
+            except Exception:
+                c.execute("UPDATE users SET code_hash=NULL,code_expires=NULL WHERE id=?", (usr["id"],)); c.commit()
+                return self.send_json({"error": "could not queue a new code — try again"}, 500)
             code_mark_sent(c, usr["email"], h(ip))
             return self.send_json({"ok": True, "outbox_id": outbox_id,
-                "message": "New code sent — check your Gmail 📧 (and the spam folder). It expires in 30 minutes."})
+                "delivery": "sent_instant" if delivered else "pending_personal_send",
+                "message": ("New code emailed instantly 📧 (check spam too). It expires in 30 minutes."
+                            if delivered else
+                            "New code queued — atlas will personally email it from vicx@muse.ai. It expires in 30 minutes.")})
         if p in ("/api/verify", "/api/proof"):
             if not rate_ok(ip, "verify", 15): return self.send_json({"error": "too many tries, wait a bit"}, 429)
-            usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(d.get("pending_token", "")),)).fetchone()
+            usr = pending_user(c, d.get("pending_token"))
             if not usr: return self.send_json({"error": "signup session expired, sign up again"}, 401)
+            blocked = user_blocked(usr)
+            if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
             if p == "/api/verify":
                 if not code_step_active(usr): return self.send_json({"error": "already verified"}, 400)
-                blocked = user_blocked(usr)
-                if blocked: return self.send_json({"error": blocked}, 403)
-                if usr["status"] == "rejected":
-                    return self.send_json({"error": "account is rejected — login unlocks after the owner approves your application",
-                                           "status": "rejected"}, 403)
                 if time.time() > (usr["code_expires"] or 0): return self.send_json({"error": "code expired — tap Resend code"}, 400)
-                if not hmac.compare_digest(h(str(d.get("code", "")).strip()), usr["code_hash"] or ""):
+                code_in = sfield(d, "code")
+                if code_in is None: return self.send_json({"error": "code must be text"}, 400)
+                code_in = re.sub(r"[\s\-]", "", code_in)
+                if not hmac.compare_digest(h(code_in), usr["code_hash"] or ""):
                     return self.send_json({"error": "wrong code"}, 400)
-                # Code verified once: link the pending Google identity, keep
-                # the account status (approved stays approved, pending stays
-                # pending; only a fresh signup moves unverified -> verified).
                 new_status = "verified" if usr["status"] == "unverified" else usr["status"]
+                clear_pending = new_status in ("approved", "pending")
                 c.execute("UPDATE users SET status=?,code_hash=NULL,code_expires=NULL,"
                           "email_code_verified_at=?,"
                           "google_sub=COALESCE(pending_google_sub,google_sub),"
-                          "pending_google_sub=NULL WHERE id=?",
-                          (new_status, time.time(), usr["id"])); c.commit()
+                          "pending_google_sub=NULL,"
+                          "pending_token_hash=CASE WHEN ? THEN NULL ELSE pending_token_hash END,"
+                          "pending_token_expires=CASE WHEN ? THEN NULL ELSE pending_token_expires END "
+                          "WHERE id=?",
+                          (new_status, time.time(), clear_pending, clear_pending, usr["id"])); c.commit()
+                c.execute("UPDATE verification_outbox SET code='' WHERE user_id=?", (usr["id"],)); c.commit()
+                purge_outbox_plaintext(c)
                 if new_status == "approved":
                     c.execute("UPDATE users SET last_login=? WHERE id=?", (time.time(), usr["id"])); c.commit()
                     return self.send_json({"ok": True, "status": "approved", "username": usr["username"],
                         "next": "login", "message": "Gmail code verified ✓ You're in."},
                         cookie=self.new_session(usr["id"], 1 if usr["is_owner"] else 0))
                 if new_status == "pending":
-                    return self.send_json({"ok": True, "status": "pending",
+                    return self.send_json({"ok": True, "status": "pending", "step": 4,
                         "next": "approval",
                         "message": "Gmail code verified ✓ Your application is with the owner — login unlocks after approval."})
-                return self.send_json({"ok": True, "status": new_status,
+                return self.send_json({"ok": True, "status": new_status, "step": 3,
                     "next": "upload subscription-proof picture",
                     "message": "Gmail code verified ✓ Now upload your subscription-proof picture."})
-            # proof — never before the email code step is done
-            if code_step_active(usr) or usr["status"] not in ("verified", "pending"):
+            # proof — never before the email code step; rejected may re-apply
+            if code_step_active(usr) or usr["status"] not in ("verified", "pending", "rejected"):
                 return self.send_json({"error": "verify your Gmail code first"}, 400)
-            try: raw = base64.b64decode(d.get("data_base64", ""), validate=True)
+            data_b64 = sfield(d, "data_base64")
+            if data_b64 is None: return self.send_json({"error": "bad picture data"}, 400)
+            try: raw = base64.b64decode(data_b64, validate=True)
             except Exception: return self.send_json({"error": "bad picture data"}, 400)
             if len(raw) > 5*1024*1024: return self.send_json({"error": "picture max 5 MB"}, 400)
             ext = ".png" if raw[:4] == b"\x89PNG" else ".jpg" if raw[:2] == b"\xff\xd8" else ".webp" if raw[:4] == b"RIFF" else None
             if not ext: return self.send_json({"error": "picture must be PNG, JPG or WebP"}, 400)
             path = DATA / "proofs" / f"user{usr['id']}_{secrets.token_hex(6)}{ext}"
             path.write_bytes(raw)
+            # one pending application per user: replace old, delete old files
+            for old in c.execute("SELECT id,proof_path FROM applications WHERE user_id=? AND status='pending'",
+                                 (usr["id"],)).fetchall():
+                if old["proof_path"] and old["proof_path"] != str(path):
+                    _delete_data_file(old["proof_path"])
+                c.execute("DELETE FROM applications WHERE id=?", (old["id"],))
+            if usr["proof_path"] and usr["proof_path"] != str(path):
+                _delete_data_file(usr["proof_path"])
             c.execute("UPDATE users SET status='pending',proof_path=? WHERE id=?", (str(path), usr["id"]))
             c.execute("INSERT INTO applications(user_id,username,email,proof_path,status,created_at) VALUES(?,?,?,?,?,?)",
                 (usr["id"], usr["username"], usr["email"], str(path), "pending", time.time())); c.commit()
-            return self.send_json({"ok": True, "status": "pending",
+            return self.send_json({"ok": True, "status": "pending", "step": 4,
                 "message": "Application sent. The owner personally checks your Gmail + subscription picture. Login unlocks after approval."})
         if p == "/api/login":
             if not rate_ok(ip, "login", 20): return self.send_json({"error": "too many login tries"}, 429)
-            ident = d.get("identifier", "").strip()
-            usr = c.execute("SELECT * FROM users WHERE username=? OR email=?", (ident, ident.lower())).fetchone()
-            if not usr or not pw_ok(d.get("password", ""), usr["pw_hash"]):
+            ident, pw = sfield(d, "identifier"), sfield(d, "password")
+            if ident is None or pw is None or len(pw) > 200:
                 return self.send_json({"error": "wrong username/Gmail or password"}, 401)
-            if usr["status"] != "approved":
-                return self.send_json({"error": f"account is {usr['status']} — login unlocks after the owner approves your application",
-                                       "status": usr["status"]}, 403)
+            ident = ident.strip()
+            if login_locked(ident):
+                return self.send_json({"error": "too many failed logins for this account — wait 15 minutes"}, 429)
+            cleanup_expired_unverified(c)
+            usr = c.execute("SELECT * FROM users WHERE username=? OR email=?", (ident, ident.lower())).fetchone()
+            if not usr or not pw_ok(pw, usr["pw_hash"]):
+                login_failed(ident)
+                return self.send_json({"error": "wrong username/Gmail or password"}, 401)
+            login_succeeded(ident)
             blocked = user_blocked(usr)
-            if blocked: return self.send_json({"error": blocked}, 403)
+            if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
+            if usr["status"] != "approved":
+                # resume signup instead of a dead end
+                token = issue_pending_token(c, usr["id"])
+                if usr["status"] == "unverified" or code_step_active(usr):
+                    sent = ensure_verification_code(c, usr, ip)
+                    msg = ("Enter the verification code we emailed you 📧"
+                           if sent["existing"] or sent["sent"] else
+                           f"Too many code requests — wait {_fmt_wait(sent['retry_after'])}, then tap Resend code.")
+                    return self.send_json({"ok": True, "status": usr["status"], "step": 2,
+                        "pending_token": token, "next": "enter verification code",
+                        "message": msg})
+                if usr["status"] in ("verified", "rejected"):
+                    return self.send_json({"ok": True, "status": usr["status"], "step": 3,
+                        "pending_token": token,
+                        "next": "upload subscription-proof picture",
+                        "message": ("Your application was rejected — upload a new "
+                                    "subscription-proof picture to re-apply."
+                                    if usr["status"] == "rejected" else
+                                    "Gmail verified ✓ Upload your subscription-proof picture.")})
+                return self.send_json({"ok": True, "status": usr["status"], "step": 4,
+                    "pending_token": token, "next": "approval",
+                    "message": "Application sent — login unlocks after the owner approves."})
             c.execute("UPDATE users SET last_login=? WHERE id=?", (time.time(), usr["id"])); c.commit()
             return self.send_json({"ok": True, "username": usr["username"],
                 "is_owner": bool(usr["is_owner"]), "priority": bool(usr["priority"])},
                 cookie=self.new_session(usr["id"], 1 if usr["is_owner"] else 0))
         if p == "/api/auth/google":
             if not rate_ok(ip, "google", 20): return self.send_json({"error": "too many Google sign-in tries"}, 429)
-            ok, claims = features.verify_google_id_token(d.get("credential", ""))
+            cred = sfield(d, "credential")
+            if cred is None: return self.send_json({"error": "missing Google credential"}, 401)
+            ok, claims = features.verify_google_id_token(cred)
             if not ok: return self.send_json({"error": claims}, 401)
             email, sub, name = claims["email"], claims["sub"], claims["name"]
+            cleanup_expired_unverified(c)
             usr = c.execute("SELECT * FROM users WHERE google_sub=?", (sub,)).fetchone()
             if not usr:
                 usr = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
@@ -1366,8 +1868,10 @@ class H(BaseHTTPRequestHandler):
                 # (auto-sent), then proof picture + owner approval.
                 base = re.sub(r"[^A-Za-z0-9_]", "", (name or email.split("@")[0]).replace(" ", "_"))[:20] or "vicxuser"
                 if len(base) < 3: base = (base + "vicx")[:20]
+                if base.lower() in RESERVED_USERNAMES: base = (base + "_fan")[:20]
                 username, n = base, 1
-                while c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+                while username.lower() in RESERVED_USERNAMES or \
+                        c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
                     n += 1; username = f"{base[:20-len(str(n))]}{n}"
                 cur = c.execute(
                     "INSERT INTO users(username,email,pw_hash,status,ip_hash,"
@@ -1379,19 +1883,29 @@ class H(BaseHTTPRequestHandler):
             # Existing account: keep every gate.
             blocked = user_blocked(usr)
             if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
-            if usr["status"] == "rejected":
-                return self.send_json({"error": "account is rejected \u2014 login unlocks after the owner approves your application",
-                                       "status": "rejected"}, 403)
+            if usr["status"] == "rejected" and not google_code_required(usr, sub):
+                token = issue_pending_token(c, usr["id"])
+                return self.send_json({"ok": True, "status": "rejected", "step": 3,
+                    "username": usr["username"], "pending_token": token,
+                    "next": "upload subscription-proof picture",
+                    "message": "Your application was rejected — upload a new subscription-proof picture to re-apply."})
             if google_code_required(usr, sub):
                 # New account / first Google link / never entered a code:
                 # queue + auto-send ONE code (anti-spam guard; a still-valid
                 # code is reused, not resent) and require it before the
                 # proof/approval flow — or before login if already approved.
                 token = secrets.token_urlsafe(32)
-                c.execute("UPDATE users SET pending_token_hash=?,"
+                # email squatting guard: linking Google to an account that
+                # never proved the email kills its password
+                squat = (not usr["google_sub"] and not usr["email_code_verified_at"]
+                         and not usr["is_owner"])
+                c.execute("UPDATE users SET pending_token_hash=?,pending_token_expires=?,"
                           "pending_google_sub=CASE WHEN google_sub IS NULL THEN ? ELSE pending_google_sub END,"
+                          "pw_hash=CASE WHEN ? THEN ? ELSE pw_hash END,"
                           "display_name=COALESCE(display_name,?) WHERE id=?",
-                          (h(token), sub, name or None, usr["id"])); c.commit()
+                          (h(token), time.time()+PENDING_TOKEN_TTL, sub,
+                           1 if squat else 0, pw_hash(secrets.token_urlsafe(32)),
+                           name or None, usr["id"])); c.commit()
                 usr = c.execute("SELECT * FROM users WHERE id=?", (usr["id"],)).fetchone()
                 sent = ensure_verification_code(c, usr, ip)
                 if sent["sent"]:
@@ -1414,8 +1928,9 @@ class H(BaseHTTPRequestHandler):
             if usr["status"] in ("unverified", "verified"):
                 token = secrets.token_urlsafe(32)
                 c.execute("UPDATE users SET status='verified',pending_token_hash=?,"
+                          "pending_token_expires=?,"
                           "display_name=COALESCE(display_name,?) WHERE id=?",
-                          (h(token), name or None, usr["id"])); c.commit()
+                          (h(token), time.time()+PENDING_TOKEN_TTL, name or None, usr["id"])); c.commit()
                 return self.send_json({"ok": True, "status": "verified", "username": usr["username"],
                     "pending_token": token, "next": "upload subscription-proof picture",
                     "message": "Gmail verified \u2713 Now upload your subscription-proof picture \u2014 the owner personally approves every account."})
@@ -1443,10 +1958,23 @@ class H(BaseHTTPRequestHandler):
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             app = c.execute("SELECT * FROM applications WHERE id=?", (m.group(1),)).fetchone()
             if not app: return self.send_json({"error": "no such application"}, 404)
+            target = c.execute("SELECT * FROM users WHERE id=?", (app["user_id"],)).fetchone()
+            if not target: return self.send_json({"error": "no such user"}, 404)
+            if target["is_owner"]:
+                return self.send_json({"error": "the owner account cannot be approved/rejected"}, 400)
+            if app["status"] != "pending":
+                return self.send_json({"error": f"application already {app['status']}"}, 409)
             decision = "approved" if m.group(2) == "approve" else "rejected"
-            c.execute("UPDATE applications SET status=?,decided_at=? WHERE id=?", (decision, time.time(), app["id"]))
-            c.execute("UPDATE users SET status=?,approved_at=? WHERE id=?",
-                      (decision, time.time() if decision == "approved" else None, app["user_id"])); c.commit()
+            if decision == "rejected" and target["status"] == "approved":
+                return self.send_json({"error": "account already approved — ban instead"}, 409)
+            c.execute("UPDATE applications SET status=?,decided_at=? WHERE id=? AND status='pending'",
+                      (decision, time.time(), app["id"]))
+            c.execute("UPDATE users SET status=?,approved_at=?,pending_token_hash=NULL,"
+                      "pending_token_expires=NULL WHERE id=?",
+                      (decision, time.time() if decision == "approved" else None, app["user_id"]))
+            if decision == "rejected":
+                c.execute("UPDATE sessions SET revoked='rejected' WHERE user_id=?", (app["user_id"],))
+            c.commit()
             admin_log(decision, c.execute("SELECT * FROM users WHERE id=?", (app["user_id"],)).fetchone())
             return self.send_json({"ok": True, "status": decision})
         m = re.match(r"/api/admin/users/(\d+)/(ban|unban|timeout|untimeout|delete|reset-unlock|priority|unpriority)", p)
@@ -1457,35 +1985,71 @@ class H(BaseHTTPRequestHandler):
             act = m.group(2)
             if target["is_owner"] and act in ("ban", "timeout", "delete"):
                 return self.send_json({"error": "the owner account cannot be banned/timed out/deleted"}, 400)
-            if act == "ban": c.execute("UPDATE users SET banned=1 WHERE id=?", (target["id"],))
+            if act == "ban":
+                c.execute("UPDATE users SET banned=1 WHERE id=?", (target["id"],))
+                c.execute("UPDATE sessions SET revoked='banned' WHERE user_id=?", (target["id"],))
             elif act == "unban": c.execute("UPDATE users SET banned=0 WHERE id=?", (target["id"],))
             elif act == "timeout":
-                hours = float(d.get("hours", 24)); hours = min(max(hours, 0.01), 24*30)
+                try: hours = float(d.get("hours", 24))
+                except Exception: return self.send_json({"error": "hours must be a number"}, 400)
+                if not math.isfinite(hours) or hours <= 0:
+                    return self.send_json({"error": "hours must be a positive number"}, 400)
+                hours = min(hours, 24*30)
+                reason = sfield(d, "reason", "")
+                if reason is None: return self.send_json({"error": "reason must be text"}, 400)
                 c.execute("UPDATE users SET timeout_until=?,timeout_reason=? WHERE id=?",
-                          (time.time() + hours*3600, str(d.get("reason", ""))[:200], target["id"]))
+                          (time.time() + hours*3600, reason[:200], target["id"]))
             elif act == "untimeout": c.execute("UPDATE users SET timeout_until=NULL,timeout_reason=NULL WHERE id=?", (target["id"],))
             elif act == "delete":
-                for tbl in ("messages",):
-                    c.execute(f"DELETE FROM {tbl} WHERE chat_id IN (SELECT id FROM chats WHERE user_id=?)", (target["id"],))
-                for tbl in ("chats", "render_jobs", "imported_characters", "applications", "verification_outbox", "sessions"):
+                # files first: proof, imports, job dirs/videos
+                if target["proof_path"]: _delete_data_file(target["proof_path"])
+                for app in c.execute("SELECT proof_path FROM applications WHERE user_id=?", (target["id"],)):
+                    if app["proof_path"]: _delete_data_file(app["proof_path"])
+                _delete_data_file(DATA / "imports" / str(target["id"]))
+                for job in c.execute("SELECT id,video_path,output_path,colab_notebook_path "
+                                     "FROM render_jobs WHERE user_id=?", (target["id"],)):
+                    _delete_data_file(DATA / "jobs" / str(job["id"]))
+                    for k in ("video_path", "output_path", "colab_notebook_path"):
+                        if job[k]: _delete_data_file(job[k])
+                c.execute("DELETE FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE user_id=?)", (target["id"],))
+                c.execute("DELETE FROM ai_activity WHERE user_id=? OR chat_id IN "
+                          "(SELECT id FROM chats WHERE user_id=?)", (target["id"], target["id"]))
+                for tbl in ("chats", "render_jobs", "imported_characters", "applications",
+                            "verification_outbox", "sessions", "folders", "unlock_events"):
                     c.execute(f"DELETE FROM {tbl} WHERE user_id=?", (target["id"],))
+                c.execute("DELETE FROM verification_guard WHERE key=?",
+                          ("email:" + target["email"].lower(),))
                 c.execute("DELETE FROM users WHERE id=?", (target["id"],))
             elif act == "reset-unlock":
                 c.execute("UPDATE users SET unlock_until=NULL,workink_key_hash=NULL WHERE id=?", (target["id"],))
             elif act == "priority": c.execute("UPDATE users SET priority=1 WHERE id=?", (target["id"],))
             elif act == "unpriority": c.execute("UPDATE users SET priority=0 WHERE id=?", (target["id"],))
-            c.commit(); admin_log(act, target, d.get("reason", "") if act == "timeout" else "")
+            c.commit(); admin_log(act, target, (sfield(d, "reason", "") or "") if act == "timeout" else "")
             return self.send_json({"ok": True, "action": act, "username": target["username"]})
         if p == "/api/admin/secrets":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
-            return self.send_json({"ok": True, "secrets": features.save_secrets(d)})
+            try:
+                status = features.save_secrets(d)
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 400)
+            changed = [k for k, v in d.items()
+                       if isinstance(k, str) and v not in ("", None)]
+            admin_log("secrets_updated", None, ",".join(sorted(changed))[:300])
+            return self.send_json({"ok": True, "secrets": status})
         if p in ("/api/admin/secrets/test-roblox", "/api/admin/secrets/test-workink",
                  "/api/admin/secrets/test-kilo", "/api/admin/secrets/test-mail"):
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            if p.endswith("mail"):
+                if not rate_ok("admin", "test-mail", 5, 3600):
+                    return self.send_json({"error": "test email limit — wait a bit"}, 429)
+                to = sfield(d, "email", "")
+                if to is None or (to.strip() and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to.strip())):
+                    return self.send_json({"error": "that test recipient is not a valid email"}, 400)
             ok, msg = (features.test_roblox_key() if p.endswith("roblox") else
                        features.test_workink() if p.endswith("workink") else
                        features.test_mail(d.get("email")) if p.endswith("mail") else
                        features.test_kilo())
+            admin_log("secrets_test", None, p.rsplit("-", 1)[-1] + (" ok" if ok else " failed"))
             return self.send_json({"ok": ok, "message": msg})
         if p == "/api/unlock/verify":
             usr = self.user()
@@ -1495,18 +2059,20 @@ class H(BaseHTTPRequestHandler):
             blocked = user_blocked(usr)
             if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
             if not rate_ok(ip, "unlock", 15): return self.send_json({"error": "too many key tries, wait a bit"}, 429)
-            token = str(d.get("token", "")).strip()
+            token = sfield(d, "token")
+            if token is None: return self.send_json({"error": "key must be text"}, 400)
+            token = token.strip()
             if token and c.execute("SELECT 1 FROM users WHERE workink_key_hash=?", (h(token),)).fetchone():
                 return self.send_json({"error": "That key was already used — get a fresh key"}, 400)
             ok, info = features.verify_workink_token(token, client_ip=ip)
             if not ok: return self.send_json({"error": info}, 400)
-            until = time.time() + 24*3600
+            until = max(time.time(), usr["unlock_until"] or 0) + 24*3600
             c.execute("UPDATE users SET unlock_until=?,workink_key_hash=? WHERE id=?", (until, h(token), usr["id"]))
             c.execute("INSERT INTO unlock_events(user_id,created_at,unlock_until) VALUES(?,?,?)",
                       (usr["id"], time.time(), until)); c.commit()
             usr = c.execute("SELECT * FROM users WHERE id=?", (usr["id"],)).fetchone()
             return self.send_json({"ok": True, "unlock": features.unlock_state(usr, is_admin=self.is_admin()),
-                "message": "Unlocked for 24 hours 🎉"})
+                "message": f"Unlocked — {round((until-time.time())/3600)} hours total 🎉"})
         # logged-in area
         usr = self.user()
         if p == "/api/import":
@@ -1514,8 +2080,10 @@ class H(BaseHTTPRequestHandler):
             if self.locked(): return
             if not rate_ok(ip, "import", 20, 3600) or not rate_ok(f"u{usr['id']}", "import", 10, 3600):
                 return self.send_json({"error": "import limit, wait a bit"}, 429)
+            link = sfield(d, "link")
+            if link is None: return self.send_json({"error": "link must be text"}, 400)
             try:
-                char = features.fetch_roblox_avatar(d.get("link", ""))
+                char = features.fetch_roblox_avatar(link)
             except ValueError as e:
                 return self.send_json({"error": str(e)}, 400)
             except Exception as e:
@@ -1523,8 +2091,22 @@ class H(BaseHTTPRequestHandler):
             existing = c.execute("SELECT id FROM imported_characters WHERE user_id=? AND roblox_user_id=?",
                                  (usr["id"], char["roblox_user_id"])).fetchone()
             if existing:
-                return self.send_json({"ok": True, "character_id": existing["id"], "already": True,
-                    "message": f"{char['username']} is already in your characters"})
+                # re-import refreshes outfit/items instead of a stale no-op
+                dest = DATA / "imports" / str(usr["id"]) / str(existing["id"])
+                downloaded, pending, note = features.download_import_items(char, dest)
+                dest.mkdir(parents=True, exist_ok=True)
+                (dest / "set.json").write_text(json.dumps(char["set"], indent=2))
+                c.execute("UPDATE imported_characters SET username=?,display_name=?,thumbnail=?,"
+                          "assets_json=?,set_json=?,items_downloaded=?,items_pending=?,import_note=? "
+                          "WHERE id=?",
+                          (char["username"], char["display_name"], char["thumbnail"],
+                           json.dumps(char["assets"]), json.dumps(char["set"]),
+                           downloaded, pending, note, existing["id"])); c.commit()
+                return self.send_json({"ok": True, "character_id": existing["id"],
+                    "already": True, "refreshed": True, "username": char["username"],
+                    "thumbnail": char["thumbnail"], "items_downloaded": downloaded,
+                    "items_pending": pending,
+                    "message": f"Refreshed {char['username']} — outfit/items updated"})
             cur = c.execute('''INSERT INTO imported_characters(user_id,roblox_user_id,username,display_name,thumbnail,assets_json,set_json,created_at)
                 VALUES(?,?,?,?,?,?,?,?)''', (usr["id"], char["roblox_user_id"], char["username"],
                 char["display_name"], char["thumbnail"], json.dumps(char["assets"]),
@@ -1546,11 +2128,40 @@ class H(BaseHTTPRequestHandler):
             if self.locked(): return
             cur = c.execute("DELETE FROM imported_characters WHERE id=? AND user_id=?", (m.group(1), usr["id"])); c.commit()
             if not cur.rowcount: return self.send_json({"error": "no such character"}, 404)
+            _delete_data_file(DATA / "imports" / str(usr["id"]) / str(m.group(1)))
             return self.send_json({"ok": True})
+        if p == "/api/settings/change-password":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if user_blocked(usr) or (not usr["is_owner"] and usr["status"] != "approved"):
+                return self.send_json({"error": user_blocked(usr) or "account not approved",
+                                       "blocked": True}, 403)
+            if not rate_ok(f"u{usr['id']}", "change-pw", 5, 3600):
+                return self.send_json({"error": "too many tries, wait a bit"}, 429)
+            cur_pw, new_pw = sfield(d, "current_password"), sfield(d, "new_password")
+            if cur_pw is None or new_pw is None:
+                return self.send_json({"error": "passwords must be text"}, 400)
+            if not pw_ok(cur_pw, usr["pw_hash"]):
+                return self.send_json({"error": "current password is wrong"}, 401)
+            if len(new_pw) < 8 or len(new_pw) > 200:
+                return self.send_json({"error": "new password 8-200 characters"}, 400)
+            c.execute("UPDATE users SET pw_hash=? WHERE id=?", (pw_hash(new_pw), usr["id"]))
+            # revoke other sessions, keep this one
+            raw = self.raw_session()
+            if raw:
+                c.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?",
+                          (usr["id"], raw["token_hash"]))
+            c.commit()
+            return self.send_json({"ok": True, "message": "Password changed ✓"})
         if p == "/api/settings":
             if not usr: return self.send_json({"error": "login required"}, 401)
-            name = str(d.get("display_name", "")).strip()[:40]
-            color = str(d.get("avatar_color", "")).strip()
+            if user_blocked(usr) or (not usr["is_owner"] and usr["status"] != "approved"):
+                return self.send_json({"error": user_blocked(usr) or "account not approved",
+                                       "blocked": True}, 403)
+            name_in, color_in = sfield(d, "display_name", ""), sfield(d, "avatar_color", "")
+            if name_in is None or color_in is None:
+                return self.send_json({"error": "settings must be text"}, 400)
+            name = name_in.strip()[:40]
+            color = color_in.strip()
             theme = d.get("theme") if d.get("theme") in ("black", "white") else None
             accent = d.get("accent") if d.get("accent") in ("sky","green","purple","pink","orange") else None
             if name: c.execute("UPDATE users SET display_name=? WHERE id=?", (name, usr["id"]))
@@ -1564,7 +2175,9 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/folders":
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
-            name = str(d.get("name", "")).strip()[:60] or "New folder"
+            name_in = sfield(d, "name", "")
+            if name_in is None: return self.send_json({"error": "folder name must be text"}, 400)
+            name = name_in.strip()[:60] or "New folder"
             cur = c.execute("INSERT INTO folders(user_id,name,created_at,updated_at) VALUES(?,?,?,?)",
                             (usr["id"], name, time.time(), time.time())); c.commit()
             return self.send_json({"ok": True, "folder_id": cur.lastrowid, "name": name})
@@ -1576,7 +2189,9 @@ class H(BaseHTTPRequestHandler):
                                (m.group(1), usr["id"])).fetchone()
             if not folder: return self.send_json({"error": "no such folder"}, 404)
             if m.group(2) == "rename":
-                name = str(d.get("name", "")).strip()[:60]
+                name_in = sfield(d, "name", "")
+                if name_in is None: return self.send_json({"error": "folder name must be text"}, 400)
+                name = name_in.strip()[:60]
                 if name: c.execute("UPDATE folders SET name=?,updated_at=? WHERE id=?",
                                    (name, time.time(), folder["id"]))
             elif m.group(2) == "collapse":
@@ -1596,6 +2211,8 @@ class H(BaseHTTPRequestHandler):
             if not chat: return self.send_json({"error": "no such chat"}, 404)
             fid = d.get("folder_id")
             if fid is not None:
+                fid = ifield(d, "folder_id")
+                if fid is None: return self.send_json({"error": "folder_id must be a number"}, 400)
                 if not c.execute("SELECT 1 FROM folders WHERE id=? AND user_id=?",
                                  (fid, usr["id"])).fetchone():
                     return self.send_json({"error": "no such folder"}, 404)
@@ -1606,11 +2223,16 @@ class H(BaseHTTPRequestHandler):
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
             fid = d.get("folder_id")
+            if fid is not None:
+                fid = ifield(d, "folder_id")
+                if fid is None: return self.send_json({"error": "folder_id must be a number"}, 400)
             if fid is not None and not c.execute(
                     "SELECT 1 FROM folders WHERE id=? AND user_id=?", (fid, usr["id"])).fetchone():
                 return self.send_json({"error": "no such folder"}, 404)
+            title_in = sfield(d, "title", "New town story")
+            if title_in is None: return self.send_json({"error": "title must be text"}, 400)
             cur = c.execute("INSERT INTO chats(user_id,title,engine,folder_id,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-                (usr["id"], d.get("title", "New town story")[:80],
+                (usr["id"], title_in[:80] or "New town story",
                  d.get("engine") if d.get("engine") in ("vic", "light") else "vic",
                  fid, time.time(), time.time())); c.commit()
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
@@ -1623,24 +2245,54 @@ class H(BaseHTTPRequestHandler):
             chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (m.group(1), usr["id"])).fetchone()
             if not chat: return self.send_json({"error": "no such chat"}, 404)
             if m.group(2) == "rename":
-                c.execute("UPDATE chats SET title=?,updated_at=? WHERE id=?", (d.get("title", "")[:80] or chat["title"], time.time(), chat["id"])); c.commit()
+                title_in = sfield(d, "title", "")
+                if title_in is None: return self.send_json({"error": "title must be text"}, 400)
+                c.execute("UPDATE chats SET title=?,updated_at=? WHERE id=?", (title_in[:80] or chat["title"], time.time(), chat["id"])); c.commit()
                 return self.send_json({"ok": True})
             if m.group(2) == "delete":
                 summary = delete_chat_cleanup(c, chat)
                 return self.send_json({"ok": True, "cleanup": summary})
             if m.group(2) == "message" and not rate_ok(f"u{usr['id']}", "message", 60, 3600):
                 return self.send_json({"error": "message limit, wait a bit"}, 429)
-            text = d.get("text", "").strip()[:2000]
+            text_in = sfield(d, "text")
+            if text_in is None: return self.send_json({"error": "message must be text"}, 400)
+            text = text_in.strip()[:2000]
             if not text: return self.send_json({"error": "empty message"}, 400)
             engine = d.get("engine") if d.get("engine") in ("vic", "light") else "vic"
-            run_id = re.sub(r"[^A-Za-z0-9\-]", "", str(d.get("run_id") or ""))[:40] or f"run-{int(time.time()*1000)}"
-            log_activity(chat["id"], usr["id"], run_id, "thinking", "Thinking…",
-                f"engine={'Vic Engine (Blender)' if engine=='vic' else 'Vic Engine Light'}", "running")
+            run_in = sfield(d, "run_id", "")
+            if run_in is None: return self.send_json({"error": "run_id must be text"}, 400)
+            run_id = re.sub(r"[^A-Za-z0-9\-]", "", run_in)[:40] or f"run-{int(time.time()*1000)}"
+            character = None; character_id = None
+            if d.get("character_id") is not None:
+                character_id = ifield(d, "character_id")
+                if character_id is None:
+                    return self.send_json({"error": "character_id must be a number"}, 400)
+                row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
+                                (character_id, usr["id"])).fetchone()
+                if not row: return self.send_json({"error": "that character is not in your account"}, 404)
+                try: character = json.loads(row["set_json"] or "{}")
+                except Exception: character = None
+                if not isinstance(character, dict) or not character.get("name"):
+                    return self.send_json({"error": "that character is broken — re-import it"}, 400)
+            with _run_lock:
+                dup = c.execute("SELECT job_id FROM ai_activity WHERE chat_id=? AND run_id=? "
+                                "AND kind='thinking'", (chat["id"], run_id)).fetchone()
+                if dup:
+                    last = c.execute("SELECT text FROM messages WHERE chat_id=? AND role='assistant' "
+                                     "ORDER BY id DESC LIMIT 1", (chat["id"],)).fetchone()
+                    return self.send_json({"ok": True, "duplicate": True,
+                        "reply": last["text"] if last else "", "job_id": dup["job_id"],
+                        "engine": engine, "run_id": run_id,
+                        "video_quota": video_quota(c, usr)})
+                log_activity(chat["id"], usr["id"], run_id, "thinking", "Thinking…",
+                    f"engine={'Vic Engine (Blender)' if engine=='vic' else 'Vic Engine Light'}", "running")
             log_activity(chat["id"], usr["id"], run_id, "command", "Received your message",
                 f"{len(text.split())} words", "done")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "user", text, time.time()))
             c.execute("UPDATE chats SET engine=?,updated_at=? WHERE id=?", (engine, time.time(), chat["id"])); c.commit()
-            title, script = RULES.get(d.get("rule", ""), (None, None))
+            rule_in = sfield(d, "rule", "")
+            if rule_in is None: return self.send_json({"error": "rule must be text"}, 400)
+            title, script = RULES.get(rule_in, (None, None))
             history = [dict(x) for x in c.execute(
                 "SELECT role,text FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 20",
                 (chat["id"],)).fetchall()][::-1]
@@ -1672,22 +2324,20 @@ class H(BaseHTTPRequestHandler):
             # the user clearly asked AND a real script is ready (AI action
             # block, rule script, or last AI script in this chat).
             job_id, quota = None, video_quota(c, usr)
-            wants_video = bool(re.search(
-                r"\b(make|create|render|generate|start)\b[^.]{0,40}\b(video|it|this)\b"
-                r"|\bmake the video\b|\brender it\b|\bgo ahead\b|\byes[, ]+(make|render)\b",
-                text, re.I))
+            want = wants_video(text, history)
             thought = (ai_info.get("reasoning") or
-                       plan_summary(text, reply, action, wants_video))
+                       plan_summary(text, reply, action, want))
             log_activity(chat["id"], usr["id"], run_id, "thought",
                 "Thought / plan" + (" (from model reasoning)" if ai_info.get("reasoning") else ""),
                 thought, "done")
-            if wants_video:
+            if want:
                 log_activity(chat["id"], usr["id"], run_id, "command",
                     "Checking unlock + daily quota",
                     "owner exempt" if quota["exempt"] else
                     f"{quota['remaining']}/{quota['limit']} videos left today", "done")
                 if action:
-                    title, script, engine = action["title"], action["script"], action["engine"]
+                    # UI engine pill wins over the model's engine choice
+                    title, script = action["title"], action["script"]
                 elif not script:
                     found = last_ai_script(history, reply if ai else "")
                     if found: title, script = found
@@ -1703,17 +2353,17 @@ class H(BaseHTTPRequestHandler):
                     reply += (f"\n\nDaily limit reached: {DAILY_VIDEO_LIMIT} videos per day — "
                               "your next slot opens within 24h of your oldest video today.")
                 else:
-                    character = None
-                    if d.get("character_id"):
-                        row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
-                                        (d["character_id"], usr["id"])).fetchone()
-                        if row: character = json.loads(row["set_json"])
                     prompt = f"TITLE: {title or 'My town story'}\nSCRIPT: {script}"[:2200]
-                    cur = c.execute("INSERT INTO render_jobs(user_id,chat_id,engine,rule,prompt,status,stage,backend,backend_message,log,character_id,character_name,character_json,created_at,updated_at) VALUES(?,?,?,?,?,'queued_colab_gpu','Queued for Colab GPU (one render at a time)','colab_gpu','Queued for Colab GPU','',?,?,?,?,?)",
-                        (usr["id"], chat["id"], engine, d.get("rule", ""), prompt,
-                         d.get("character_id") or None, character["name"] if character else None,
-                         json.dumps(character) if character else None, time.time(), time.time())); c.commit()
-                    job_id = cur.lastrowid
+                    job_id = create_job_atomic(c, usr, chat["id"], engine, rule_in,
+                                               prompt, character_id, character)
+                    if job_id is None:
+                        reply += (f"\n\nDaily limit reached: {DAILY_VIDEO_LIMIT} videos per day — "
+                                  "your next slot opens within 24h of your oldest video today.")
+                        c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
+                                  (chat["id"], "assistant", reply, time.time())); c.commit()
+                        return self.send_json({"ok": True, "reply": reply, "ai": ai,
+                            "ai_model": ai_model, "engine": engine, "job_id": None,
+                            "video_quota": video_quota(c, usr), "run_id": run_id})
                     log_activity(chat["id"], usr["id"], run_id, "command",
                         f"Queueing cloud render job #{job_id}",
                         f"{'Vic Engine (Blender)' if engine=='vic' else 'Vic Engine Light'} · Colab GPU"
@@ -1733,6 +2383,26 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "reply": reply, "ai": ai, "ai_model": ai_model,
                                    "engine": engine, "job_id": job_id, "video_quota": quota,
                                    "run_id": run_id})
+        m = re.match(r"/api/jobs/(\d+)/retry", p)
+        if m:
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            old = c.execute("SELECT * FROM render_jobs WHERE id=? AND user_id=?",
+                            (m.group(1), usr["id"])).fetchone()
+            if not old: return self.send_json({"error": "no such job"}, 404)
+            if old["status"] not in ("failed", "cancelled"):
+                return self.send_json({"error": "only failed jobs can be retried"}, 400)
+            try: character = json.loads(old["character_json"]) if old["character_json"] else None
+            except Exception: character = None
+            job_id = create_job_atomic(c, usr, old["chat_id"], old["engine"],
+                                       old["rule"] or "", old["prompt"] or "",
+                                       old["character_id"], character)
+            if job_id is None:
+                return self.send_json({"error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day.",
+                                       "video_quota": video_quota(c, usr)}, 429)
+            enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
+            return self.send_json({"ok": True, "job_id": job_id, "status": "queued_local",
+                                   "video_quota": video_quota(c, usr)})
         if p == "/api/jobs":
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
@@ -1746,23 +2416,37 @@ class H(BaseHTTPRequestHandler):
                     "video_quota": quota}, 429)
             engine = d.get("engine", "vic")
             if engine not in ("vic", "light"): return self.send_json({"error": "pick vic or light"}, 400)
-            chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (d.get("chat_id"), usr["id"])).fetchone()
+            chat_id = ifield(d, "chat_id")
+            if chat_id is None: return self.send_json({"error": "pick a chat first"}, 400)
+            chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (chat_id, usr["id"])).fetchone()
             if not chat: return self.send_json({"error": "pick a chat first"}, 400)
-            character = None
-            if d.get("character_id"):
+            rule_in, prompt_in = sfield(d, "rule", ""), sfield(d, "prompt", "")
+            if rule_in is None or prompt_in is None:
+                return self.send_json({"error": "rule and prompt must be text"}, 400)
+            if not prompt_in.strip() and rule_in not in RULES:
+                return self.send_json({"error": "tell VicX your town rule first — empty prompt"}, 400)
+            character = None; character_id = None
+            if d.get("character_id") is not None:
+                character_id = ifield(d, "character_id")
+                if character_id is None:
+                    return self.send_json({"error": "character_id must be a number"}, 400)
                 row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
-                                (d["character_id"], usr["id"])).fetchone()
+                                (character_id, usr["id"])).fetchone()
                 if not row: return self.send_json({"error": "that character is not in your account"}, 404)
-                character = json.loads(row["set_json"])
-            cur = c.execute("INSERT INTO render_jobs(user_id,chat_id,engine,rule,prompt,status,stage,backend,backend_message,log,character_id,character_name,character_json,created_at,updated_at) VALUES(?,?,?,?,?,'queued_colab_gpu','Queued for Colab GPU (one render at a time)','colab_gpu','Queued for Colab GPU','',?,?,?,?,?)",
-                (usr["id"], chat["id"], engine, d.get("rule", ""), d.get("prompt", "")[:2000],
-                 d.get("character_id") or None, character["name"] if character else None,
-                 json.dumps(character) if character else None, time.time(), time.time())); c.commit()
-            log_activity(chat["id"], usr["id"], f"job-{cur.lastrowid}", "command",
-                f"Queueing cloud render job #{cur.lastrowid}",
-                f"{engine} · Colab GPU", "done", job_id=cur.lastrowid)
-            enqueue_job(cur.lastrowid, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
-            return self.send_json({"ok": True, "job_id": cur.lastrowid, "status": "queued_colab_gpu",
+                try: character = json.loads(row["set_json"] or "{}")
+                except Exception: character = None
+                if not isinstance(character, dict) or not character.get("name"):
+                    return self.send_json({"error": "that character is broken — re-import it"}, 400)
+            job_id = create_job_atomic(c, usr, chat["id"], engine, rule_in,
+                                       prompt_in[:2000], character_id, character)
+            if job_id is None:
+                return self.send_json({"error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day.",
+                                       "video_quota": video_quota(c, usr)}, 429)
+            log_activity(chat["id"], usr["id"], f"job-{job_id}", "command",
+                f"Queueing cloud render job #{job_id}",
+                f"{engine} · Colab GPU", "done", job_id=job_id)
+            enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
+            return self.send_json({"ok": True, "job_id": job_id, "status": "queued_local",
                 "video_quota": video_quota(c, usr),
                 "backend": "colab_gpu",
                 "priority": bool(usr["priority"] or usr["is_owner"]),
@@ -1770,6 +2454,6 @@ class H(BaseHTTPRequestHandler):
         return self.send_json({"error": "not found"}, 404)
 
 if __name__ == "__main__":
-    db(); seed_owner()
+    db(); seed_owner(); recover_jobs()
     print(f"VicX running at http://{HOST}:{PORT}  data={DATA}  email_configured={email_configured()}")
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

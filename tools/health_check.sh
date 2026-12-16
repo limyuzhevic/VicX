@@ -4,7 +4,7 @@
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$APP/data"; mkdir -p "$DATA"
 LIVE="${VICX_LIVE_URL:-https://vicx-pi.vercel.app}"
-ok(){ curl -s -m 8 "$1" 2>/dev/null | grep -q '"ok": true'; }
+ok(){ curl -s -m 8 -H "ngrok-skip-browser-warning: true" "$1" 2>/dev/null | grep -q '"ok": true'; }
 LOCAL=false; TUNNEL=false; LIVEOK=false
 ok "http://127.0.0.1:8765/api/health" && LOCAL=true
 TURL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)

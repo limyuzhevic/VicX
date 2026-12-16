@@ -150,11 +150,18 @@ try:
                        headers={"Content-Type": "application/json", "X-VicX-Client": "1",
                                 "X-Forwarded-For": "203.0.113.9"})
     assert s == 429, (s, d)
+    # same identifier is now account-locked (10 fails/15min) from any IP
     s, d, _ = call(anon, "/api/login", {"identifier": "nobody", "password": "x"},
                    headers={"Content-Type": "application/json", "X-VicX-Client": "1",
                             "X-Forwarded-For": "203.0.113.10"})
+    assert s == 429 and "account" in d["error"], (s, d)
+    # a different identifier from a fresh IP is not IP-limited: spoofed
+    # first XFF entry is ignored, last (proxy-appended) entry is used
+    s, d, _ = call(anon, "/api/login", {"identifier": "somebodyelse", "password": "x"},
+                   headers={"Content-Type": "application/json", "X-VicX-Client": "1",
+                            "X-Forwarded-For": "203.0.113.9, 203.0.113.10"})
     assert s == 401, (s, d)
-    print("per-client-IP rate limit behind proxy OK")
+    print("per-client-IP rate limit behind proxy + account lockout OK")
     print("ALL HOSTING TESTS PASSED")
 finally:
     proc.terminate()

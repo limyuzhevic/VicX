@@ -265,7 +265,40 @@ body.light .divider{color:#5b6470}body.light .divider::before,body.light .divide
 @media(max-width:760px){.hero{padding:12px 10px calc(26px + env(safe-area-inset-bottom))}
  .hero .card{padding:18px 16px}.hero .pic.authpic{width:min(168px,52vw)}.hero h1{font-size:34px}}
 @media(prefers-reduced-transparency:reduce){.googlebox{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
+
+/* ===== bug-hunt UI fixes ===== */
+input,textarea{font-size:16px}
+.bubble{overflow-wrap:anywhere;word-break:break-word}
+.folderhead .foldername{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profilerow>span{min-width:0}
+.panelmodal{z-index:60}
+.importpanel{padding:13px 18px;border-bottom:1px solid #1c1c1c;background:#050505;flex:none}
+body.light .chat span.title{color:#333}body.light .chat.on span.title{color:#111}
+body.light .acthead,body.light .ranhead{color:#111}
+body.light .ranhead .ran,body.light .acthead .chev,body.light .ranhead .chev{color:#5b6470}
+body.light .tabs button{color:#5b6470}body.light .tabs button.on{background:#111;color:#fff}
+body.light button:not(.alt):not(.iconbtn):not(.sendbtn):not(.green){border:1px solid rgba(0,0,0,.18)}
+body.light .importpanel{background:rgba(255,255,255,.6);border-bottom-color:rgba(0,0,0,.09);color:#111}
+body.light .sideclose{background:rgba(0,0,0,.06);color:#111;border-color:rgba(0,0,0,.14)}
+body.light .folderchats{border-left-color:rgba(0,0,0,.12)}
+body.light .profilewrap,body.light .sidefoot{border-top-color:rgba(0,0,0,.10)}
+body.light .msgs,body.light .chatlist{scrollbar-color:rgba(0,0,0,.25) transparent}
+body.light .msgs::-webkit-scrollbar-thumb,body.light .chatlist::-webkit-scrollbar-thumb{background:rgba(0,0,0,.22)}
+body.light .char.on{border-color:#16a34a;box-shadow:0 0 0 1px rgba(22,163,74,.4)}
+body.light .chat.on{border-color:rgba(0,0,0,.12)}
+body.light .cmdlog{background:rgba(15,23,42,.92)}
+body.light .quota,body.light .sidelabel,body.light .sideempty,body.light .brandsub{color:#5b6470}
+body.light .usagegrid div{border-color:rgba(0,0,0,.10);background:rgba(255,255,255,.55)}
+body.light .swatches button.on{border-color:#111}
+@media(max-width:760px){
+ .top{padding:8px 10px;gap:6px}
+ .top .hideSmall{display:none}
+ .top .iconbtn,.top .adminbtn{padding:7px 10px;font-size:12.5px}
+ .hero{padding-top:10px}
+}
 </style></head><body>
+<script>try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');
+var _acc=localStorage.getItem('vicx-accent');if(_acc)document.body.dataset.accent=_acc;}catch(e){}</script>
 <div id="root"></div>
 
 <script>
@@ -284,13 +317,19 @@ const HERO="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEB
 document.getElementById("favicon").href=HERO;
 const API_BASE=(window.VICX_API_BASE||'').replace(/\/$/,'');
 const NGROK_HDR={'ngrok-skip-browser-warning':'true'};
-async function fetchTimeout(url,opts={},ms=8000){const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),ms);
+async function fetchTimeout(url,opts={},ms=15000){const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),ms);
   try{return await fetch(url,{...opts,signal:ctl.signal});}
   catch(e){if(e&&e.name==='AbortError')throw new Error('Server took too long to respond — tap Retry.');throw e;}
   finally{clearTimeout(timer);}}
-async function api(path,opts={}){const {headers:extraHeaders,...rest}=opts;
+function timeoutFor(path){
+  if(/\/message$/.test(path))return 90000;
+  if(path==='/api/import')return 120000;
+  if(path.includes('suggestions'))return 35000;
+  if(/\/(signup|login|verify|proof|resend-code|auth\/google)$/.test(path)||path.startsWith('/api/unlock'))return 45000;
+  return 15000;}
+async function api(path,opts={}){const {headers:extraHeaders,timeoutMs,...rest}=opts;
   const r=await fetchTimeout(API_BASE+path,{credentials:'include',...rest,
-  headers:{'Content-Type':'application/json','Accept':'application/json','X-VicX-Client':'1',...NGROK_HDR,...(extraHeaders||{})}});
+  headers:{'Content-Type':'application/json','Accept':'application/json','X-VicX-Client':'1',...NGROK_HDR,...(extraHeaders||{})}},timeoutMs||timeoutFor(path));
   const ct=(r.headers.get('content-type')||'').toLowerCase();
   const text=await r.text();
   if(!ct.includes('application/json')&&!ct.includes('+json')){
@@ -300,40 +339,73 @@ async function api(path,opts={}){const {headers:extraHeaders,...rest}=opts;
   if(!d||typeof d!=='object'||Array.isArray(d)){const e=new Error('Server returned an unexpected response — tap Retry.');e.status=r.status;throw e;}
   if(!r.ok){const e=new Error(d.error||('Request failed ('+r.status+')'));e.data=d;e.status=r.status;throw e}
   return d}
-const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
+const post=(p,b,ms)=>api(p,{method:'POST',body:JSON.stringify(b||{}),timeoutMs:ms});
 async function apiBlob(path){const r=await fetchTimeout(API_BASE+path,{credentials:'include',headers:{...NGROK_HDR}},30000);
   const ct=(r.headers.get('content-type')||'').toLowerCase();
   if(!r.ok||ct.includes('text/html'))throw new Error('File request failed ('+r.status+')');return r.blob();}
-function useApiObjectUrl(path){const [url,setUrl]=useState(null);useEffect(()=>{let live=true,obj=null;apiBlob(path).then(b=>{obj=URL.createObjectURL(b);if(live)setUrl(obj);}).catch(()=>{});return()=>{live=false;if(obj)URL.revokeObjectURL(obj);};},[path]);return url;}
-function ProofImg({id}){const url=useApiObjectUrl(`/api/admin/proof/${id}`);return url?<img src={url}/>:<div className="steps">Loading proof…</div>;}
+function useApiObjectUrl(path){const [url,setUrl]=useState(null),[err,setErr]=useState(''),[nonce,setNonce]=useState(0);
+  useEffect(()=>{let live=true,obj=null;setErr('');
+    apiBlob(path).then(b=>{obj=URL.createObjectURL(b);if(live)setUrl(obj);})
+    .catch(e=>{if(live)setErr(e.message||'Could not load file');});
+    return()=>{live=false;if(obj)URL.revokeObjectURL(obj);};},[path,nonce]);
+  return [url,err,()=>setNonce(n=>n+1)];}
+function ProofImg({id}){const [url,err,retry]=useApiObjectUrl(`/api/admin/proof/${id}`);
+  if(url)return <img src={url}/>;
+  if(err)return <div className="steps">Proof failed to load. <button className="alt" onClick={retry}>Retry</button></div>;
+  return <div className="steps">Loading proof…</div>;}
 
 function Auth({onLogin}){
   const [tab,setTab]=useState('login'),[msg,setMsg]=useState(''),[step,setStep]=useState(1),[token,setToken]=useState(null);
   const [id,setId]=useState(''),[pw,setPw]=useState(''),[user,setUser]=useState(''),[email,setEmail]=useState(''),[code,setCode]=useState(''),[proof,setProof]=useState(null);
   const [website,setWebsite]=useState(''); const formStart=useRef(Date.now());
   const [googleCfg,setGoogleCfg]=useState(undefined); const googleBtn=useRef(null);
-  async function googleDone(resp){try{const d=await post('/api/auth/google',{credential:resp.credential});
-    if(d.pending_token){setToken(d.pending_token);setTab('signup');
-      setStep(d.status==='code_required'?2:3);setMsg(d.message);}
-    else onLogin();}catch(err){setMsg(err.message)}}
+  const [busy,setBusy]=useState(false); const busyRef=useRef(false); const msgRef=useRef(null);
+  const [proofUrl,setProofUrl]=useState(null);
+  useEffect(()=>{if(msg&&msgRef.current)msgRef.current.scrollIntoView({behavior:'smooth',block:'center'});},[msg]);
+  useEffect(()=>{if(!proof){setProofUrl(null);return;}
+    const u=URL.createObjectURL(proof);setProofUrl(u);
+    return ()=>URL.revokeObjectURL(u);},[proof]);
+  function guard(fn){return async(...a)=>{if(busyRef.current)return;
+    busyRef.current=true;setBusy(true);
+    try{await fn(...a);}finally{busyRef.current=false;setBusy(false);}};}
+  function resume(d){setToken(d.pending_token);setTab('signup');
+    setStep(d.step||(d.status==='code_required'?2:d.status==='pending'?4:3));
+    setMsg(d.message||'');}
+  const googleDone=guard(async(resp)=>{try{const d=await post('/api/auth/google',{credential:resp.credential});
+    if(d.pending_token)resume(d); else onLogin();}catch(err){setMsg(err.message)}});
   useEffect(()=>{api('/api/auth/google/config').then(setGoogleCfg).catch(()=>setGoogleCfg({configured:false}));},[]);
-  useEffect(()=>{if(!googleCfg||!googleCfg.configured||!googleBtn.current)return;
+  useEffect(()=>{if(!googleCfg||!googleCfg.configured||!googleBtn.current||step!==1)return;
     function render(){if(window.google&&window.google.accounts&&googleBtn.current){
       window.google.accounts.id.initialize({client_id:googleCfg.client_id,callback:googleDone});
       googleBtn.current.innerHTML='';
       window.google.accounts.id.renderButton(googleBtn.current,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:Math.min(320,Math.max(220,window.innerWidth-110))});}}
     if(window.google){render();return;}
-    const sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;sc.onload=render;
+    if(document.querySelector('script[src="https://accounts.google.com/gsi/client"]')){
+      const t=setInterval(()=>{if(window.google){clearInterval(t);render();}},300);
+      setTimeout(()=>clearInterval(t),8000);return;}
+    const sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;
+    sc.onload=render;
+    sc.onerror=()=>setMsg('Google sign-in could not load — check your connection, or log in below.');
     document.head.appendChild(sc);},[googleCfg,tab,step]);
-  async function login(e){e.preventDefault();try{await post('/api/login',{identifier:id,password:pw});onLogin()}catch(err){setMsg(err.message)}}
-  async function signup(e){e.preventDefault();try{const d=await post('/api/signup',{username:user,email,password:pw,website,form_age_ms:Date.now()-formStart.current});
-    setToken(d.pending_token);setStep(2);setMsg(d.message)}catch(err){setMsg(err.message)}}
-  async function verify(){try{const d=await post('/api/verify',{pending_token:token,code});
+  const login=guard(async(e)=>{e.preventDefault();
+    try{const d=await post('/api/login',{identifier:id,password:pw});
+      if(d.pending_token)resume(d); else onLogin();}
+    catch(err){setMsg(err.message)}});
+  const signup=guard(async(e)=>{e.preventDefault();
+    try{const d=await post('/api/signup',{username:user,email,password:pw,website,form_age_ms:Date.now()-formStart.current});
+    setToken(d.pending_token);setStep(2);setMsg(d.message)}catch(err){setMsg(err.message)}});
+  const verify=guard(async(e)=>{if(e)e.preventDefault();
+    try{const d=await post('/api/verify',{pending_token:token,code:code.replace(/[\s-]/g,'')});
     if(d.status==='approved'){onLogin();return}
-    setStep(d.status==='pending'?4:3);setMsg(d.message||'Gmail verified ✓')}catch(err){setMsg(err.message)}}
-  async function upload(){if(!proof)return setMsg('Pick a picture first');
+    setStep(d.step||(d.status==='pending'?4:3));setMsg(d.message||'Gmail verified ✓')}catch(err){setMsg(err.message)}});
+  const resend=guard(async()=>{try{const d=await post('/api/resend-code',{pending_token:token});setMsg(d.message)}catch(err){setMsg(err.message)}});
+  const upload=guard(async()=>{if(!proof)return setMsg('Pick a picture first');
+    if(proof.size>5*1024*1024)return setMsg('Picture max 5 MB — pick a smaller one');
+    if(!['image/png','image/jpeg','image/webp'].includes(proof.type))
+      return setMsg('Picture must be PNG, JPG or WebP');
     const buf=await proof.arrayBuffer();let bin='';new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
-    try{const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});setStep(4);setMsg(d.message)}catch(err){setMsg(err.message)}}
+    try{const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});
+      setStep(4);setMsg(d.message);}catch(err){setMsg(err.message)}});
   return <section className="hero"><div className="card">
     <img className="pic authpic" src={HERO} alt="VicX character"/>
     <h1>VicX <span>beta</span></h1>
@@ -342,53 +414,72 @@ function Auth({onLogin}){
       <button className={tab==='login'?'on':''} onClick={()=>setTab('login')}>Log in</button>
       <button className={tab==='signup'?'on':''} onClick={()=>setTab('signup')}>Sign up</button>
     </div>
-    <div className="googlebox">
+    {step===1&&<div><div className="googlebox">
       <div className="glabel">Continue with Google</div>
       {googleCfg&&googleCfg.configured
         ? <div className="gbtnwrap"><div ref={googleBtn}></div></div>
         : <p className="steps" style={{margin:'2px 0'}}>{googleCfg?'Sign in with Google: setup needed — owner adds the Google OAuth client ID in settings.':'Loading Google sign-in…'}</p>}
       <div className="gnote">Google sign-in still sends a verification code once, then proof picture + owner approval.</div>
     </div>
-    <div className="divider"><span>or log in / sign up below</span></div>
+    <div className="divider"><span>or log in / sign up below</span></div></div>}
     {tab==='login'
-      ? <form onSubmit={login}><input placeholder="Username or Gmail" value={id} onChange={e=>setId(e.target.value)} required/>
-          <input type="password" placeholder="Password" value={pw} onChange={e=>setPw(e.target.value)} required/>
-          <button style={{width:'100%'}}>Log in</button></form>
+      ? <form onSubmit={login}><input placeholder="Username or Gmail" autoComplete="username" value={id} onChange={e=>setId(e.target.value)} required/>
+          <input type="password" placeholder="Password" autoComplete="current-password" value={pw} onChange={e=>setPw(e.target.value)} required/>
+          <button style={{width:'100%'}} disabled={busy}>{busy?'Logging in…':'Log in'}</button></form>
       : <div><p className="steps"><b>1</b> Create account → <b>2</b> Verify Gmail code → <b>3</b> Subscription-proof picture → <b>4</b> Approval check → login unlocks.</p>
-          {step===1&&<form onSubmit={signup}><input placeholder="Username" value={user} onChange={e=>setUser(e.target.value)} required/>
-            <input placeholder="Your Gmail" type="email" value={email} onChange={e=>setEmail(e.target.value)} required/>
-            <input type="password" placeholder="Password (8+ characters)" value={pw} onChange={e=>setPw(e.target.value)} required/>
+          {step===1&&<form onSubmit={signup}><input placeholder="Username" autoComplete="username" value={user} onChange={e=>setUser(e.target.value)} required/>
+            <input placeholder="Your Gmail" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required/>
+            <input type="password" placeholder="Password (8+ characters)" autoComplete="new-password" value={pw} onChange={e=>setPw(e.target.value)} required/>
             <input name="website" tabIndex="-1" autoComplete="off" aria-hidden="true" style={{position:'absolute',left:'-9999px',width:1,height:1,opacity:0}} value={website} onChange={e=>setWebsite(e.target.value)}/>
-            <button style={{width:'100%'}}>Create account — atlas emails my code</button></form>}
-          {step===2&&<div><p className="steps"><b>Verify your Gmail:</b> we emailed you a 6-digit code — check your inbox (and spam folder) 📧 It expires in 30 minutes, one code at a time. Google sign-in still needs this code once.</p>
-            <input placeholder="6-digit code" inputMode="numeric" maxLength="6" value={code} onChange={e=>setCode(e.target.value)}/>
-            <button style={{width:'100%'}} onClick={verify}>Verify code</button>
-            <button style={{width:'100%',marginTop:8}} onClick={async()=>{try{const d=await post('/api/resend-code',{pending_token:token});setMsg(d.message)}catch(err){setMsg(err.message)}}}>Resend code (one at a time)</button></div>}
+            <button style={{width:'100%'}} disabled={busy}>{busy?'Creating…':'Create account — atlas emails my code'}</button></form>}
+          {step===2&&<form onSubmit={verify}><p className="steps"><b>Verify your Gmail:</b> we emailed you a 6-digit code — check your inbox (and spam folder) 📧 It expires in 30 minutes, one code at a time. Google sign-in still needs this code once.</p>
+            <input placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength="9" value={code} onChange={e=>setCode(e.target.value.replace(/[\s-]/g,''))}/>
+            <button style={{width:'100%'}} disabled={busy}>{busy?'Checking…':'Verify code'}</button>
+            <button type="button" style={{width:'100%',marginTop:8}} disabled={busy} onClick={resend}>Resend code (one at a time)</button></form>}
           {step===3&&<div><label className="steps">Picture proving you subscribed (PNG/JPG/WebP, max 5 MB)</label>
-            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setProof(e.target.files[0])}/>
-            {proof&&<img src={URL.createObjectURL(proof)} style={{maxWidth:'100%',borderRadius:14}}/>}
-            <button style={{width:'100%'}} onClick={upload}>Send application for approval</button></div>}
+            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files[0];
+              if(f&&f.size>5*1024*1024){setMsg('Picture max 5 MB — pick a smaller one');return;}
+              if(f&&!['image/png','image/jpeg','image/webp'].includes(f.type)){setMsg('Picture must be PNG, JPG or WebP');return;}
+              setProof(f||null);}}/>
+            {proofUrl&&<img src={proofUrl} style={{maxWidth:'100%',borderRadius:14}}/>}
+            <button style={{width:'100%'}} disabled={busy} onClick={upload}>{busy?'Sending…':'Send application for approval'}</button></div>}
           {step===4&&<div><p className="steps">⏳ Application sent — the owner personally checks your Gmail + subscription picture. Login unlocks after approval; sign in again once approved.</p></div>}
         </div>}
-    {msg&&<div className="msg">{msg}</div>}
+    {msg&&<div className="msg" ref={msgRef}>{msg}</div>}
   </div></section>;
 }
 
 function VideoCard({job}){
-  const name='vicx-'+(job.prompt||job.rule||'town-story').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.mp4';
-  const videoUrl=useApiObjectUrl(`/api/jobs/${job.id}/video`);
-  async function download(){try{const blob=await apiBlob(`/api/jobs/${job.id}/download`);const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),4000);}catch(e){}}
-  async function save(){
-    try{const blob=await apiBlob(`/api/jobs/${job.id}/video`);
-      const file=new File([blob],name,{type:'video/mp4'});
-      if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return;}
+  const title=((job.prompt||job.rule||'town story').replace(/^TITLE:\s*/,'').split('\n')[0]||'town story').slice(0,80);
+  const name=('vicx-'+title.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')).slice(0,60)+'.mp4';
+  const [url,setUrl]=useState(null),[blob,setBlob]=useState(null);
+  const [state,setState]=useState('idle'),[err,setErr]=useState('');
+  const busyRef=useRef(false);
+  async function load(){if(busyRef.current)return blob;busyRef.current=true;
+    setState('loading');setErr('');
+    try{const b=await apiBlob(`/api/jobs/${job.id}/video`);
+      setBlob(b);setUrl(URL.createObjectURL(b));setState('ready');return b;}
+    catch(e){setState('error');setErr(e.message||'Video failed to load');return null;}
+    finally{busyRef.current=false;}}
+  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
+  async function download(){const b=blob||await load();if(!b)return;
+    const u=url||URL.createObjectURL(b);const a=document.createElement('a');
+    a.href=u;a.download=name;a.click();}
+  async function save(){const b=blob||await load();if(!b)return;
+    try{const file=new File([b],name,{type:'video/mp4'});
+      if(navigator.canShare&&navigator.canShare({files:[file]})){
+        await navigator.share({files:[file],title:name});return;}
       throw 0;
-    }catch(e){download();}
-  }
+    }catch(e){download();}}
   return <div className="videocard">
     <b>🎬 Your video is ready</b>
-    <div className="steps">{job.engine==='vic'?'Vic Engine':'Vic Engine Light'} · {job.prompt||job.rule} · {job.backend==='colab_gpu'?'Rendered on Colab GPU':job.backend==='cpu_fallback'?'GPU on queue — using CPU cores (preview render)':'preview render'}</div>
-    {videoUrl?<video controls playsInline preload="metadata" src={videoUrl}/>:<div className="steps">Loading video…</div>}
+    <div className="steps">{job.engine==='vic'?'Vic Engine':'Vic Engine Light'} · {title} · {job.backend==='colab_gpu'?'Rendered on Colab GPU':job.backend==='cpu_fallback'?'GPU on queue — using CPU cores (preview render)':'preview render'}</div>
+    {state==='ready'&&url
+      ? <video controls playsInline preload="metadata" src={url} autoPlay/>
+      : state==='error'
+        ? <div className="steps">⚠️ {err}<br/><button className="alt" onClick={load}>Retry loading video</button></div>
+        : <div className="steps"><button className="green" disabled={state==='loading'} onClick={load}>
+            {state==='loading'?'Loading video…':'▶ Play video'}</button></div>}
     <div className="row">
       <button className="green" onClick={download}>⬇ Download</button>
       <button onClick={save}>📸 Save to Pictures</button>
@@ -399,20 +490,31 @@ function VideoCard({job}){
 
 
 function Locked({unlock,onUnlocked}){
-  const [key,setKey]=useState(''),[msg,setMsg]=useState('');
-  useEffect(()=>{const h=new URLSearchParams(location.search).get('hash')||new URLSearchParams(location.search).get('token');
-    if(h)setKey(h);},[]);
-  async function verify(){try{const d=await post('/api/unlock/verify',{token:key});setMsg(d.message);onUnlocked();}
-    catch(e){setMsg(e.message);}}
+  const [key,setKey]=useState(''),[msg,setMsg]=useState(''),[busy,setBusy]=useState(false);
+  const busyRef=useRef(false);
+  async function verifyWith(token){if(busyRef.current||!token)return;
+    busyRef.current=true;setBusy(true);
+    try{const d=await post('/api/unlock/verify',{token});setMsg(d.message);onUnlocked();}
+    catch(e){setMsg(e.message);}
+    finally{busyRef.current=false;setBusy(false);}}
+  useEffect(()=>{const q=new URLSearchParams(location.search);
+    const h=q.get('hash')||q.get('token');
+    if(h){setKey(h);
+      // scrub the key from the URL, then auto-submit it
+      q.delete('hash');q.delete('token');
+      const rest=q.toString();
+      history.replaceState(null,'',location.pathname+(rest?'?'+rest:''));
+      verifyWith(h);}},[]);
   return <section className="hero"><div className="card">
     <img className="pic authpic" src={HERO} alt="VicX character"/>
     <h1>VicX <span>beta</span></h1>
     <p className="sub">🔒 Locked — every 24 hours you need a fresh key.<br/>{unlock.message}</p>
     {unlock.workink_configured
-      ? <div><a href={unlock.get_key_url} target="_blank" rel="noreferrer"><button className="green" style={{width:'100%'}}>🔑 Get key (work.ink)</button></a>
+      ? <form onSubmit={e=>{e.preventDefault();verifyWith(key);}}>
+        <a href={unlock.get_key_url} target="_blank" rel="noreferrer"><button type="button" className="green" style={{width:'100%'}}>🔑 Get key (work.ink)</button></a>
         <p className="steps">Do the work.ink steps, copy your key, paste it here. One key = 24 hours unlocked.</p>
-        <input placeholder="Paste your work.ink key" value={key} onChange={e=>setKey(e.target.value)}/>
-        <button style={{width:'100%'}} onClick={verify}>Unlock VicX for 24 hours</button></div>
+        <input placeholder="Paste your work.ink key" autoComplete="off" value={key} onChange={e=>setKey(e.target.value)}/>
+        <button style={{width:'100%'}} disabled={busy}>{busy?'Unlocking…':'Unlock VicX for 24 hours'}</button></form>
       : <div className="msg">work.ink is not set up yet. No fake unlocks here.</div>}
     {msg&&<div className="msg">{msg}</div>}
     <button className="alt" style={{width:'100%',marginTop:10}} onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button>
@@ -425,7 +527,9 @@ function ActivityPanel({events,busy,elapsed}){
   useEffect(()=>{if(busy)setOpen(true);},[busy]);
   if(!events||!events.length)return null;
   const latestRun=[...events].reverse().find(e=>e.run_id&&!e.run_id.startsWith('job-'));
-  const runEvents=latestRun?events.filter(e=>e.run_id===latestRun.run_id||(e.id>latestRun.id)):events.slice(-20);
+  const runJobIds=new Set(events.filter(e=>latestRun&&e.run_id===latestRun.run_id&&e.job_id).map(e=>e.job_id));
+  const runEvents=latestRun?events.filter(e=>e.run_id===latestRun.run_id||
+    (e.run_id&&e.run_id.startsWith('job-')&&e.job_id&&runJobIds.has(e.job_id))):events.slice(-20);
   const thought=[...runEvents].reverse().find(e=>e.kind==='thought');
   const cmds=runEvents.filter(e=>e.kind==='command');
   const lastCmd=cmds[cmds.length-1];
@@ -450,7 +554,7 @@ function ActivityPanel({events,busy,elapsed}){
             <span className="ran">{running?'Running':'Ran'}</span>
             <span className="cmd">{e.title}</span>
             <span className={'st'+(e.status==='error'?' err':running?' run':'')}>
-              {running?<span className="spin"/>:e.status==='error'?'✕ failed':'✓ done'}</span>
+              {running?<span className="spin"/>:e.status==='error'?'✕ failed':e.status==='stopped'?'■ stopped':'✓ done'}</span>
             {chev(co)}
           </button>
           <div className={'ranwrap'+(co?' open':'')}><div className="ranout">
@@ -472,44 +576,83 @@ function ChatApp({me,unlock}){
   const [folders,setFolders]=useState([]),[profile,setProfile]=useState(me),[panel,setPanel]=useState(null),[showProfile,setShowProfile]=useState(false),[usage,setUsage]=useState(null),[dragChat,setDragChat]=useState(null);
   const [chars,setChars]=useState([]),[charId,setCharId]=useState(null),[importLink,setImportLink]=useState(''),[showImport,setShowImport]=useState(false),[importMsg,setImportMsg]=useState('');
   const msgsRef=useRef(null);
+  const [dismissed,setDismissed]=useState(()=>{try{return JSON.parse(localStorage.getItem('vicx-dismissed-jobs')||'[]');}catch(e){return[];}});
+  const [importBusy,setImportBusy]=useState(false);
+  const [pwMsg,setPwMsg]=useState('');
+  const openSeq=useRef(0), nearBottomRef=useRef(true), forceScrollRef=useRef(true);
+  const activityCursor=useRef(0), profileWrapRef=useRef(null), composerRef=useRef(null);
+  const busyRef=useRef(false);
   async function loadChats(openFirst){const d=await api('/api/chats');setChats(d.chats);
     if(openFirst&&d.chats.length&&!current)openChat(d.chats[0].id);}
   async function loadSuggestions(id){const seq=++suggestSeq.current;try{const d=await api(id?`/api/chats/${id}/suggestions`:'/api/suggestions');if(seq===suggestSeq.current&&d.suggestions&&d.suggestions.length)setSuggestions(d.suggestions);}catch(e){}}
-  async function loadActivity(id){try{const d=await api(`/api/chats/${id}/activity`);setActivity(d.events||[]);}catch(e){}}
-  async function openChat(id){setCurrent(id);setSide(false);const d=await api(`/api/chats/${id}/messages`);setMsgs(d.messages);loadJobs();loadSuggestions(id);loadActivity(id);}
-  async function loadJobs(){try{const d=await api('/api/jobs');setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);}catch(e){}}
+  async function loadActivity(id,reset){try{
+      const after=reset?0:activityCursor.current;
+      const d=await api(`/api/chats/${id}/activity?after=${after}`);
+      if(d.latest_id)activityCursor.current=Math.max(activityCursor.current,d.latest_id);
+      if(reset||!after)setActivity(d.events||[]);
+      else if(d.events&&d.events.length)setActivity(prev=>{
+        const seen=new Set(prev.map(e=>e.id));
+        return [...prev,...d.events.filter(e=>!seen.has(e.id))];});
+    }catch(e){}}
+  async function openChat(id){const seq=++openSeq.current;
+    setCurrent(id);setSide(false);setMsgs([]);setActivity([]);activityCursor.current=0;
+    forceScrollRef.current=true;
+    try{const d=await api(`/api/chats/${id}/messages`);
+      if(seq!==openSeq.current)return;
+      setMsgs(d.messages);
+      if(d.chat&&d.chat.engine)setEngine(d.chat.engine);
+    }catch(e){if(seq===openSeq.current)alert(e.message);return;}
+    loadJobs(id);loadSuggestions(id);loadActivity(id,true);}
+  async function loadJobs(chatId){try{const id=chatId!==undefined?chatId:current;
+      const d=await api(id?`/api/jobs?chat_id=${id}`:'/api/jobs');
+      setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);}catch(e){}}
   async function loadFolders(){try{const d=await api('/api/folders');setFolders(d.folders||[]);}catch(e){}}
   async function loadSettings(){try{const d=await api('/api/settings');setProfile(d.profile);setUsage(d.usage);
     document.body.classList.toggle('light',d.profile.theme==='white');
     document.body.dataset.accent=d.profile.accent||'sky';
-    try{localStorage.setItem('vicx-theme',d.profile.theme);}catch(e){}}catch(e){}}
+    try{localStorage.setItem('vicx-theme',d.profile.theme);localStorage.setItem('vicx-accent',d.profile.accent||'sky');}catch(e){}}catch(e){}}
   async function saveSettings(patch){const d=await post('/api/settings',patch);setProfile(d.profile);setUsage(d.usage);
     document.body.classList.toggle('light',d.profile.theme==='white');
     document.body.dataset.accent=d.profile.accent||'sky';
-    try{localStorage.setItem('vicx-theme',d.profile.theme);}catch(e){}}
+    try{localStorage.setItem('vicx-theme',d.profile.theme);localStorage.setItem('vicx-accent',d.profile.accent||'sky');}catch(e){}}
   async function loadChars(){try{const d=await api('/api/characters');setChars(d.characters);}catch(e){}}
   useEffect(()=>{try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');}catch(e){} loadSettings();loadFolders();loadChars();api('/api/engines').then(d=>{setEngines(d.engines);setRules(d.rules)});loadChats(true);loadJobs();loadSuggestions(null);},[]);
-  useEffect(()=>{if(msgsRef.current)msgsRef.current.scrollTop=1e9;},[msgs,jobs,activity]);
+  useEffect(()=>{const el=msgsRef.current;if(!el)return;
+    if(forceScrollRef.current||nearBottomRef.current){el.scrollTop=1e9;forceScrollRef.current=false;}},[msgs,jobs,activity]);
+  useEffect(()=>{const ta=composerRef.current;if(!ta)return;
+    ta.style.height='auto';ta.style.height=Math.min(120,ta.scrollHeight)+'px';},[prompt]);
+  useEffect(()=>{if(!showProfile)return;
+    function onDoc(e){if(profileWrapRef.current&&!profileWrapRef.current.contains(e.target))setShowProfile(false);}
+    document.addEventListener('mousedown',onDoc);
+    return ()=>document.removeEventListener('mousedown',onDoc);},[showProfile]);
   useEffect(()=>{if(!jobs.some(j=>['queued','running','queued_colab_gpu','rendering_colab_gpu','running_cpu'].includes(j.status)))return;
-    const t=setTimeout(()=>{loadJobs();if(current){api(`/api/chats/${current}/messages`).then(d=>setMsgs(d.messages));loadActivity(current);}},3500);
+    const t=setTimeout(()=>{loadJobs(current);if(current){const id=current;
+      api(`/api/chats/${id}/messages`).then(d=>{if(id===current)setMsgs(d.messages);}).catch(()=>{});
+      loadActivity(id);}},3500);
     return ()=>clearTimeout(t);},[jobs]);
   async function newChat(folderId){const d=await post('/api/chats',{engine,folder_id:folderId||null});await loadChats();openChat(d.chat_id);}
   async function newFolder(){const name=window.prompt('Folder name');if(name===null)return;
     await post('/api/folders',{name:name||'New folder'});loadFolders();}
   async function moveChat(chatId,folderId){await post(`/api/chats/${chatId}/move`,{folder_id:folderId});loadChats();}
-  async function send(textArg,ruleArg){const text=(textArg!==undefined?textArg:prompt).trim();if(!text||busy)return;
-    setBusy(true);setPrompt('');setElapsed(0);
+  async function send(textArg,ruleArg){const text=(textArg!==undefined?textArg:prompt).trim();
+    if(!text||busy||busyRef.current)return;
+    busyRef.current=true;setBusy(true);
+    if(textArg===undefined)setPrompt('');  // chip tap preserves the draft
+    forceScrollRef.current=true;
+    setElapsed(0);
     const runId='run-'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
     const t0=Date.now();const tick=setInterval(()=>setElapsed(Math.round((Date.now()-t0)/1000)),250);
-    let poll=null;
-    try{let id=current;if(!id){const d=await post('/api/chats',{engine});id=d.chat_id;setCurrent(id);}
+    let poll=null,id=current;
+    try{if(!id){const d=await post('/api/chats',{engine});id=d.chat_id;setCurrent(id);loadChats();}
       setMsgs(m=>[...m,{role:'user',text}]);
       poll=setInterval(()=>loadActivity(id),700);loadActivity(id);
       const d=await post(`/api/chats/${id}/message`,{text,engine,rule:ruleArg||'',character_id:charId,run_id:runId});
       if(d.video_quota)setQuota(d.video_quota);
-      await openChat(id);loadJobs();
-    }catch(e){alert(e.message);if(current)openChat(current);}
-    if(poll)clearInterval(poll);clearInterval(tick);setBusy(false);}
+      await openChat(id);loadJobs(id);loadChats();
+    }catch(e){alert(e.message);
+      if(textArg===undefined)setPrompt(prev=>prev||text);  // restore draft
+      if(id)openChat(id);}
+    if(poll)clearInterval(poll);clearInterval(tick);busyRef.current=false;setBusy(false);}
   const chatJobs=jobs.filter(j=>j.chat_id===current);
   function chatRow(c){return <div key={c.id} draggable={true}
       onDragStart={()=>setDragChat(c.id)} onDragEnd={()=>setDragChat(null)}
@@ -520,9 +663,10 @@ function ChatApp({me,unlock}){
         const opts=folders.map((f,i)=>(i+1)+'. '+f.name).join('\n');
         const pick=window.prompt('Move to folder:\n0. No folder'+(opts?'\n'+opts:''),'0');
         if(pick===null)return;const n=parseInt(pick,10);
-        moveChat(c.id,n>0&&folders[n-1]?folders[n-1].id:null);}}>📁</button>
-      <button aria-label="Rename chat" onClick={async e=>{e.stopPropagation();const t=promptRename();if(t){await post(`/api/chats/${c.id}/rename`,{title:t});loadChats();}}}>✎</button>
-      <button aria-label="Delete chat" onClick={async e=>{e.stopPropagation();if(confirm('Delete this chat? Its render notebooks, queued jobs and videos will also be deleted.')){await post(`/api/chats/${c.id}/delete`);if(current===c.id){setCurrent(null);setMsgs([]);}loadChats();}}}>🗑</button>
+        if(!/^\d+$/.test(pick.trim())||n<0||n>folders.length){alert('Pick a folder number from the list — chat not moved.');return;}
+        moveChat(c.id,n>0?folders[n-1].id:null);}}>📁</button>
+      <button aria-label="Rename chat" onClick={async e=>{e.stopPropagation();const t=window.prompt('Rename chat',c.title);if(t&&t.trim()){await post(`/api/chats/${c.id}/rename`,{title:t.trim()});loadChats();}}}>✎</button>
+      <button aria-label="Delete chat" onClick={async e=>{e.stopPropagation();if(confirm('Delete this chat? Its render notebooks, queued jobs and videos will also be deleted.')){await post(`/api/chats/${c.id}/delete`);if(current===c.id){setCurrent(null);setMsgs([]);setActivity([]);setSuggestions([]);setJobs([]);activityCursor.current=0;}loadChats();}}}>🗑</button>
       </span></div>;}
   return <section className="app">
     <div className={'scrim'+(side?' on':'')} onClick={()=>setSide(false)}></div>
@@ -542,7 +686,7 @@ function ChatApp({me,unlock}){
             onDrop={e=>{e.preventDefault();e.currentTarget.classList.remove('dragover');if(dragChat)moveChat(dragChat,f.id);setDragChat(null);}}
             onClick={async()=>{await post(`/api/folders/${f.id}/collapse`,{collapsed:!f.collapsed});loadFolders();}}>
             <span className={'chev'+(f.collapsed?'':' up')}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="m6 9 6 6 6-6"/></svg></span>
-            <span>📁 {f.name}</span><span style={{opacity:.55,fontSize:12}}>{fc.length}</span>
+            <span className="foldername">📁 {f.name}</span><span style={{opacity:.55,fontSize:12}}>{fc.length}</span>
             <span className="acts" onClick={e=>e.stopPropagation()}>
               <button title="New chat in folder" aria-label="New chat in folder" onClick={()=>newChat(f.id)}>＋</button>
               <button title="Rename folder" aria-label="Rename folder" onClick={async()=>{const n=window.prompt('Rename folder',f.name);if(n){await post(`/api/folders/${f.id}/rename`,{name:n});loadFolders();}}}>✎</button>
@@ -557,10 +701,10 @@ function ChatApp({me,unlock}){
         </div>
         {chats.length===0&&<div className="sideempty">No chats yet.<br/>Start one and tell VicX your town rule.</div>}
       </div>
-      <div className="profilewrap">
+      <div className="profilewrap" ref={profileWrapRef}>
         {showProfile&&<div className="profilemenu">
-          <button onClick={()=>{setShowProfile(false);setPanel('settings');loadSettings();}}>⚙️ Settings</button>
-          <button onClick={()=>{setShowProfile(false);setPanel('appearance');loadSettings();}}>🎨 Appearance</button>
+          <button onClick={()=>{setShowProfile(false);setSide(false);setPanel('settings');loadSettings();}}>⚙️ Settings</button>
+          <button onClick={()=>{setShowProfile(false);setSide(false);setPanel('appearance');loadSettings();}}>🎨 Appearance</button>
           {profile&&profile.is_owner&&<button onClick={()=>{location.href='/admin';}}>Admin</button>}
           <button onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button>
         </div>}
@@ -574,18 +718,18 @@ function ChatApp({me,unlock}){
     </aside>
     <div className="main">
       <div className="top"><button className="iconbtn" id="menuBtn" onClick={()=>setSide(!side)}>☰</button>
-        <img src={HERO}/><b>VicX</b><span className="quota">@{me.username}{me.priority?' ⚡':''}</span>
+        <img src={HERO}/><b>VicX</b><span className="quota hideSmall">@{me.username}{me.priority?' ⚡':''}</span>
         <span className="sp"></span>
-        <span className="quota">{unlock&&unlock.owner_bypass?'':unlock&&unlock.seconds_left>0?'🔓 '+Math.floor(unlock.seconds_left/3600)+'h left':''}
+        <span className="quota hideSmall">{unlock&&unlock.owner_bypass?'':unlock&&unlock.seconds_left>0?'🔓 '+Math.floor(unlock.seconds_left/3600)+'h left':''}
         {quota&&!quota.exempt?' 🎬 '+quota.remaining+'/'+quota.limit:''}</span>
         {me.is_owner&&<button className="adminbtn" onClick={()=>{location.href='/admin';}}>Admin</button>}
         <button className="iconbtn" onClick={()=>setShowImport(!showImport)}>Import</button>
 </div>
-      {showImport&&<div style={{padding:'13px 18px',borderBottom:'1px solid #1c1c1c',background:'#050505'}}>
+      {showImport&&<div className="importpanel">
         <b>Import your Roblox character</b>
         <p className="steps">Paste your Roblox avatar/profile link (roblox.com/users/…/profile) or username. We fetch your avatar and save it to your account.</p>
         <div className="row"><input placeholder="https://www.roblox.com/users/123/profile or username" value={importLink} onChange={e=>setImportLink(e.target.value)}/>
-        <button className="green" onClick={async()=>{setImportMsg('Importing…');try{const d=await post('/api/import',{link:importLink});setImportMsg(d.message);setCharId(d.character_id);loadChars();}catch(e){setImportMsg(e.message);}}}>Import</button></div>
+        <button className="green" disabled={importBusy} onClick={async()=>{if(importBusy)return;setImportBusy(true);setImportMsg('Importing…');try{const d=await post('/api/import',{link:importLink});setImportMsg(d.message);setCharId(d.character_id);loadChars();}catch(e){setImportMsg(e.message);}finally{setImportBusy(false);}}}>{importBusy?'Importing…':'Import'}</button></div>
         {importMsg&&<div className="msg">{importMsg}</div>}
       </div>}
       {(showImport&&chars.length>0)&&<div className="charrow"><span className="steps" style={{alignSelf:'center'}}>My characters:</span>
@@ -596,16 +740,21 @@ function ChatApp({me,unlock}){
           <button className="alt" style={{padding:'4px 9px',fontSize:12}} onClick={async()=>{if(confirm('Delete '+ch.username+' from your characters?')){await post(`/api/characters/${ch.id}/delete`);if(charId===ch.id)setCharId(null);loadChars();}}}>🗑</button>
         </span>)}
       </div>}
-      <div className="msgs" ref={msgsRef}>
+      <div className="msgs" ref={msgsRef} onScroll={e=>{const el=e.currentTarget;
+        nearBottomRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<140;}}>
         {msgs.map((m,i)=><div key={i} className={'bubble '+(m.role==='user'?'me':'bot')}>{m.text}</div>)}
         <ActivityPanel events={activity} busy={busy} elapsed={elapsed}/>
-        {chatJobs.filter(j=>j.status!=='done').map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · {j.engine} · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}</div>)}
+        {chatJobs.filter(j=>j.status!=='done'&&!dismissed.includes(j.id)).map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · {j.engine} · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status==='queued_local'?'queued':j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}
+          {(j.status==='failed'||j.status==='cancelled')&&<span> <button className="alt" onClick={async()=>{try{await post(`/api/jobs/${j.id}/retry`);loadJobs(current);}catch(e){alert(e.message);}}}>Retry</button>
+          <button className="alt" onClick={()=>{const next=[...dismissed,j.id];setDismissed(next);
+            try{localStorage.setItem('vicx-dismissed-jobs',JSON.stringify(next));}catch(e){}}}>Dismiss</button></span>}
+        </div>)}
         {chatJobs.filter(j=>j.status==='done'&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
       </div>
       <div className="composer"><div className="inner">
         {suggestions.length>0&&<div className="tryrow"><span className="trylabel">Try:</span>{suggestions.map((s,i)=><button key={i} disabled={busy} onClick={()=>send(s)}>{s}</button>)}</div>}
-        <div className="sendrow"><textarea rows="1" placeholder="Tell VicX your town rule…"
-          value={prompt} onChange={e=>setPrompt(e.target.value)} onFocus={()=>setTimeout(()=>{if(msgsRef.current)msgsRef.current.scrollTop=1e9;},300)}
+        <div className="sendrow"><textarea rows="1" ref={composerRef} placeholder="Tell VicX your town rule…"
+          value={prompt} onChange={e=>setPrompt(e.target.value)} onFocus={()=>setTimeout(()=>{if(msgsRef.current&&nearBottomRef.current)msgsRef.current.scrollTop=1e9;},300)}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}/>
           <button className="sendbtn" disabled={busy||!prompt.trim()} onClick={()=>send()}>{busy?'…':'Send'}</button></div>
         <div className="under">
@@ -636,6 +785,18 @@ function ChatApp({me,unlock}){
               style={{background:col}} onClick={()=>saveSettings({avatar_color:col})}/>)}</div>
           <button className="green" style={{width:'100%'}} onClick={()=>
             saveSettings({display_name:document.getElementById('dispName').value})}>Save profile</button>
+          <h3>Change password</h3>
+          <input type="password" placeholder="Current password" autoComplete="current-password" id="curPw"/>
+          <input type="password" placeholder="New password (8+ characters)" autoComplete="new-password" id="newPw"/>
+          <button className="alt" style={{width:'100%'}} onClick={async()=>{
+            try{const d=await post('/api/settings/change-password',{
+              current_password:document.getElementById('curPw').value,
+              new_password:document.getElementById('newPw').value});
+              setPwMsg(d.message);
+              document.getElementById('curPw').value='';
+              document.getElementById('newPw').value='';
+            }catch(e){setPwMsg(e.message);}}}>Change password</button>
+          {pwMsg&&<div className="msg">{pwMsg}</div>}
           <h3>Usage</h3>
           {usage&&<div className="usagegrid">
             <div><b>{usage.exempt?'∞':usage.videos_today+' / '+usage.video_limit}</b><span>videos today</span></div>
@@ -663,11 +824,10 @@ function ChatApp({me,unlock}){
       </div></div>}
 </section>;
 }
-function promptRename(){return window.prompt('Rename chat');}
 
 function Admin(){
   const [apps,setApps]=useState(null);
-  const [sec,setSec]=useState(null),[form,setForm]=useState({}),[secMsg,setSecMsg]=useState('');
+  const [sec,setSec]=useState(null),[form,setForm]=useState({}),[secMsg,setSecMsg]=useState(''),[secNonce,setSecNonce]=useState(0);
   const [users,setUsers]=useState([]),[actions,setActions]=useState([]);
   const [an,setAn]=useState(null);
   async function loadAnalytics(){try{const d=await api('/api/admin/analytics');setAn(d.analytics);}catch(e){}}
@@ -676,6 +836,7 @@ function Admin(){
     const a=await api('/api/admin/actions');setActions(a.actions);}catch(e){}}
   useEffect(()=>{if(apps)loadUsers();},[apps]);
   async function uact(u,act,body){if(act==='delete'&&!confirm('Delete user '+u.username+'?'))return;
+    if(act==='ban'&&!confirm('Ban '+u.username+'? They will be logged out.'))return;
     try{await post(`/api/admin/users/${u.id}/${act}`,body||{});loadUsers();load();}catch(e){alert(e.message);}}
   async function loadSec(){try{const d=await api('/api/admin/secrets');setSec(d.secrets);}catch(e){}}
   useEffect(()=>{if(apps)loadSec();},[apps]);
@@ -726,9 +887,9 @@ function Admin(){
         {!u.is_owner&&<div className="row" style={{flexWrap:'wrap',marginTop:6}}>
           {u.banned?<button className="alt" onClick={()=>uact(u,'unban')}>Unban</button>
                    :<button className="alt" onClick={()=>uact(u,'ban')}>🚫 Ban</button>}
-          <button className="alt" onClick={()=>uact(u,'timeout',{hours:1,reason:window.prompt('Timeout reason')||''})}>Timeout 1h</button>
-          <button className="alt" onClick={()=>uact(u,'timeout',{hours:24,reason:window.prompt('Timeout reason')||''})}>24h</button>
-          <button className="alt" onClick={()=>uact(u,'timeout',{hours:168,reason:window.prompt('Timeout reason')||''})}>7d</button>
+          <button className="alt" onClick={()=>{const r=window.prompt('Timeout reason');if(r===null)return;uact(u,'timeout',{hours:1,reason:r});}}>Timeout 1h</button>
+          <button className="alt" onClick={()=>{const r=window.prompt('Timeout reason');if(r===null)return;uact(u,'timeout',{hours:24,reason:r});}}>24h</button>
+          <button className="alt" onClick={()=>{const r=window.prompt('Timeout reason');if(r===null)return;uact(u,'timeout',{hours:168,reason:r});}}>7d</button>
           <button className="alt" onClick={()=>uact(u,'untimeout')}>Untimeout</button>
           <button className="alt" onClick={()=>uact(u,'reset-unlock')}>Reset unlock</button>
           {u.priority?<button className="alt" onClick={()=>uact(u,'unpriority')}>Revoke priority</button>
@@ -739,7 +900,7 @@ function Admin(){
       <h3>Admin actions log</h3>
       {actions.slice(0,20).map(a=><div key={a.id} className="steps">{new Date(a.created_at*1000).toLocaleString()} — {a.action} @{a.target_username} {a.detail}</div>)}
     </div>}
-    {apps&&<div className="appcard"><h2>Settings — API keys</h2><p className="steps"><b>Put your Kilo Code API key in the first box below, then Save keys.</b></p>
+    {apps&&<div className="appcard" key={'sec-'+secNonce+'-'+(sec?sec.kilo_model+sec.workink_link_url+sec.google_client_id:'')}><h2>Settings — API keys</h2><p className="steps"><b>Put your Kilo Code API key in the first box below, then Save keys.</b></p>
       <p className="steps">Saved only in data/secrets.json on this computer (chmod 600, never pushed, never shown back). Leave a field blank to keep the saved key, type CLEAR to remove it.</p>
       {sec&&<p className="steps">Open Cloud API: <b>{sec.roblox_open_cloud_configured?'✅ configured':'❌ not set'}</b> ·
         work.ink link: <b>{sec.workink_configured?'✅ configured':'❌ not set'}</b> ·
@@ -777,11 +938,13 @@ function Admin(){
       <input placeholder="your VicX username" defaultValue={sec?sec.owner_usernames.join(','):''} onChange={e=>setForm({...form,owner_usernames:e.target.value.split(',')})}/>
       <label className="steps"><input type="checkbox" style={{width:'auto'}} defaultChecked={sec?sec.owner_bypass:true} onChange={e=>setForm({...form,owner_bypass:e.target.checked})}/> Bypass the 24h key for the accounts above</label>
       <div className="row" style={{marginTop:10}}>
-        <button className="green" onClick={async()=>{const d=await post('/api/admin/secrets',form);setSec(d.secrets);setSecMsg('Saved securely ✓');}}>Save keys</button>
+        <button className="green" onClick={async()=>{try{const d=await post('/api/admin/secrets',form);
+          setSec(d.secrets);setForm({});setSecNonce(n=>n+1);setSecMsg('Saved securely ✓');}
+          catch(e){setSecMsg(e.message);}}}>Save keys</button>
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-roblox');setSecMsg(d.message);}}>Test Open Cloud</button>
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-workink');setSecMsg(d.message);}}>Test work.ink</button>
         <button className="alt" onClick={async()=>{setSecMsg('Testing Kilo AI…');const d=await post('/api/admin/secrets/test-kilo');setSecMsg(d.message);}}>Test Kilo AI</button>
-        <button className="alt" onClick={async()=>{setSecMsg('Sending test email…');const to=window.prompt('Send test email to:','')||'';const d=await post('/api/admin/secrets/test-mail',{email:to});setSecMsg(d.message);}}>Test email</button>
+        <button className="alt" onClick={async()=>{const to=window.prompt('Send test email to:','');if(to===null)return;setSecMsg('Sending test email…');try{const d=await post('/api/admin/secrets/test-mail',{email:to});setSecMsg(d.message);}catch(e){setSecMsg(e.message);}}}>Test email</button>
       </div>
       {secMsg&&<div className="msg">{secMsg}</div>}
     </div>}
@@ -789,13 +952,25 @@ function Admin(){
 }
 
 function Root(){
-  const [me,setMe]=useState(undefined),[unlock,setUnlock]=useState(null),[bootErr,setBootErr]=useState('');
-  async function refresh(){try{const d=await api('/api/me');setBootErr('');setMe(d.user??null);setUnlock(d.unlock??null);}
+  const [me,setMe]=useState(undefined),[unlock,setUnlock]=useState(null),[bootErr,setBootErr]=useState(''),[blockedMsg,setBlockedMsg]=useState('');
+  async function refresh(){try{const d=await api('/api/me');setBootErr('');setMe(d.user??null);setUnlock(d.unlock??null);
+      setBlockedMsg(d.blocked||'');}
     catch(e){setMe(null);setUnlock(null);setBootErr((e&&e.message)||'Could not reach the VicX server.');}}
   useEffect(()=>{refresh();},[]);
-  if(location.pathname==='/admin')return <Admin/>;
+  if(location.pathname==='/admin'||location.pathname==='/admin/')return <Admin/>;
+  if(blockedMsg&&!me)return <section className="hero"><div className="card">
+    <img className="pic authpic" src={HERO} alt="VicX character"/>
+    <h1>VicX <span>beta</span></h1><p className="sub">🚫 {blockedMsg}</p>
+    <button style={{width:'100%'}} onClick={()=>{setBlockedMsg('');refresh();}}>Back to log in</button>
+  </div></section>;
   if(me===undefined)return <section className="hero"><div className="card"><img className="pic authpic" src={HERO} alt="VicX character"/><h1>VicX <span>beta</span></h1><p className="sub">Loading log in / sign up…</p></div></section>;
   if(!me)return <div>{bootErr&&<div role="alert" style={{position:'fixed',top:12,left:'50%',transform:'translateX(-50%)',zIndex:50,width:'min(520px,calc(100% - 24px))',background:'#2a1207',border:'1px solid #9a3412',color:'#fed7aa',borderRadius:16,padding:'12px 14px',display:'flex',gap:10,alignItems:'center',boxShadow:'0 18px 50px #000'}}><span style={{flex:1,fontSize:14,lineHeight:1.4}}>{bootErr}</span><button onClick={refresh}>Retry</button></div>}<Auth onLogin={refresh}/></div>;
+  if(blockedMsg&&me)return <section className="hero"><div className="card">
+    <img className="pic authpic" src={HERO} alt="VicX character"/>
+    <h1>VicX <span>beta</span></h1><p className="sub">⏳ {blockedMsg}</p>
+    <button style={{width:'100%'}} onClick={refresh}>Check again</button>
+    <button className="alt" style={{width:'100%',marginTop:10}} onClick={async()=>{await post('/api/logout');location.reload();}}>Log out</button>
+  </div></section>;
   if(unlock&&!unlock.unlocked)return <Locked unlock={unlock} onUnlocked={refresh}/>;
   return <ChatApp me={me} unlock={unlock}/>;
 }

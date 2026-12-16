@@ -48,7 +48,8 @@ try:
     s, d = call(op, "/api/proof", {"pending_token": token, "data_base64": png}); assert s == 200 and d["status"] == "pending", d
     print("proof uploaded -> pending")
     s, d = call(op, "/api/login", {"identifier": "testvic", "password": "password123"})
-    assert s == 403 and d["status"] == "pending", d; print("login correctly blocked while pending")
+    assert s == 200 and d["status"] == "pending" and d["step"] == 4 and d["pending_token"], d
+    print("login while pending resumes at approval step (no session)")
     s, d = call(aop, "/api/admin/applications"); assert s == 401  # anon denied
     s, d = call(aop, "/api/login", {"identifier": "vic", "password": "owner-test-pw-123"}); assert s == 200, d
     s, d = call(aop, "/api/admin/applications"); app = d["applications"][0]

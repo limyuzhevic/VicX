@@ -111,11 +111,46 @@ def build_notebook(job_id, engine, title, script, prompt, jdir, character=None):
     code = _vic_code(job_id, title, script, prompt) if engine == "vic" \
         else _light_code(job_id, title, script, prompt)
     if character:
-        code = (f"# Imported Roblox character (Vic Engine set format): {character.get('name')}\n"
-                f"VICX_CHARACTER_SET = {character!r}\n"
-                "import json as _json; open('/content/vicx_character.json','w').write(_json.dumps(VICX_CHARACTER_SET, indent=2))\n"
-                "print('VICX_CHARACTER', VICX_CHARACTER_SET.get('name'), len(VICX_CHARACTER_SET.get('accessories',[])), 'accessories')\n"
-                ) + code
+        # Write the imported character into the cloned engine as a real
+        # set (Vic: sets/<name>.json; Light: template/sets/<name>.json
+        # converted to Light look format) so the cast can use it, and
+        # reference it as available cast in the script (done by app.py).
+        slug = "".join(ch if ch.isalnum() or ch == "_" else "_"
+                       for ch in str(character.get("name") or "imported")).strip("_") or "imported"
+        bc = character.get("body_colors") or {}
+        light_set = {"name": slug, "body": "normal", "face": "happy",
+                     "hair": {"style": "none"},
+                     "skin": bc.get("head") or "#f5d0a9",
+                     "top": {"kind": "plain", "color": bc.get("torso") or "#38bdf8"},
+                     "pants": {"kind": "plain", "color": bc.get("left_leg") or "#334155"},
+                     "scale": character.get("height") or 1.0, "wear": [],
+                     "why": character.get("description") or f"imported Roblox character {slug}"}
+        header = (
+            f"# Imported Roblox character (Vic Engine set format): {slug}\n"
+            f"VICX_CHARACTER_SET = {character!r}\n"
+            f"VICX_CHARACTER_SLUG = {slug!r}\n"
+            f"VICX_LIGHT_SET = {light_set!r}\n"
+            "import json as _json, os as _os, subprocess as _sp\n"
+            "open('/content/vicx_character.json','w').write(_json.dumps(VICX_CHARACTER_SET, indent=2))\n"
+            "def _vicx_install_character():\n"
+            "    for _dir, _data in (('/content/Vic-engine/sets', VICX_CHARACTER_SET),\n"
+            "                        ('/content/Vic-engine-light/template/sets', VICX_LIGHT_SET)):\n"
+            "        if _os.path.isdir(_dir):\n"
+            "            _path = _os.path.join(_dir, VICX_CHARACTER_SLUG + '.json')\n"
+            "            open(_path, 'w').write(_json.dumps(_data, indent=2))\n"
+            "            print('VICX_CHARACTER_SET_INSTALLED', _path)\n"
+            "    print('VICX_CHARACTER available cast:', VICX_CHARACTER_SLUG,\n"
+            "          len(VICX_CHARACTER_SET.get('accessories', [])), 'accessories')\n"
+        )
+        # install right after the engine clone / cd, before rendering
+        marker_vic = 'os.chdir("/content/Vic-engine")\n'
+        marker_light = 'os.chdir("/content/Vic-engine-light/template")\n'
+        if marker_vic in code:
+            code = header + code.replace(marker_vic, marker_vic + "_vicx_install_character()\n", 1)
+        elif marker_light in code:
+            code = header + code.replace(marker_light, marker_light + "_vicx_install_character()\n", 1)
+        else:
+            code = header + "_vicx_install_character()\n" + code
     (jdir / f"vicx-job-{job_id}.py").write_text(code)
     nb = {
         "nbformat": 4, "nbformat_minor": 0,

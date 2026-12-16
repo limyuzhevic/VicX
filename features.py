@@ -5,7 +5,7 @@ work.ink 24-hour key gate, Kilo Code AI chat (kilo-auto/free default).
 Secrets live only in data/secrets.json (chmod 600, gitignored) or env vars.
 Nothing here ever returns or logs a secret value.
 """
-import json, os, re, time, urllib.error, urllib.parse, urllib.request
+import ipaddress, json, os, re, socket, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -32,37 +32,125 @@ ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_AP
 
 def _secrets_path(): return DATA / "secrets.json"
 
+def _parse_bool(v, default=True):
+    if isinstance(v, bool): return v
+    if isinstance(v, (int, float)) and v in (0, 1): return bool(v)
+    if isinstance(v, str):
+        low = v.strip().lower()
+        if low in ("1", "true", "yes", "on"): return True
+        if low in ("0", "false", "no", "off", ""): return False
+    return default
+
+def _parse_usernames(v):
+    if isinstance(v, str):
+        items = re.split(r"[,\s]+", v)
+    elif isinstance(v, (list, tuple)):
+        items = [x for x in v if isinstance(x, str)]
+    else:
+        return []
+    out = []
+    for x in items:
+        x = x.strip()
+        if x and x.lower() not in [y.lower() for y in out]: out.append(x)
+    return out[:20]
+
 def load_secrets():
     cfg = {"owner_bypass": True, "owner_usernames": []}
     p = _secrets_path()
     if p.exists():
-        try: cfg.update(json.loads(p.read_text()))
+        try:
+            raw = json.loads(p.read_text())
+            if isinstance(raw, dict):
+                # canonical lowercase keys win; uppercase duplicates ignored
+                for k, v in raw.items():
+                    if isinstance(k, str) and k == k.lower(): cfg[k] = v
         except Exception: pass
     for field, envs in ENV_MAP.items():
         for e in envs:
             if os.environ.get(e): cfg[field] = os.environ[e]; break
     if os.environ.get("VICX_OWNER_BYPASS") is not None:
-        cfg["owner_bypass"] = os.environ["VICX_OWNER_BYPASS"] not in ("0", "false", "no")
+        cfg["owner_bypass"] = _parse_bool(os.environ["VICX_OWNER_BYPASS"], True)
     if os.environ.get("VICX_OWNER_USERNAMES"):
-        cfg["owner_usernames"] = [x.strip() for x in os.environ["VICX_OWNER_USERNAMES"].split(",") if x.strip()]
+        cfg["owner_usernames"] = _parse_usernames(os.environ["VICX_OWNER_USERNAMES"])
+    # normalize types coming from disk/env; drop unsafe values
+    cfg["owner_bypass"] = _parse_bool(cfg.get("owner_bypass"), True)
+    cfg["owner_usernames"] = _parse_usernames(cfg.get("owner_usernames"))
+    for f in SECRET_FIELDS:
+        v = cfg.get(f)
+        if v is not None and not isinstance(v, str):
+            v = str(v) if isinstance(v, (int, float)) else None
+            if v is None: cfg.pop(f, None)
+            else: cfg[f] = v
+        if isinstance(cfg.get(f), str) and ("\r" in cfg[f] or "\n" in cfg[f]):
+            cfg.pop(f, None)
+    if cfg.get("workink_link_url") and not str(cfg["workink_link_url"]).startswith("https://"):
+        cfg.pop("workink_link_url", None)
+    if cfg.get("smtp_port"):
+        try:
+            port = int(str(cfg["smtp_port"]).strip())
+            if not (1 <= port <= 65535): raise ValueError
+            cfg["smtp_port"] = str(port)
+        except Exception:
+            cfg.pop("smtp_port", None)
     return cfg
 
 def save_secrets(updates):
-    """updates: field->value; '' keeps existing, 'CLEAR' removes. Returns status."""
+    """updates: field->value; '' keeps existing, 'CLEAR' removes (including
+    uppercase duplicate keys). Raises ValueError on bad types/values.
+    Returns status (never secret values)."""
+    if not isinstance(updates, dict):
+        raise ValueError("settings must be an object")
     DATA.mkdir(parents=True, exist_ok=True)
     p = _secrets_path(); cfg = {}
     if p.exists():
-        try: cfg = json.loads(p.read_text())
+        try:
+            raw = json.loads(p.read_text())
+            cfg = raw if isinstance(raw, dict) else {}
         except Exception: cfg = {}
     for k, v in updates.items():
-        if k in SECRET_FIELDS:
-            v = str(v or "").strip()
-            if v == "CLEAR": cfg.pop(k, None)
-            elif v: cfg[k] = v
-        elif k == "owner_bypass":
-            cfg[k] = bool(v)
-        elif k == "owner_usernames":
-            cfg[k] = [str(x).strip() for x in (v or []) if str(x).strip()][:20]
+        if not isinstance(k, str):
+            continue
+        key = k.lower()
+        # drop case-variant duplicates of anything we touch
+        for dup in [x for x in cfg if isinstance(x, str) and x.lower() == key and x != key]:
+            cfg.pop(dup, None)
+        if key in SECRET_FIELDS:
+            if v is None: continue
+            if isinstance(v, (int, float)) and key == "smtp_port":
+                v = str(int(v))
+            if not isinstance(v, str):
+                raise ValueError(f"{key} must be text")
+            v = v.strip()
+            if "\r" in v or "\n" in v:
+                raise ValueError(f"{key} must not contain line breaks")
+            if v.upper() == "CLEAR": cfg.pop(key, None)
+            elif v:
+                if key == "workink_link_url" and not v.startswith("https://"):
+                    raise ValueError("work.ink link must start with https://")
+                if key == "smtp_port":
+                    try: port = int(v)
+                    except Exception: raise ValueError("smtp_port must be a number")
+                    if not (1 <= port <= 65535):
+                        raise ValueError("smtp_port must be 1-65535")
+                    v = str(port)
+                cfg[key] = v
+        elif key == "owner_bypass":
+            if isinstance(v, str) and v.strip().upper() == "CLEAR":
+                cfg.pop(key, None)
+            elif isinstance(v, bool) or (isinstance(v, str) and v.strip().lower() in
+                    ("1","0","true","false","yes","no","on","off")):
+                cfg[key] = _parse_bool(v, True)
+            else:
+                raise ValueError("owner_bypass must be true or false")
+        elif key == "owner_usernames":
+            if isinstance(v, str) and v.strip().upper() == "CLEAR":
+                cfg.pop(key, None)
+            elif isinstance(v, (str, list, tuple)):
+                if isinstance(v, (list, tuple)) and any(not isinstance(x, str) for x in v):
+                    raise ValueError("owner_usernames must be text names")
+                cfg[key] = _parse_usernames(v)
+            else:
+                raise ValueError("owner_usernames must be a list or comma text")
     tmp = p.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, indent=2)); os.chmod(tmp, 0o600)
     os.replace(tmp, p); os.chmod(p, 0o600)
@@ -91,16 +179,41 @@ def secrets_status():
             "owner_usernames": cfg.get("owner_usernames") or []}
 
 # ---------- HTTP helpers (allowlisted hosts only; base overrides are env-only, for tests) ----------
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects without forwarding credentials, https-only
+    (http allowed only to 127.0.0.1 test mocks)."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urllib.parse.urlparse(newurl)
+        if u.scheme != "https" and not (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost")):
+            raise urllib.error.HTTPError(newurl, code, "redirect to non-https blocked", headers, fp)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            for hdr in ("Authorization", "X-api-key", "X-Api-Key"):
+                new.headers.pop(hdr, None); new.unredirected_hdrs.pop(hdr, None)
+        return new
+
+_OPENER = urllib.request.build_opener(_SafeRedirect())
+MAX_JSON_BYTES = 2 * 1024 * 1024
+
+def _open(req, timeout=20):
+    return _OPENER.open(req, timeout=timeout)
+
+def _read_bounded(r, limit=MAX_JSON_BYTES):
+    data = r.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("response too large")
+    return data
+
 def _get_json(url, headers=None, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": "vicx", "Accept": "application/json", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf8", "replace"))
+    with _open(req, timeout=timeout) as r:
+        return json.loads(_read_bounded(r).decode("utf8", "replace"))
 
-def _post_json(url, payload, timeout=20):
+def _post_json(url, payload, timeout=20, headers=None):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-        headers={"User-Agent": "vicx", "Content-Type": "application/json", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf8", "replace"))
+        headers={"User-Agent": "vicx", "Content-Type": "application/json", "Accept": "application/json", **(headers or {})})
+    with _open(req, timeout=timeout) as r:
+        return json.loads(_read_bounded(r).decode("utf8", "replace"))
 
 def roblox_base(service):
     """service: users|avatar|thumbnails|apis. Env override VICX_ROBLOX_BASE (tests)."""
@@ -135,13 +248,15 @@ def fetch_roblox_avatar(text):
     if kind == "username":
         d = _post_json(f"{roblox_base('users')}/v1/usernames/users",
                        {"usernames": [val], "excludeBannedUsers": False})
-        rows = d.get("data") or []
-        if not rows: raise ValueError(f"No Roblox user called {val}")
+        rows = d.get("data") or [] if isinstance(d, dict) else []
+        if not rows or not isinstance(rows[0], dict): raise ValueError(f"No Roblox user called {val}")
         user_id = int(rows[0]["id"])
     else:
         user_id = val
     user = _get_json(f"{roblox_base('users')}/v1/users/{user_id}")
     avatar = _get_json(f"{roblox_base('avatar')}/v1/users/{user_id}/avatar")
+    if not isinstance(user, dict) or not isinstance(avatar, dict):
+        raise ValueError("Roblox returned an unreadable avatar")
     thumb = None
     try:
         d = _get_json(f"{roblox_base('thumbnails')}/v1/users/avatar-headshot"
@@ -159,7 +274,10 @@ def fetch_roblox_avatar(text):
     scales = avatar.get("scales") or {}
     accessories, shirt_id, pants_id, face_id = [], None, None, None
     for a in (avatar.get("assets") or [])[:30]:
-        aid = int(a["id"]); atype = (a.get("assetType") or {}).get("id")
+        if not isinstance(a, dict): continue
+        try: aid = int(a["id"])
+        except Exception: continue
+        atype = (a.get("assetType") or {}).get("id") if isinstance(a.get("assetType"), dict) else None
         slot = SLOT_BY_TYPE.get(atype, "accessory")
         if slot == "shirt" and shirt_id is None: shirt_id = aid
         elif slot == "pants" and pants_id is None: pants_id = aid
@@ -181,6 +299,40 @@ def fetch_roblox_avatar(text):
             "assets": avatar.get("assets") or [], "scales": scales,
             "set": char_set}
 
+def _download_url_ok(loc):
+    """https only, no localhost/private/reserved IPs (DNS checked).
+    http://127.0.0.1 allowed only when a test base override is set."""
+    try:
+        u = urllib.parse.urlparse(str(loc))
+    except Exception:
+        return False
+    host = (u.hostname or "").lower()
+    if not host or host == "localhost" or host.endswith(".local"):
+        return False
+    if u.scheme == "http":
+        return host == "127.0.0.1" and bool(os.environ.get("VICX_ROBLOX_BASE"))
+    if u.scheme != "https":
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local
+                    or ip.is_reserved or ip.is_multicast or ip.is_unspecified)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except Exception:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except Exception:
+            return False
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            return False
+    return bool(infos)
+
 def download_import_items(char, dest_dir):
     """With Open Cloud key: download accessory/shirt/pants/face items.
     Returns (downloaded_count, pending_count, notes). Never logs the key."""
@@ -193,18 +345,22 @@ def download_import_items(char, dest_dir):
     if not key:
         return 0, len(ids), "Open Cloud key not configured — items saved as metadata, pending key"
     dest = Path(dest_dir); dest.mkdir(parents=True, exist_ok=True)
-    done, notes = 0, []
+    done, notes, total = 0, [], 0
+    MAX_ITEM, MAX_TOTAL = 20 * 1024 * 1024, 60 * 1024 * 1024
     for aid in ids:
         try:
+            if total >= MAX_TOTAL:
+                notes.append("total download cap reached"); break
             info = _get_json(f"{roblox_base('apis')}/asset-delivery-api/v1/assetId/{aid}",
                              headers={"x-api-key": key})
+            if not isinstance(info, dict): raise ValueError("bad item info")
             loc = info.get("location") or (info.get("locations") or [{}])[0].get("location")
-            if not loc or not str(loc).startswith(("https://", "http://127.0.0.1")):
-                raise ValueError("no download location")
+            if not loc or not _download_url_ok(loc):
+                raise ValueError("no safe download location")
             req = urllib.request.Request(loc, headers={"User-Agent": "vicx"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = r.read(20 * 1024 * 1024 + 1)
-            if len(data) > 20 * 1024 * 1024: raise ValueError("item too large")
+            with _open(req, timeout=30) as r:
+                data = _read_bounded(r, min(MAX_ITEM, MAX_TOTAL - total))
+            total += len(data)
             (dest / f"{aid}.bin").write_bytes(data); done += 1
             for a in char["set"]["accessories"]:
                 if a["asset_id"] == aid:
@@ -236,8 +392,9 @@ def unlock_state(user_row, is_admin=False):
     cfg = load_secrets(); now = time.time()
     try: is_owner = bool(user_row["is_owner"]) if user_row else False
     except Exception: is_owner = False
+    bypass_names = {str(x).lower() for x in (cfg.get("owner_usernames") or [])}
     bypass = is_owner or (bool(cfg.get("owner_bypass", True)) and (
-        is_admin or (user_row and user_row["username"] in (cfg.get("owner_usernames") or []))))
+        is_admin or (user_row and str(user_row["username"]).lower() in bypass_names)))
     until = None
     try: until = user_row["unlock_until"] if user_row else None
     except Exception: until = None
@@ -254,22 +411,25 @@ def unlock_state(user_row, is_admin=False):
                         "work.ink is not set up yet — the owner needs to add the key-system link in Admin settings")}
 
 def verify_workink_token(token, client_ip=None):
-    """Verify + consume token server-side (deleteToken=1 single-use).
+    """Check token WITHOUT consuming it, validate link/IP/expiry, and only
+    then consume (deleteToken=1) so a mismatched key is not burned.
     Returns (True, info) or (False, reason)."""
     cfg = load_secrets(); token = str(token or "").strip()
     if not cfg.get("workink_link_url"):
         return False, "work.ink is not set up yet — owner must add the key-system link in Admin settings"
     if not re.fullmatch(r"[A-Za-z0-9\-_]{6,200}", token):
         return False, "That doesn't look like a work.ink key/token"
-    url = f"{workink_base()}/_api/v2/token/isValid/{urllib.parse.quote(token)}?deleteToken=1"
     headers = {}
     if cfg.get("workink_api_key"): headers["Authorization"] = "Bearer " + cfg["workink_api_key"]
+    base = f"{workink_base()}/_api/v2/token/isValid/{urllib.parse.quote(token)}"
     try:
-        d = _get_json(url, headers=headers)
+        d = _get_json(base, headers=headers)
     except urllib.error.HTTPError as e:
         return False, f"work.ink refused the key check (HTTP {e.code})"
     except Exception as e:
         return False, f"Could not reach work.ink ({type(e).__name__})"
+    if not isinstance(d, dict):
+        return False, "work.ink returned an unreadable answer"
     info = d.get("info") or d.get("data") or d
     valid = d.get("valid", info.get("valid") if isinstance(info, dict) else None)
     if valid is not True:
@@ -280,11 +440,32 @@ def verify_workink_token(token, client_ip=None):
         if want_link and got_link and want_link != got_link:
             return False, "That key is for a different link"
         exp = info.get("expiresAt") or info.get("expiry") or info.get("expires_at")
-        if isinstance(exp, (int, float)) and exp and exp < time.time() * (1000 if exp > 1e12 else 1) / (1000 if exp > 1e12 else 1):
+        exp_ts = None
+        if isinstance(exp, (int, float)) and exp:
+            exp_ts = exp / 1000 if exp > 1e11 else float(exp)  # ms vs s
+        elif isinstance(exp, str) and exp.strip():
+            try:
+                v = float(exp); exp_ts = v / 1000 if v > 1e11 else v
+            except Exception:
+                try:
+                    from datetime import datetime
+                    exp_ts = datetime.fromisoformat(exp.replace("Z", "+00:00")).timestamp()
+                except Exception:
+                    exp_ts = None
+        if exp_ts and exp_ts < time.time():
             return False, "That key has expired — get a fresh key"
         ip = info.get("ip") or info.get("ipAddress")
         if ip and client_ip and client_ip not in ("127.0.0.1", "::1") and str(ip) != str(client_ip):
             return False, "That key was made on a different connection — get a key on this device"
+    # validated — now consume it (single-use)
+    try:
+        d2 = _get_json(base + "?deleteToken=1", headers=headers)
+        info2 = (d2.get("info") or d2.get("data") or d2) if isinstance(d2, dict) else {}
+        valid2 = d2.get("valid", info2.get("valid") if isinstance(info2, dict) else None) if isinstance(d2, dict) else None
+        if valid2 is not True:
+            return False, "That key was already used — get a fresh key"
+    except Exception as e:
+        return False, f"Could not finish the work.ink key check ({type(e).__name__}) — try again"
     return True, info if isinstance(info, dict) else {}
 
 def test_workink():
@@ -342,6 +523,9 @@ def parse_vicx_action(reply):
                   "script": script[:2000],
                   "engine": "light" if a.get("engine") == "light" else "vic"}
     clean = _ACTION_RE.sub("", reply or "").strip()
+    # truncated / unterminated action fence must never leak to the user
+    clean = re.sub(r"```vicx-action.*$", "", clean, flags=re.S).strip()
+    clean = re.sub(r"```\s*$", "", clean).strip()
     clean = re.sub(r"\n{3,}", "\n\n", clean)
     return clean, action
 
@@ -413,8 +597,8 @@ def kilo_chat(history, engine="vic", on_event=None):
              f"model={model} · {len(msgs)} messages · max_tokens={payload['max_tokens']}"
              + (" · retry" if attempt else ""), "running")
         try:
-            with urllib.request.urlopen(req, timeout=75) as r:
-                data = json.loads(r.read().decode("utf8", "replace"))
+            with _open(req, timeout=75) as r:
+                data = json.loads(_read_bounded(r).decode("utf8", "replace"))
         except urllib.error.HTTPError as e:
             last = ("AI is busy right now (rate limit) — try again in a minute"
                     if e.code == 429 else f"AI service refused the request (HTTP {e.code})")
@@ -460,12 +644,18 @@ def _suggest_stage(history):
         if m.get("role") == "assistant":
             last_bot = str(m.get("text") or ""); break
     low = last_bot.lower()
+    # the welcome message is not a script
+    if low.startswith("hey! i'm the vicx ai") or low.startswith("hey! i\u2019m the vicx ai"):
+        return "empty"
     if re.search(r"(?m)^\s*1[.)]\s", last_bot) and re.search(r"(?m)^\s*2[.)]\s", last_bot) \
             and ("pick" in low or "idea" in low):
         return "ideas"
-    if "queued for colab" in low or "rendering" in low or "job #" in low:
+    if "finished" in low and ("job #" in low or "video is below" in low or "your video" in low):
+        return "finished"
+    if "queued for colab" in low or "queued locally" in low or "rendering" in low:
         return "rendering"
-    if "script" in low or "make the video" in low:
+    # a real script, not just the words script / make the video
+    if re.search(r"script(?: ready)?\s*:", low) or "in this town" in low:
         return "script"
     return "chat"
 
@@ -479,13 +669,13 @@ def fallback_suggestions(history):
     if stage == "script":
         return ["Make the video", "Change the ending",
                 "Make it funnier", "Make the script shorter"]
-    if stage == "rendering":
+    if stage in ("rendering", "finished"):
         return ["Give me another idea", "Plan a sequel",
                 "A Christmas video idea", "Surprise me"]
     return ["Give me video ideas", "Make it funnier",
             "Tell me a town rule", "Surprise me"]
 
-def _clean_suggestions(raw, history):
+def _clean_suggestions(raw, history, can_render=True):
     """Parse AI output (JSON array preferred, lines tolerated) into 3-4
     short, safe, deduped chips; top up from fallbacks if needed."""
     items = []
@@ -509,23 +699,35 @@ def _clean_suggestions(raw, history):
             continue
         if s.lower() in seen:
             continue
+        stage = _suggest_stage(history)
+        low = s.lower()
+        # never offer to render when there is no script, one is already
+        # rendering, or the daily quota is out
+        if re.search(r"\b(make|render|create|generate)\b.*\bvideo\b", low) \
+                and not (stage == "script" and can_render):
+            continue
+        if re.match(r"idea\s*[123]\b", low) and stage != "ideas":
+            continue
         seen.add(s.lower()); out.append(s)
         if len(out) >= 4:
             break
     for s in fallback_suggestions(history):
         if len(out) >= 3:
             break
+        if re.search(r"\b(make|render|create|generate)\b.*\bvideo\b", s.lower()) \
+                and not (_suggest_stage(history) == "script" and can_render):
+            continue
         if s.lower() not in seen:
             seen.add(s.lower()); out.append(s)
     return out[:4]
 
-def kilo_suggestions(history, engine="vic"):
+def kilo_suggestions(history, engine="vic", can_render=True):
     """Returns (suggestions, source) where source is 'ai' or 'fallback'.
     Never raises: Kilo failure/429/empty -> context-aware defaults."""
     history = history or []
     cache_key = json.dumps(
         [[m.get("role"), str(m.get("text") or "")[-300:]] for m in history[-6:]]
-        + [engine], ensure_ascii=False)
+        + [engine, bool(can_render)], ensure_ascii=False)
     now = time.time()
     hit = _SUGGEST_CACHE.get(cache_key)
     if hit and hit[0] > now:
@@ -552,6 +754,8 @@ def kilo_suggestions(history, engine="vic"):
                 "rendering": "A video is rendering/queued. Suggest planning "
                              "the next idea or a sequel — do not suggest "
                              "rendering again right now.",
+                "finished": "The video just finished. Suggest the next "
+                            "idea, a sequel, or a new town rule.",
                 "chat": "Suggest natural next messages about town-story "
                         "video ideas, rules, or scripts.",
             }[stage]
@@ -579,9 +783,9 @@ def kilo_suggestions(history, engine="vic"):
             req = urllib.request.Request(
                 kilo_base() + "/api/gateway/chat/completions",
                 data=json.dumps(payload).encode(), headers=headers)
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = json.loads(r.read().decode("utf8", "replace"))
-            cleaned = _clean_suggestions(_kilo_content(data), history)
+            with _open(req, timeout=30) as r:
+                data = json.loads(_read_bounded(r).decode("utf8", "replace"))
+            cleaned = _clean_suggestions(_kilo_content(data), history, can_render=can_render)
             if len(cleaned) >= 3:
                 result, source = cleaned, "ai"
         except Exception:
@@ -620,40 +824,50 @@ def _mail_error(prefix, e):
 
 def send_email(email, subject, text):
     """Send instantly server-side. Returns (True, method) or (False, reason).
-    Resend first (api.resend.com, Bearer key), else SMTP (STARTTLS/SSL).
-    urllib honours the VM egress proxy env (HTTPS_PROXY) automatically.
+    Resend first; on failure fall back to SMTP when configured.
     Never logs the message body or any credential."""
+    if not isinstance(email, str) or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip()):
+        return False, "invalid recipient email"
+    email = email.strip()
+    if any("\r" in str(x) or "\n" in str(x) for x in (email, subject)):
+        return False, "invalid email header"
     cfg = load_secrets()
+    errors = []
     if cfg.get("resend_api_key"):
         base = os.environ.get("VICX_RESEND_BASE", "https://api.resend.com").rstrip("/")
         frm = cfg.get("mail_from") or "VicX <onboarding@resend.dev>"
-        req = urllib.request.Request(base + "/emails",
-            data=json.dumps({"from": frm, "to": [email], "subject": subject, "text": text}).encode(),
-            headers={"Authorization": "Bearer " + cfg["resend_api_key"],
-                     "Content-Type": "application/json", "User-Agent": "vicx"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                json.loads(r.read().decode("utf8", "replace") or "{}")
-            return True, "resend"
-        except Exception as e:
-            return False, _mail_error("resend", e)
+        if "\r" in frm or "\n" in frm:
+            errors.append("resend: invalid from address")
+        else:
+            req = urllib.request.Request(base + "/emails",
+                data=json.dumps({"from": frm, "to": [email], "subject": subject, "text": text}).encode(),
+                headers={"Authorization": "Bearer " + cfg["resend_api_key"],
+                         "Content-Type": "application/json", "User-Agent": "vicx"})
+            try:
+                with _open(req, timeout=30) as r:
+                    json.loads(_read_bounded(r).decode("utf8", "replace") or "{}")
+                return True, "resend"
+            except Exception as e:
+                errors.append(_mail_error("resend", e))
     if cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"):
         import smtplib
         from email.message import EmailMessage
-        host = cfg["smtp_host"]; port = int(cfg.get("smtp_port") or 587)
-        frm = cfg.get("smtp_from") or cfg.get("mail_from") or cfg["smtp_user"]
-        msg = EmailMessage(); msg["From"] = frm; msg["To"] = email
-        msg["Subject"] = subject; msg.set_content(text)
         try:
+            host = cfg["smtp_host"]; port = int(cfg.get("smtp_port") or 587)
+            if not (1 <= port <= 65535): raise ValueError("bad smtp port")
+            frm = cfg.get("smtp_from") or cfg.get("mail_from") or cfg["smtp_user"]
+            if "\r" in frm or "\n" in frm: raise ValueError("bad from address")
+            msg = EmailMessage(); msg["From"] = frm; msg["To"] = email
+            msg["Subject"] = subject; msg.set_content(text)
             cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
-            with cls(host, port, timeout=30) as s:
-                if port != 465: s.starttls()
-                s.login(cfg["smtp_user"], cfg["smtp_password"])
-                s.send_message(msg)
+            with cls(host, port, timeout=30) as srv:
+                if port != 465: srv.starttls()
+                srv.login(cfg["smtp_user"], cfg["smtp_password"])
+                srv.send_message(msg)
             return True, "smtp"
         except Exception as e:
-            return False, _mail_error("smtp", e)
-    return False, "direct mail not configured"
+            errors.append(_mail_error("smtp", e))
+    return False, "; ".join(errors) if errors else "direct mail not configured"
 
 def send_verification_email(email, username, code):
     subject = "Your VicX verification code"
@@ -667,7 +881,9 @@ def test_mail(to=None):
     cfg = load_secrets()
     if not mail_configured():
         return False, "No direct mail yet — add a free Resend API key (resend.com) or SMTP app-password above; until then codes go via Muse Mail outbox"
-    to = (to or os.environ.get("VICX_OWNER_EMAIL") or "").strip()
+    to = (to if isinstance(to, str) else "").strip() or (os.environ.get("VICX_OWNER_EMAIL") or "").strip()
+    if to and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to):
+        return False, "That test recipient is not a valid email address"
     if not to:
         return False, "Resend/SMTP is configured, but no test recipient was given"
     ok, method = send_email(

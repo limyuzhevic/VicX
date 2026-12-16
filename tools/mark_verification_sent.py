@@ -13,7 +13,7 @@ if len(sys.argv) < 2:
 c = sqlite3.connect(DATA / "vicx.db")
 c.execute("BEGIN IMMEDIATE")
 for raw in sys.argv[1:]:
-    cur = c.execute("UPDATE verification_outbox SET status='sent',sent_at=? "
+    cur = c.execute("UPDATE verification_outbox SET status='sent',sent_at=?,code='' "
                     "WHERE id=? AND status IN ('pending_send','sending')",
                     (time.time(), int(raw)))
     print(raw, "marked sent" if cur.rowcount else "not pending (already sent/superseded/expired/missing)")

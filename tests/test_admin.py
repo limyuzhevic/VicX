@@ -80,7 +80,8 @@ try:
     rows = {r["username"]: r["status"] for r in db.execute("SELECT username,status FROM users")}
     assert rows["tempapprove"] == "approved" and rows["tempreject"] == "rejected", rows
     print("approve/reject server-side OK")
-    # approved temp user can now log in; rejected cannot; neither is admin
+    # approved temp user can now log in; rejected resumes at proof
+    # re-upload (no session); neither is admin
     temp = opener()
     s, d = call(temp, "/api/login",
                 {"identifier": "tempapprove", "password": "tempapprove-pw-123"})
@@ -88,10 +89,12 @@ try:
     s, d = call(temp, "/api/me")
     assert d["admin"] is False and d["user"]["is_owner"] is False, d  # normal user: no Admin button
     s, d = call(temp, "/api/admin/applications"); assert s == 401, (s, d)
-    s, d = call(opener(), "/api/login",
+    rej = opener()
+    s, d = call(rej, "/api/login",
                 {"identifier": "tempreject", "password": "tempreject-pw-123"})
-    assert s == 403, (s, d)
-    print("approved login works, rejected blocked, non-owner not admin OK")
+    assert s == 200 and d["status"] == "rejected" and d["step"] == 3 and d["pending_token"], (s, d)
+    s, d = call(rej, "/api/me"); assert d["user"] is None, d  # no session issued
+    print("approved login works, rejected resumes re-apply, non-owner not admin OK")
     # users / ban / timeout / settings sections reachable as vic
     s, d = call(vic, "/api/admin/users"); assert s == 200 and len(d["users"]) >= 3, d
     uid = apps["tempapprove"][0]
@@ -126,7 +129,7 @@ try:
     assert html.count("is_owner&&<button") >= 2  # profile menu + top bar, owner only
     auth = html[html.index("function Auth"):html.index("function VideoCard")]
     assert "admin" not in auth.lower(), "login page must not mention admin"
-    chat = html[html.index("function ChatApp"):html.index("function promptRename")]
+    chat = html[html.index("function ChatApp"):html.index("function Admin")]
     assert "profile.is_owner" in chat and "me.is_owner" in chat
     print("owner-only in-account Admin button, login page clean OK")
     print("liquid glass + admin UI present, deploy copy synced OK")
