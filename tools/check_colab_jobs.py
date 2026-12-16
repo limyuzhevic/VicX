@@ -27,5 +27,7 @@ for r in c.execute(f"""SELECT id,user_id,chat_id,engine,rule,prompt,status,stage
     d = dict(r)
     d["waiting_sec"] = int(time.time() - float(d["colab_queued_at"] or d["created_at"]))
     d["gpu_wait_limit_sec"] = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
+    d["queue_ahead"] = sum(1 for r2 in rows if r2["id"] < d["id"])
+    d["start_immediately"] = d["queue_ahead"] == 0 and d["status"] != "rendering_colab_gpu"
     rows.append(d)
 print(json.dumps(rows, indent=2))

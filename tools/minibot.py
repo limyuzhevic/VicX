@@ -165,7 +165,8 @@ class MiniBot:
         self.record("backend", ok, BACKEND_URL)
         if not ok and self.fails["backend"] >= FAIL_LIMIT:
             def restart():
-                subprocess.run(["pkill", "-f", "python3 app.py"],
+                # port-owner only: broad pkill also kills test servers
+                subprocess.run(["fuser", "-k", "8765/tcp"],
                                capture_output=True)
                 time.sleep(1)
                 spawn(["bash", "tools/run_backend.sh"], ROOT, "server.log")
@@ -192,10 +193,9 @@ class MiniBot:
         backend_ok = self.checks.get("backend", {}).get("ok")
         if backend_ok and not ok and self.fails["tunnel"] >= TUNNEL_FAIL_LIMIT:
             def restart():
-                for pat in ("run_tunnel.sh", "run_ngrok.sh",
-                            "tunnelmole", "vicx-ngrok.js"):
-                    subprocess.run(["pkill", "-f", pat],
-                                   capture_output=True)
+                # primary only — never the warm standby tunnel
+                subprocess.run(["bash", "tools/kill_primary_tunnel.sh"],
+                               cwd=str(ROOT), capture_output=True)
                 # watchdog relaunches the tunnel; if it is also down,
                 # check_watchdog() below restarts it first next cycle
             if self.act("restart_tunnel",
@@ -233,8 +233,39 @@ class MiniBot:
             except Exception:
                 pass
 
+    def check_standby(self):
+        """Warm standby tunnel: fallback URL ready if ngrok dies.
+        Switching users to it still needs a vercel.json push+redeploy."""
+        url = ""
+        try:
+            url = (DATA / "tunnel-standby-url.txt").read_text().strip()
+        except Exception:
+            pass
+        ok = bool(url) and http_ok(f"{url}/api/health")
+        self.record("standby_tunnel", ok, url or "no standby url yet")
+        if not ok and self.fails["standby_tunnel"] >= 3:
+            def start():
+                # standby only — never the primary tunnel
+                subprocess.run(["bash", "tools/kill_primary_tunnel.sh",
+                                "--standby"], cwd=str(ROOT),
+                               capture_output=True)
+                time.sleep(1)
+                spawn(["bash", "tools/run_standby_tunnel.sh"], ROOT,
+                      "standby-tunnel.log")
+            if self.act("restart_standby",
+                        "standby tunnel down 3 checks", start, cooldown=120):
+                self.fails["standby_tunnel"] = 0
+
     def check_watchdog(self):
-        ok = proc_alive("tools/watchdog.sh")
+        # pid-file check: pgrep "watchdog.sh" also matches orphan
+        # subshells of a dead main watchdog (found 2026-12-16)
+        ok = False
+        try:
+            pid = int((DATA / "watchdog.pid").read_text().strip())
+            cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+            ok = b"watchdog.sh" in cmd
+        except Exception:
+            ok = False
         self.record("watchdog", ok, "watchdog.sh process")
         if not ok:
             self.act("restart_watchdog", "watchdog process down",
@@ -351,7 +382,8 @@ class MiniBot:
                         "stage='Requeued by mini-bot after stuck render',"
                         "updated_at=? WHERE id=?", (now, j["id"]))
                 c.commit()
-                subprocess.run(["pkill", "-f", "python3 app.py"],
+                # port-owner only: broad pkill also kills test servers
+                subprocess.run(["fuser", "-k", "8765/tcp"],
                                capture_output=True)
                 time.sleep(1)
                 spawn(["bash", "tools/run_backend.sh"], ROOT, "server.log")
@@ -405,10 +437,32 @@ class MiniBot:
                      f"released {stale} stale claim(s), expired {expired}, "
                      "superseded duplicates", clean)
 
+    def maybe_backup_db(self):
+        """Daily SQLite backup (online backup API), keep last 7.
+        The DB is the whole dataset; one copy = one disk event from gone."""
+        try:
+            bdir = DATA / "backups"; bdir.mkdir(exist_ok=True)
+            dest = bdir / f"vicx-{time.strftime('%Y%m%d')}.db"
+            if dest.exists() and time.time() - dest.stat().st_mtime < 86400:
+                return
+            src = sqlite3.connect(DATA / "vicx.db", timeout=5)
+            dst = sqlite3.connect(dest)
+            with dst:
+                src.backup(dst)
+            dst.close(); src.close()
+            os.chmod(dest, 0o600)
+            for old in sorted(bdir.glob("vicx-*.db"))[:-7]:
+                old.unlink(missing_ok=True)
+            log(f"💾 db backup {dest.name} ({dest.stat().st_size} bytes)")
+        except Exception as e:
+            log(f"❌ db backup failed: {type(e).__name__}: {e}")
+
     # ---- cycle ---------------------------------------------------------
     def cycle(self):
         self.check_backend()
         self.check_tunnel()
+        self.check_standby()
+        self.maybe_backup_db()
         self.check_live()
         self.check_watchdog()
         self.check_discord()

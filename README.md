@@ -10,7 +10,8 @@ dataset on this computer.
   runs offline with the single command below — no npm install, no Vite build.
 - **Python backend + worker:** `app.py` (stdlib http.server + sqlite3) —
   accounts, approval, chats, jobs, and it runs Vic Engine
-  (Python/Blender, Cycles GPU) — the only engine in VicX.
+  (Python/Blender, Cycles GPU) or Vic Engine Lite (C++ fast, local).
+  Old Vic Engine Light is deleted and not in VicX.
 - **C++ helper:** `cpp/media_probe.cpp`, compiled with g++ to
   `data/bin/media_probe`; the worker runs it on every finished video to
   verify MP4 duration/dimensions/size (result in the job log).
@@ -42,8 +43,17 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`.
   Resend button creates a fresh code + new outbox entry. Proof picture +
   owner approval still follow verification.
 - **Owner approval:** subscription-proof picture upload (PNG/JPG/WebP, ≤5 MB,
-  magic-byte checked) → status `pending`, login blocked (403) until the owner
-  approves/rejects at `/admin` seeing Gmail + picture.
+  magic-byte checked) → status `pending`, login blocked (403) until approved.
+- **Subscription auto-check:** on proof upload the picture is checked
+  automatically (OCR text rules if tesseract is installed, else Kilo vision):
+  clearly subscribed to the owner's channel → auto-accept, clearly not
+  (Subscribe/Follow button, unrelated picture) → auto-decline, uncertain →
+  stays `pending` for owner manual approve/reject at `/admin` (auto result +
+  reason shown on the application card). Owner is notified of every decision
+  via the Zapier owner-alert Zap (Gmail), a Discord webhook if configured in
+  Admin, or email via the codes Zap. Settings in Admin → API keys:
+  auto-check on/off, channel names (default notvicbread/vic bread/vic_bread/
+  vicbread; env `VICX_PROOF_CHANNELS`), owner notify email, Discord webhook.
 - **Kilo Code AI chat:** real AI replies via Kilo legacy gateway
   `https://api.kilo.ai/api/gateway/chat/completions`, model `kilo-auto/free`
   (server-side only). Works with no key (free limit); owner can paste a Kilo
@@ -55,8 +65,9 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`.
 - **Chat app:** mobile (hamburger sidebar) + desktop; chats rename/delete/new,
   persisted; rule ideas (Santa hears you / Backwards Tuesdays / mayor says
   quiet) + free-text "tell it what to make".
-- **Vic Engine auto-detected on this computer:** Blender + Kokoro.
-  VicX has no engine picker and no Light engine — Blender always.
+- **Engines auto-detected on this computer:** Vic Engine (Blender +
+  Kokoro) and Vic Engine Lite (C++). Picker offers vic/lite only —
+  no old Light engine.
 - **Render jobs — Colab GPU, CPU-cores fallback when GPU is full:**
   persisted jobs, one at a time, statuses
   `queued_colab_gpu → rendering_colab_gpu → done` (or `running_cpu` on

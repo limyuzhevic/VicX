@@ -1,6 +1,10 @@
 #!/bin/bash
 # VicX backend on Muse's computer (public via tunnel; frontend on Vercel).
 cd "$(dirname "$0")/.." || exit 1
+# Production backend always uses ./data. A leaked VICX_DATA_DIR from a
+# test shell once made the watchdog restart the live backend against a
+# /tmp test DB (crash-loop, connection refused — 2026-12-16).
+unset VICX_DATA_DIR
 export VICX_HOST=127.0.0.1 VICX_PORT=8765
 export VICX_TRUST_PROXY=1                 # real client IP via tunnel X-Forwarded-For
 export VICX_COOKIE_SAMESITE=lax           # same-site through Vercel /api rewrite

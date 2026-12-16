@@ -22,3 +22,6 @@ public/hero.png
 secrets.json
 data/secrets.json
 imports/
+tools/ngrok/node_modules/
+tools/ngrok/certs/
+tools/ngrok/package-lock.json

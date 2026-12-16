@@ -15,14 +15,13 @@ assert names == ["🤖 VicBot-Main", "📝 ScriptBot", "🎙️ KokoroBot",
                  "🎬 RenderBot", "✅ CheckBot"], names
 # engine detection
 assert vicbots.engine_info("vic")["name"] == "Vic Engine"
-assert vicbots.engine_info("light")["name"] == "Vic Engine"  # Light removed
-assert vicbots.engine_info("LIGHT")["key"] == "vic"
+assert vicbots.engine_info("lite")["name"] == "Vic Engine Lite"
+assert vicbots.engine_info("light")["key"] == "lite"  # legacy -> Lite
 assert vicbots.engine_info(None)["key"] == "vic"
 assert vicbots.engine_info("bogus")["key"] == "vic"
-plan = vicbots.plan_text("light", "Cats Fly")
-assert "Vic Engine (Blender, Cycles GPU)" in plan and "RenderBot installs" in plan, plan
-assert "Light" not in plan, plan
-print("bot roster + Vic-Engine-only OK")
+plan = vicbots.plan_text("lite", "Cats Fly")
+assert "Vic Engine Lite (C++ fast, local)" in plan and "RenderBot installs" in plan, plan
+print("bot roster + two engines OK")
 
 # bot_log writes Thinking/Ran-shaped activity rows
 rows = []
@@ -42,13 +41,10 @@ assert all(r["run_id"] == "job-7" and r["job_id"] == 7 for r in rows)
 print("bot activity logging OK:", titles)
 
 # notebooks: install FIRST (clone+fetch+deps+verify), then script/voice/
-# render/check, markers in order, code compiles; legacy "light" input
-# must still produce a Vic Engine Blender notebook (Light removed)
+# render/check, markers in order, code compiles (vic Colab notebook;
+# lite renders locally in C++, no notebook)
 for engine, repo, install_bits in [
     ("vic", "limyuzhevic/Vic-engine",
-     ["git\", \"clone\"", "setup_check.py\", \"--fetch-assets\"",
-      "blender-5.3.1", "pip\", \"install\"", "VICBOT_INSTALL_DONE engine=vic"]),
-    ("light", "limyuzhevic/Vic-engine",
      ["git\", \"clone\"", "setup_check.py\", \"--fetch-assets\"",
       "blender-5.3.1", "pip\", \"install\"", "VICBOT_INSTALL_DONE engine=vic"]),
 ]:
@@ -76,7 +72,7 @@ for engine, repo, install_bits in [
     ]]
     assert order == sorted(order), (engine, order)
     # render command only after install verified
-    assert code.index("VICBOT_INSTALL_DONE") < code.index('"preview"')
+    assert code.index("VICBOT_INSTALL_DONE") < code.index('vicbot("RenderBot", "rendering"')
     print(f"{engine} notebook: install-first VicBots order OK")
 
 # app.py integration: every bot logs in run_job

@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Security + tunnel resilience audit regressions (2026-12-16):
+HEAD health, security headers, no Python version leak, public/ traversal
++ directory, global API rate cap, in-repo ngrok runner (no secrets),
+standby tunnel scripts + kill-pattern separation, minibot DB backup."""
+import json, os, re, sqlite3, subprocess, sys, tempfile, threading, time
+import urllib.request, urllib.error
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+tmp = tempfile.mkdtemp(prefix="vicx-sectun-")
+env = dict(os.environ, VICX_PORT="8769", VICX_DATA_DIR=tmp,
+           VICX_COOKIE_SECURE="1", VICX_HOST="127.0.0.1")
+proc = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def req(path, method="GET", headers=None, data=None):
+    r = urllib.request.Request("http://127.0.0.1:8769" + path,
+                               method=method, headers=headers or {}, data=data)
+    try:
+        with urllib.request.urlopen(r, timeout=5) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read()
+try:
+    for _ in range(50):
+        try:
+            if req("/api/health")[0] == 200: break
+        except Exception: time.sleep(0.2)
+    code, hdr, _ = req("/api/health", method="HEAD")
+    assert code == 200, code
+    assert hdr.get("Server", "").startswith("VicX"), hdr.get("Server")
+    assert "Python" not in hdr.get("Server", "")
+    for h in ("X-Content-Type-Options", "X-Frame-Options",
+              "Permissions-Policy", "Cross-Origin-Opener-Policy",
+              "Strict-Transport-Security"):
+        assert h in hdr, h
+    assert req("/api/nope", method="HEAD")[0] == 404
+    assert req("/public/../data/secrets.json")[0] == 404
+    assert req("/public/vendor")[0] == 404          # directory, not crash
+    assert req("/api/admin/users")[0] == 401        # admin guard
+    # global POST flood cap (specific buckets are stricter; cap is 300/min)
+    src = (ROOT / "app.py").read_text()
+    assert 'rate_ok(ip, "api_post", 300, 60)' in src
+    assert '"api_get", 900, 60' in src
+    assert "daemon_threads = True" in src and "timeout = 60" in src
+finally:
+    proc.terminate()
+
+# in-repo tunnel runner: present, no secret values, certs git-ignored
+for f in ("tools/ngrok/mitm.js", "tools/ngrok/vicx-ngrok.js",
+          "tools/ngrok/setup.sh", "tools/ngrok/README.md",
+          "tools/run_standby_tunnel.sh", "tools/tcp_relay.py",
+          "tools/kill_primary_tunnel.sh"):
+    assert (ROOT / f).exists(), f
+    txt = (ROOT / f).read_text()
+    assert not re.search(r"(authtoken|api_key)\s*[:=]\s*['\"][A-Za-z0-9_\-]{16,}",
+                         txt), f
+mitm = (ROOT / "tools/ngrok/mitm.js").read_text()
+assert "certMatchesHost" in mitm and "127.0.0.1" in mitm
+gi = (ROOT / ".gitignore").read_text()
+assert "tools/ngrok/certs/" in gi and "tools/ngrok/node_modules/" in gi
+# kill separation: watchdog/minibot must not blanket-kill tunnelmole
+for f in ("tools/watchdog.sh", "tools/minibot.py"):
+    txt = (ROOT / f).read_text()
+    assert "kill_primary_tunnel.sh" in txt, f
+    assert 'pkill -f tunnelmole' not in txt and '"tunnelmole",' not in txt, f
+wd = (ROOT / "tools/watchdog.sh").read_text()
+assert "ensure_standby" in wd
+# vercel headers
+vj = json.loads((ROOT / "deploy-vercel/vercel.json").read_text())
+keys = {h["key"] for grp in vj["headers"] for h in grp["headers"]}
+assert {"Permissions-Policy", "Cross-Origin-Opener-Policy"} <= keys
+
+# minibot: standby check + daily DB backup (temp data dir)
+os.environ["VICX_DATA_DIR"] = tmp
+os.environ["MINIBOT_DISABLE_FIXES"] = "1"
+import importlib.util
+spec = importlib.util.spec_from_file_location(
+    "minibot", ROOT / "tools/minibot.py")
+mb = importlib.util.module_from_spec(spec); spec.loader.exec_module(mb)
+bot = mb.MiniBot()
+bot.check_standby()
+assert "standby_tunnel" in bot.checks
+c = sqlite3.connect(Path(tmp) / "vicx.db")
+c.execute("CREATE TABLE IF NOT EXISTS t(x)"); c.execute("INSERT INTO t VALUES(1)")
+c.commit(); c.close()
+bot.maybe_backup_db()
+backups = list((Path(tmp) / "backups").glob("vicx-*.db"))
+assert len(backups) == 1, backups
+assert oct(backups[0].stat().st_mode)[-3:] == "600"
+bot.maybe_backup_db()  # same day: no second file
+assert len(list((Path(tmp) / "backups").glob("vicx-*.db"))) == 1
+print("test_security_tunnel ALL PASSED")
+
+# flock inheritance + self-match regressions
+wd = (ROOT / "tools/watchdog.sh").read_text()
+assert "flock -n --close" in wd
+mb_src = (ROOT / "tools/minibot.py").read_text()
+assert "watchdog.pid" in mb_src and "standby_tunnel" in mb_src
+vg = (ROOT / "vicguard.py").read_text()
+assert '_proc_alive("bot.py")' not in vg and "watchdog.pid" in vg
+print("flock/self-match assertions PASSED")

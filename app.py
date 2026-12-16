@@ -21,6 +21,7 @@ All gates are enforced server-side; per-user limit 5 videos / rolling 24h
 import base64, hashlib, hmac, json, math, os, re, secrets, smtplib, sqlite3, subprocess, traceback
 import shutil, threading, time, urllib.request
 import features
+import threading
 import vicbots
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +34,7 @@ DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
 PUBLIC = ROOT / "public"
 HOME = Path.home()
 VIC_ENGINE = Path(os.environ.get("VICX_VIC_ENGINE", HOME / "workspace/vic-engine"))
+LITE_ENGINE = Path(os.environ.get("VICX_LITE_ENGINE", HOME / "workspace/vic-engine-lite-new"))
 PORT = int(os.environ.get("VICX_PORT", "8765"))
 HOST = os.environ.get("VICX_HOST", "127.0.0.1")
 # --- public hosting config (env-driven) ---
@@ -508,10 +510,12 @@ def _migrate(c):
     c.execute('''CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY,
       user_id INTEGER, name TEXT, collapsed INTEGER DEFAULT 0,
       created_at REAL, updated_at REAL)''')
-    # VicX is Vic Engine (Blender) only: migrate legacy Light rows.
+    # Engines: vic (Blender) + lite (C++). Legacy light -> lite, junk -> vic.
     try:
-        c.execute("UPDATE chats SET engine='vic' WHERE engine IS NULL OR engine<>'vic'")
-        c.execute("UPDATE render_jobs SET engine='vic' WHERE engine IS NULL OR engine<>'vic'")
+        c.execute("UPDATE chats SET engine='lite' WHERE engine='light'")
+        c.execute("UPDATE render_jobs SET engine='lite' WHERE engine='light'")
+        c.execute("UPDATE chats SET engine='vic' WHERE engine IS NULL OR engine NOT IN ('vic','lite')")
+        c.execute("UPDATE render_jobs SET engine='vic' WHERE engine IS NULL OR engine NOT IN ('vic','lite')")
     except Exception:
         pass
     ccols=[r[1] for r in c.execute("PRAGMA table_info(chats)")]
@@ -584,10 +588,26 @@ def _migrate(c):
     scols = [r[1] for r in c.execute("PRAGMA table_info(sessions)")]
     if "revoked" not in scols:
         c.execute("ALTER TABLE sessions ADD COLUMN revoked TEXT")
+    # subscription-proof auto-check result (accept/decline/uncertain)
+    acols = [r[1] for r in c.execute("PRAGMA table_info(applications)")]
+    for col, typ in (("auto_decision", "TEXT"), ("auto_confidence", "REAL"),
+                     ("auto_reason", "TEXT"), ("auto_checked_at", "REAL")):
+        if col not in acols:
+            c.execute(f"ALTER TABLE applications ADD COLUMN {col} {typ}")
     # quota ledger: survives chat deletion; failed/cancelled refunded
     c.execute("""CREATE TABLE IF NOT EXISTS quota_ledger(id INTEGER PRIMARY KEY,
       user_id INTEGER, job_id INTEGER UNIQUE, state TEXT DEFAULT 'counted',
       created_at REAL)""")
+    # A pre-existing quota_ledger from an older schema makes the CREATE
+    # above a no-op; without these guards the INSERT below crashes every
+    # startup ("no such column: user_id", seen live 2026-12-16) and the
+    # watchdog restart-loops a backend that can never come up.
+    qcols = [r[1] for r in c.execute("PRAGMA table_info(quota_ledger)")]
+    for col, typ in (("user_id", "INTEGER"), ("job_id", "INTEGER"),
+                     ("state", "TEXT DEFAULT 'counted'"),
+                     ("created_at", "REAL")):
+        if col not in qcols:
+            c.execute(f"ALTER TABLE quota_ledger ADD COLUMN {col} {typ}")
     c.execute("""INSERT OR IGNORE INTO quota_ledger(user_id,job_id,state,created_at)
       SELECT user_id,id,CASE WHEN status IN ('failed','cancelled') THEN 'refunded'
       ELSE 'counted' END,created_at FROM render_jobs""")
@@ -881,7 +901,7 @@ def queue_verification(user_id, username, email, code, ip_hash=None):
         entry["email_subject"] = "Your VicX verification code"
         entry["email_text"] = (f"Hi {username}, your VicX verification code is {code}. "
             "It expires in 30 minutes. Enter it on VicX, then upload your "
-            "subscription-proof picture — the owner personally approves every account. — atlas")
+            "subscription-proof picture — it gets auto-checked, and the owner personally reviews anything unsure. — atlas")
     try:
         with open(DATA / "verification_outbox.jsonl", "a") as f:
             f.write(json.dumps(entry) + "\n")
@@ -961,6 +981,84 @@ def admin_log(action, target=None, detail=""):
                target["username"] if target else None, str(detail)[:300], time.time())); c.commit()
     c.close()
 
+def run_proof_autocheck(app_id):
+    """Auto-check one pending application: clearly subscribed -> approve,
+    clearly not -> reject, uncertain -> stays pending for owner manual
+    review. Owner notified of every outcome (Zapier alert Zap / Discord
+    webhook / email). Safe to run in a thread; never raises. Returns the
+    resulting application status ('approved'/'rejected'/'pending')."""
+    try:
+        c = db()
+        app = c.execute("SELECT * FROM applications WHERE id=?", (app_id,)).fetchone()
+        if not app or app["status"] != "pending":
+            c.close(); return app["status"] if app else "pending"
+        usr = c.execute("SELECT * FROM users WHERE id=?", (app["user_id"],)).fetchone()
+        if not usr or usr["is_owner"]:
+            c.close(); return "pending"
+        raw = b""
+        try:
+            if app["proof_path"]:
+                raw = Path(app["proof_path"]).read_bytes()
+        except Exception:
+            raw = b""
+        c.close()
+        mime = ("image/png" if raw[:4] == b"\x89PNG" else
+                "image/webp" if raw[:4] == b"RIFF" else "image/jpeg")
+        result = features.check_proof_image(raw, mime) if raw else {
+            "decision": "uncertain", "confidence": 0.0, "method": "none",
+            "reason": "proof picture missing on server"}
+        decision = result.get("decision") or "uncertain"
+        conf = float(result.get("confidence") or 0)
+        reason = str(result.get("reason") or "")[:300]
+        method = str(result.get("method") or "")[:80]
+        c = db()
+        # only decide if still pending (owner may have decided meanwhile,
+        # or the user replaced the picture with a newer application)
+        cur = c.execute(
+            "UPDATE applications SET auto_decision=?,auto_confidence=?,"
+            "auto_reason=?,auto_checked_at=? WHERE id=? AND status='pending'",
+            (decision, conf, f"{method}: {reason}"[:300], time.time(), app_id))
+        if cur.rowcount != 1:
+            c.commit(); c.close(); return "pending"
+        status = "pending"
+        if decision in ("accept", "decline"):
+            status = "approved" if decision == "accept" else "rejected"
+            c.execute("UPDATE applications SET status=?,decided_at=? WHERE id=? AND status='pending'",
+                      (status, time.time(), app_id))
+            c.execute("UPDATE users SET status=?,approved_at=?,pending_token_hash=NULL,"
+                      "pending_token_expires=NULL WHERE id=?",
+                      (status, time.time() if status == "approved" else None, app["user_id"]))
+            if status == "rejected":
+                c.execute("UPDATE sessions SET revoked='rejected' WHERE user_id=?", (app["user_id"],))
+        c.commit()
+        target = c.execute("SELECT * FROM users WHERE id=?", (app["user_id"],)).fetchone()
+        c.close()
+        admin_log("auto_" + decision, target, f"{method} conf={conf:.2f} {reason}"[:300])
+        who = f"@{app['username']} ({app['email']})"
+        if status == "approved":
+            subject = "VicX: application auto-accepted ✅"
+            body = (f"{who} was auto-accepted — subscription picture checked "
+                    f"({method}, confidence {conf:.0%}): {reason}. "
+                    "They can log in now. No action needed.")
+        elif status == "rejected":
+            subject = "VicX: application auto-declined ❌"
+            body = (f"{who} was auto-declined — subscription picture checked "
+                    f"({method}, confidence {conf:.0%}): {reason}. "
+                    "They can re-apply with a new picture.")
+        else:
+            subject = "VicX: application needs your check 👀"
+            body = (f"{who} sent a subscription picture but the auto-check "
+                    f"was not sure ({method}, confidence {conf:.0%}): {reason}. "
+                    "Approve or reject in VicX Admin.")
+        try:
+            features.notify_owner("application_" + decision, subject, body)
+        except Exception:
+            pass
+        return status
+    except Exception:
+        traceback.print_exc()
+        return "pending"
+
 # ---------- AI activity (thinking / thought / commands, persisted) ----------
 def log_activity(chat_id, user_id, run_id, kind, title, detail="", status="done", job_id=None):
     """Record one real server step. Never pass secrets/keys here."""
@@ -1009,10 +1107,17 @@ def engines():
     blender = sorted((HOME / "workspace/blender").glob("blender-*/blender"))
     kokoro = (HOME / ".cache/kokoro/kokoro-v1.0.onnx").exists()
     vic_ok = (VIC_ENGINE / "make_video.py").exists()
+    lite_bin = LITE_ENGINE / "build/vic-lite"
+    lite_ok = (LITE_ENGINE / "CMakeLists.txt").exists()
+    lite_assets = (LITE_ENGINE / "library/textures").exists()
+    lite_voice = (LITE_ENGINE / "voice/models").exists() or kokoro
     return [
-        {"id": "vic", "name": "Vic Engine (Blender)",
+        {"id": "vic", "name": "Vic Engine (Blender)", "label": "🎬 Vic Blender",
          "installed": vic_ok, "ready": bool(vic_ok and blender and kokoro),
-         "detail": f"Blender {'ready' if blender else 'NOT found'} · Kokoro voice {'ready' if kokoro else 'missing'} · assets {'present' if (VIC_ENGINE/'assets/anims/r15.json').exists() else 'missing'} · renderer auto (Cycles GPU cloud, CPU-cores fallback)."},
+         "detail": "Best quality · Cycles GPU cloud · slower."},
+        {"id": "lite", "name": "Vic Engine Lite (C++)", "label": "⚡ Lite C++ fast",
+         "installed": lite_ok, "ready": bool(lite_ok and lite_bin.exists() and lite_assets),
+         "detail": f"Fast local C++ · fullscreen captions · Kokoro {'ready' if lite_voice else 'setup on first render'} · assets {'present' if lite_assets else 'fetch on first render'}."},
     ]
 
 # ---------- preview video (real playable MP4) + C++ probe ----------
@@ -1148,6 +1253,23 @@ GPU_PENDING_STATUSES = ("queued_colab_gpu", "interim_ready_gpu_pending",
 CPU_FIRST_MESSAGE = ("GPU on queue — using CPU cores first. When the GPU "
                      "is ready it will continue and replace this with "
                      "the GPU final.")
+GPU_START_MESSAGE = ("Starting GPU render now — no queue. CPU cores "
+                     "render an interim while the real Vic Engine GPU "
+                     "final renders, then it replaces the interim.")
+def gpu_queue_ahead(c, job_id):
+    """Jobs actually ahead on the single Colab GPU (0 = start now)."""
+    return c.execute(
+        "SELECT COUNT(*) n FROM render_jobs WHERE id<? AND status IN "
+        "('queued_colab_gpu','interim_ready_gpu_pending',"
+        "'rendering_colab_gpu')", (job_id,)).fetchone()["n"]
+def wake_colab_operator(job_id, ahead):
+    """Instant-pickup signal for the operator loop (no artificial wait)."""
+    try:
+        (DATA / "colab_operator_wake.json").write_text(json.dumps(
+            {"job_id": job_id, "queue_ahead": ahead,
+             "start_immediately": ahead == 0, "at": time.time()}))
+    except Exception:
+        pass
 _gpu_watchers = set(); _gpu_watchers_lock = threading.Lock()
 
 def _job_message(c, job, text):
@@ -1314,8 +1436,106 @@ def render_cpu_preview(c, job, jdir, title, script, log, upd,
             "log2": log2}
 
 
+
+LITE_CAST = ["vic","mia","milo","mayor","teacher","principal","doctor","mom","dad","jax","kai","lily","zoe","ben","holly","pip","santa","mrsclaus","grandma","pizza_guy","secret_agent","dex","rosa","remy","red","nora","tess","theo","skye","ivy","gary","fogg","lunchlady"]
+LITE_TEMPLATES = {"town-square","school","spooky-school","beach","castle","space","candy","jungle","city","hospital","pizza-shop","house","park","snow","lava","crosswalk"}
+def ensure_lite_installed(log_lines):
+    """Install picked Lite engine if needed: clone, assets, build, Kokoro."""
+    root = LITE_ENGINE
+    if not (root / "CMakeLists.txt").exists():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(["git","clone","--depth","1","https://github.com/limyuzhevic/Vic-engine-lite",str(root)],capture_output=True,text=True,timeout=600)
+        log_lines.append("$ git clone Vic-engine-lite\n"+r.stdout+r.stderr)
+        if r.returncode: raise RuntimeError("Lite clone failed")
+    if not (root / "library/textures").exists():
+        r = subprocess.run(["python3","setup_assets.py","--fetch-assets"],cwd=root,capture_output=True,text=True,timeout=900)
+        log_lines.append("$ setup_assets.py --fetch-assets\n"+r.stdout+r.stderr)
+        if r.returncode: raise RuntimeError("Lite assets fetch failed")
+    binary = root / "build/vic-lite"
+    if not binary.exists():
+        for cmd in (["cmake","-B","build","-DCMAKE_BUILD_TYPE=Release"],["cmake","--build","build","-j"]):
+            r = subprocess.run(cmd,cwd=root,capture_output=True,text=True,timeout=900)
+            log_lines.append("$ "+" ".join(cmd)+"\n"+r.stdout+r.stderr)
+            if r.returncode: raise RuntimeError("Lite C++ build failed")
+    if not (root / "voice/models").exists() and (root / "voice/setup.sh").exists():
+        r = subprocess.run(["sh","voice/setup.sh"],cwd=root,capture_output=True,text=True,timeout=1200)
+        log_lines.append("$ voice/setup.sh (Kokoro)\n"+r.stdout+r.stderr)
+    if not binary.exists(): raise RuntimeError("Lite binary missing after install")
+    log_lines.append("VICBOT_INSTALL_DONE engine=lite binary="+str(binary))
+    return binary
+
+def lite_script_json(title, script, scene_set=None, cast=None, character=None):
+    sentences=[x.strip() for x in re.findall(r"[^.!?]+[.!?]?", script) if x.strip()] or [script]
+    low=script.lower()
+    names=[n for n in LITE_CAST if re.search(r"\b"+n.replace("_"," ")+r"\b", low) or n in low]
+    for x in (cast or []):
+        u=str(x.get("username") or "").lower().replace(" ","_") if isinstance(x,dict) else ""
+        if u in LITE_CAST and u not in names: names.append(u)
+    if character:
+        u=str(character.get("username") or "").lower().replace(" ","_")
+        if u in LITE_CAST and u not in names: names.insert(0,u)
+    names=(names or ["vic","mia","mayor"])[:4]
+    # template from selected set / keywords
+    tmpl="town-square"
+    set_name=str((scene_set or {}).get("name") or "").lower()
+    for k in LITE_TEMPLATES:
+        if k.replace("-"," ") in set_name or k in set_name: tmpl=k; break
+    else:
+        for kw,k in (("school","school"),("beach","beach"),("castle","castle"),("space","space"),("snow","snow"),("christmas","snow"),("pizza","pizza-shop"),("hospital","hospital"),("jungle","jungle"),("lava","lava"),("candy","candy"),("city","city"),("crosswalk","crosswalk")):
+            if kw in low: tmpl=k; break
+    actions=[("jump","jump"),("fall","fall"),("spin","spin"),("wave","wave"),("dance","dance"),("sit","sit"),("walk","walk"),("run","walk"),("shake","shake"),("point","point")]
+    lines=[]
+    for i,sent in enumerate(sentences[:9]):
+        spk=names[i%len(names)]
+        for n in names:
+            if re.search(r"\b"+n.replace("_"," ")+r"\b", sent.lower()): spk=n; break
+        act=next((a for w,a in actions if w in sent.lower()), "wave" if i==0 else "point")
+        lines.append({"speaker":spk,"text":sent,"action":act})
+    doc={"title":title,"template":tmpl,"fullscreen":True,
+         "captions":{"style":"vic","highlight":"#ffe600","position":"lower","words_per_chunk":4},
+         "cast":names,"lines":lines}
+    m=re.search(r"saying\s+(\w+)\s+makes everyone\s+(jump|fall|spin|dance)", low)
+    if m: doc["rule"]={"trigger_word":m.group(1),"action":m.group(2),"who":"all"}
+    return doc
+
+def render_lite_job(c, job, jdir, title, script, log, upd, scene_set=None, cast=None, character=None):
+    job_id=job["id"]; logs=[log]
+    vicbots.bot_log(log_activity, job, "render", "installing Vic Engine Lite first",
+                    "clone/assets/C++ build/Kokoro verify, then local render", "running")
+    upd("running", "Vic Engine Lite: installing/verifying C++ engine + Kokoro", log)
+    binary=ensure_lite_installed(logs)
+    vicbots.bot_log(log_activity, job, "render", "Lite install verified",
+                    "VICBOT_INSTALL_DONE engine=lite", "done")
+    doc=lite_script_json(title, script, scene_set, cast, character)
+    (jdir/"lite-script.json").write_text(json.dumps(doc,indent=2))
+    vicbots.bot_log(log_activity, job, "kokoro", "Kokoro high-pitch voice",
+                    "af_heart speed 1.15 pitch 1.18 (local Lite voice/)", "running")
+    upd("running", "Vic Engine Lite rendering locally (C++, fullscreen captions, Kokoro)", "\n".join(logs))
+    out=jdir/"lite.mp4"
+    cmd=[str(binary),"render",str(jdir/"lite-script.json"),"--out",str(out),
+         "--fullscreen","--captions","vic","--voice","kokoro","--quality","balanced","--fps","30"]
+    r=subprocess.run(cmd,cwd=LITE_ENGINE,capture_output=True,text=True,timeout=900)
+    logs.append("$ "+" ".join(cmd)+"\n"+r.stdout+r.stderr)
+    if r.returncode or not out.exists() or out.stat().st_size<10000:
+        raise RuntimeError("Lite render failed: "+(r.stderr or r.stdout)[-500:])
+    probe=probe_video(out)
+    vicbots.bot_log(log_activity, job, "kokoro", "voice done", "Kokoro af_heart in final video", "done")
+    vicbots.bot_log(log_activity, job, "render", "Lite render done",
+                    f"{probe.get('width')}x{probe.get('height')} · {probe.get('duration_sec')}s · 30fps fullscreen captions", "done")
+    vicbots.bot_log(log_activity, job, "check", "video verified",
+                    f"lite.mp4 · {out.stat().st_size} bytes · probe ok", "done")
+    return out, probe, "\n".join(logs)
+
 def run_job(job_id):
     with job_lock:
+        # Cross-process guard: a backend restart must not duplicate a
+        # render whose subprocess survived (orphan vic-lite/ffmpeg).
+        _lockdir = DATA / "jobs" / str(job_id); _lockdir.mkdir(parents=True, exist_ok=True)
+        _lockf = open(_lockdir / ".render.lock", "w")
+        try:
+            import fcntl; fcntl.flock(_lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except Exception:
+            return
         c = db(); job = c.execute("SELECT * FROM render_jobs WHERE id=?", (job_id,)).fetchone()
         if not job or job["status"] in ("done", "failed", "cancelled"): return
         if job["status"] in GPU_PENDING_STATUSES and job["colab_notebook_path"]:
@@ -1396,6 +1616,21 @@ def run_job(job_id):
         vicbots.bot_log(log_activity, job, "kokoro", "voice queued",
                         _eng["voice"] + " (runs in the render notebook)",
                         "running")
+        # ---- Vic Engine Lite: fast local C++ render (no Colab queue) ----
+        if vicbots.normalize_engine(job["engine"]) == "lite":
+            try:
+                video, probe, log2 = render_lite_job(c, job, jdir, title, script, log, upd, scene_set, cast, character)
+                (jdir / "log.txt").write_text(log2)
+                c.execute("UPDATE render_jobs SET video_path=?,backend='lite_local',backend_message='Vic Engine Lite (C++ fast, local)' WHERE id=?", (str(video), job_id)); c.commit()
+                stage = (f"Rendered locally with Vic Engine Lite (C++) — fullscreen "
+                         f"{probe.get('width')}x{probe.get('height')}, {probe.get('duration_sec')}s, "
+                         "Kokoro voice + burned-in captions. Video below the chat.")
+                upd("done", stage, log2, str(video))
+                _job_message(c, job, f"Job #{job_id} finished ⚡ Vic Engine Lite rendered it locally (C++ fast). Video is below this chat — play, download, or save it.")
+            except Exception as e:
+                upd("failed", f"Vic Engine Lite render failed: {e}", log + str(e))
+                _job_message(c, job, f"Job #{job_id} failed on Vic Engine Lite: {e}")
+            return
         # ---- Colab GPU + CPU-first interim (GPU continues, replaces) ----
         backend_pref = os.environ.get("VICX_RENDER_BACKEND", "colab")
         if backend_pref == "colab" and os.environ.get("VICX_COLAB_RENDER", "1") != "0":
@@ -1409,20 +1644,27 @@ def run_job(job_id):
                             "Colab notebook generated",
                             f"job #{job_id} · {_eng['label']} · install step "
                             "first, then Cycles GPU (T4) render", "done")
+            ahead = gpu_queue_ahead(c, job_id)
+            gpu_msg = GPU_START_MESSAGE if ahead == 0 else CPU_FIRST_MESSAGE
+            wake_colab_operator(job_id, ahead)
             c.execute("""UPDATE render_jobs SET backend='colab_gpu', colab_notebook_path=?,
                          colab_status='queued',
                          colab_queued_at=COALESCE(colab_queued_at,?),
                          backend_message=? WHERE id=?""",
-                      (str(nb), time.time(), CPU_FIRST_MESSAGE, job_id)); c.commit()
+                      (str(nb), time.time(), gpu_msg, job_id)); c.commit()
             upd("queued_colab_gpu",
-                "GPU on queue — CPU cores rendering first, GPU will "
-                "continue and replace it with the final", log)
+                ("Starting GPU render now — no queue; CPU interim "
+                 "while the real GPU final renders" if ahead == 0 else
+                 "GPU on queue — CPU cores rendering first, GPU will "
+                 "continue and replace it with the final"), log)
             vicbots.bot_log(log_activity, job, "render",
-                            "GPU on queue — CPU cores first",
-                            "RenderBot renders CPU-cores interim now; GPU "
-                            "notebook queued and will replace it when ready",
+                            "GPU starting now — no queue" if ahead == 0
+                            else "GPU on queue — CPU cores first",
+                            "RenderBot: operator signalled instantly; "
+                            "real Vic Engine notebook renders on Colab GPU, "
+                            "CPU interim only while it renders",
                             "running")
-            _job_message(c, job, f"Job #{job_id}: {CPU_FIRST_MESSAGE}")
+            _job_message(c, job, f"Job #{job_id}: {gpu_msg}")
             # CPU interim renders IMMEDIATELY (status stays GPU-pending so
             # the operator can mark rendering / complete during it)
             try:
@@ -1445,7 +1687,7 @@ def run_job(job_id):
                     "('queued_colab_gpu','rendering_colab_gpu')",
                     ("CPU-cores video ready below — GPU still rendering, "
                      "final will replace it. " + res["stage"],
-                     CPU_FIRST_MESSAGE, str(res["video"]), str(res["video"]),
+                     gpu_msg, str(res["video"]), str(res["video"]),
                      str(res["video"]), res["log2"], time.time(), job_id))
                 c.commit()
                 if cur.rowcount:
@@ -1462,7 +1704,7 @@ def run_job(job_id):
                                     "done")
                     _job_message(c, job,
                         f"Job #{job_id}: CPU-cores video is ready below 🎬 "
-                        "GPU is still on queue/rendering — when it finishes, "
+                        "GPU final is rendering — when it finishes, "
                         "the GPU final will replace this version.")
             else:
                 c.execute("UPDATE render_jobs SET log=log||?,stage=?,"
@@ -1747,7 +1989,7 @@ def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
                       character=None, scene_set=None, cast=None, customization=None):
     """Atomically reserve quota + insert job (queued_local until the
     worker has built the notebook). Returns job_id or None if quota out."""
-    engine = "vic"  # VicX always uses Vic Engine (Blender, Cycles GPU)
+    engine = vicbots.normalize_engine(engine)
     now = time.time()
     c.execute("BEGIN IMMEDIATE")
     try:
@@ -1763,9 +2005,11 @@ def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
             "backend,backend_message,log,character_id,character_name,character_json,"
             "set_key,set_name,set_json,cast_json,customization_json,created_at,updated_at) "
             "VALUES(?,?,?,?,?,?,'queued_local',"
-            "'Queued — waiting for the render worker','colab_gpu',"
-            "'Queued for Colab GPU','',?,?,?,?,?,?,?,?,?,?)",
-            (next_id, usr["id"], chat_id, engine, rule, prompt, character_id,
+            "'Queued — waiting for the render worker',?,?,'',?,?,?,?,?,?,?,?,?,?)",
+            (next_id, usr["id"], chat_id, engine, rule, prompt,
+             "lite_local" if engine=="lite" else "colab_gpu",
+             "Queued for Vic Engine Lite (C++ fast, local)" if engine=="lite" else "Queued for Colab GPU",
+             character_id,
              character["name"] if character else None,
              json.dumps(character) if character else None,
              scene_set["key"] if scene_set else None,
@@ -1782,7 +2026,7 @@ def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
 def job_public(row):
     """Job dict safe for clients: no server paths, no log, no character JSON."""
     d = dict(row)
-    d["engine"] = "vic"  # legacy jobs display as Vic Engine too
+    d["engine"] = vicbots.normalize_engine(d.get("engine"))
     _vp=d.pop("video_path", None); d["has_video"]=bool(_vp)
     d["video_version"]=""
     if _vp:
@@ -1825,7 +2069,11 @@ def rate_ok(ip, bucket, limit=20, window=600):
     now = time.time(); k = (ip, bucket)
     RATE[k] = [t for t in RATE.get(k, []) if now - t < window]
     if len(RATE[k]) >= limit: return False
-    RATE[k].append(now); return True
+    RATE[k].append(now)
+    if len(RATE) > 5000:  # bound memory under IP-spray
+        for kk in [x for x, v in RATE.items() if not v or now - v[-1] > 3600]:
+            RATE.pop(kk, None)
+    return True
 
 def wants_video(text, history=None):
     """True only for a clear render request. Negations and revision/idea
@@ -1975,6 +2223,9 @@ def delete_chat_cleanup(c, chat):
 
 
 class H(BaseHTTPRequestHandler):
+    server_version = "VicX"          # don't disclose Python version
+    sys_version = ""
+    timeout = 60                     # slowloris: cap idle socket reads
     def log_message(self, *a): pass
     def client_ip(self):
         if TRUST_PROXY:
@@ -2005,7 +2256,25 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy",
+                         "camera=(), microphone=(), geolocation=(), payment=()")
+        # allow-popups keeps Google sign-in working
+        self.send_header("Cross-Origin-Opener-Policy",
+                         "same-origin-allow-popups")
+        if COOKIE_SECURE:
+            self.send_header("Strict-Transport-Security",
+                             "max-age=31536000; includeSubDomains")
         self.send_header("Cache-Control", "no-store")
+    def do_HEAD(self):
+        # Uptime/health checkers use HEAD; BaseHTTPRequestHandler 501s it.
+        p = urlparse(self.path).path
+        code = 200 if p in ("/", "/admin", "/admin/", "/api/health") else 404
+        self._sent = True
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json"
+                         if p.startswith("/api/") else "text/html; charset=utf-8")
+        self.extra_headers()
+        self.send_header("Content-Length", "0"); self.end_headers()
     def do_OPTIONS(self):
         self.send_response(204); self.extra_headers()
         if self.cors_origin():
@@ -2099,6 +2368,9 @@ class H(BaseHTTPRequestHandler):
                 except Exception: pass
     def _do_GET(self):
         u = urlparse(self.path); p = u.path
+        if p.startswith("/api/") and p != "/api/health" and not rate_ok(
+                self.client_ip(), "api_get", 900, 60):
+            return self.send_json({"error": "too many requests — slow down"}, 429)
         if p.startswith("/api/admin/") and self.require_admin(): return
         if p == "/config.js":
             f = PUBLIC / "config.js"
@@ -2114,7 +2386,7 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/public/"):
             f = (PUBLIC / p[len("/public/"):]).resolve()
             if PUBLIC.resolve() not in f.parents: return self.send_json({"error":"not found"},404)
-            if f.exists():
+            if f.is_file():
                 b = f.read_bytes(); ct = {".png": "image/png", ".jpg": "image/jpeg",
                     ".js": "text/javascript", ".css": "text/css"}.get(f.suffix, "application/octet-stream")
                 self.send_response(200); self.send_header("Content-Type", ct)
@@ -2383,6 +2655,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/admin/applications":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             rows = c.execute("SELECT id,user_id,username,email,status,created_at,decided_at,"
+                             "auto_decision,auto_confidence,auto_reason,auto_checked_at,"
                              "(proof_path IS NOT NULL) has_proof FROM applications ORDER BY id DESC").fetchall()
             return self.send_json({"applications": [dict(r) for r in rows]})
         m = re.match(r"/api/admin/proof/(\d+)", p)
@@ -2411,6 +2684,8 @@ class H(BaseHTTPRequestHandler):
         # cannot set it; cross-site fetch would need CORS preflight approval).
         if self.headers.get("X-VicX-Client") != "1":
             return self.send_json({"error": "missing X-VicX-Client header"}, 403)
+        if not rate_ok(ip, "api_post", 300, 60):
+            return self.send_json({"error": "too many requests — slow down"}, 429)
         if p.startswith("/api/admin/") and self.require_admin(): return
         try: d = self.body()
         except ValueError as e:
@@ -2553,8 +2828,31 @@ class H(BaseHTTPRequestHandler):
             if usr["proof_path"] and usr["proof_path"] != str(path):
                 _delete_data_file(usr["proof_path"])
             c.execute("UPDATE users SET status='pending',proof_path=? WHERE id=?", (str(path), usr["id"]))
-            c.execute("INSERT INTO applications(user_id,username,email,proof_path,status,created_at) VALUES(?,?,?,?,?,?)",
+            cur = c.execute("INSERT INTO applications(user_id,username,email,proof_path,status,created_at) VALUES(?,?,?,?,?,?)",
                 (usr["id"], usr["username"], usr["email"], str(path), "pending", time.time())); c.commit()
+            app_id = cur.lastrowid
+            if features.proof_auto_check_enabled():
+                # auto-check subscribed: accept / decline / owner manual.
+                # Background so upload stays fast (sync only for tests).
+                if os.environ.get("VICX_PROOF_SYNC") == "1":
+                    status = run_proof_autocheck(app_id)
+                else:
+                    threading.Thread(target=run_proof_autocheck, args=(app_id,),
+                                     daemon=True).start()
+                    status = "pending"
+                if status == "approved":
+                    return self.send_json({"ok": True, "status": "approved", "step": 4,
+                        "auto_decision": "accept",
+                        "message": "Application sent — auto-check passed ✅ You're subscribed! Log in now."})
+                if status == "rejected":
+                    return self.send_json({"ok": True, "status": "rejected", "step": 3,
+                        "auto_decision": "decline",
+                        "message": "Application sent — auto-check could not see a subscription ❌ Subscribe first, then upload a new picture showing Subscribed."})
+                return self.send_json({"ok": True, "status": "pending", "step": 4,
+                    "message": "Application sent! Auto-checking your subscription picture — if it passes you can log in right away, otherwise the owner checks it personally."})
+            threading.Thread(target=features.notify_owner, args=("application",
+                "VicX: new application to approve",
+                f"@{usr['username']} ({usr['email']}) sent a subscription picture. Approve in VicX Admin."), daemon=True).start()
             return self.send_json({"ok": True, "status": "pending", "step": 4,
                 "message": "Application sent. The owner personally checks your Gmail + subscription picture. Login unlocks after approval."})
         if p == "/api/login":
@@ -2687,7 +2985,7 @@ class H(BaseHTTPRequestHandler):
                           (h(token), time.time()+PENDING_TOKEN_TTL, name or None, usr["id"])); c.commit()
                 return self.send_json({"ok": True, "status": "verified", "username": usr["username"],
                     "pending_token": token, "next": "upload subscription-proof picture",
-                    "message": "Gmail verified \u2713 Now upload your subscription-proof picture \u2014 the owner personally approves every account."})
+                    "message": "Gmail verified \u2713 Now upload your subscription-proof picture \u2014 it gets auto-checked (owner reviews anything unsure)."})
             if usr["status"] == "pending":
                 return self.send_json({"error": "account is pending \u2014 login unlocks after the owner approves your application",
                                        "status": "pending"}, 403)
@@ -3111,7 +3409,7 @@ class H(BaseHTTPRequestHandler):
             if title_in is None: return self.send_json({"error": "title must be text"}, 400)
             cur = c.execute("INSERT INTO chats(user_id,title,engine,folder_id,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                 (usr["id"], title_in[:80] or "New town story",
-                 "vic",
+                 vicbots.normalize_engine(d.get("engine")),
                  fid, time.time(), time.time())); c.commit()
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                 (cur.lastrowid, "assistant", "Hey! I'm the VicX AI 🎬 Ask me for video ideas, pick one, and I'll write the script — then say \"make the video\" and I'll render it in the cloud. (Vic Engine Blender is on by default.)", time.time())); c.commit()
@@ -3136,7 +3434,7 @@ class H(BaseHTTPRequestHandler):
             if text_in is None: return self.send_json({"error": "message must be text"}, 400)
             text = text_in.strip()[:2000]
             if not text: return self.send_json({"error": "empty message"}, 400)
-            engine = "vic"  # every video: Vic Engine (Blender)
+            engine = vicbots.normalize_engine(d.get("engine") or chat["engine"])
             run_in = sfield(d, "run_id", "")
             if run_in is None: return self.send_json({"error": "run_id must be text"}, 400)
             run_id = re.sub(r"[^A-Za-z0-9\-]", "", run_in)[:40] or f"run-{int(time.time()*1000)}"
@@ -3169,7 +3467,7 @@ class H(BaseHTTPRequestHandler):
                         "engine": engine, "run_id": run_id,
                         "video_quota": video_quota(c, usr)})
                 log_activity(chat["id"], usr["id"], run_id, "thinking", "Thinking…",
-                    "engine=Vic Engine (Blender)", "running")
+                    f"engine={vicbots.engine_info(engine)['label']}", "running")
             log_activity(chat["id"], usr["id"], run_id, "command", "Received your message",
                 f"{len(text.split())} words", "done")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "user", text, time.time()))
@@ -3393,8 +3691,10 @@ class H(BaseHTTPRequestHandler):
                     "owner exempt" if quota["exempt"] else
                     f"{quota['remaining']}/{quota['limit']} videos left today", "done")
                 if action:
-                    # Vic Engine (Blender) always; model engine ignored
                     title, script = action["title"], action["script"]
+                    # Picker is user choice; AI action only fills if picker vic and AI said lite explicitly in text
+                    if "lite" in text.lower() or "c++" in text.lower(): engine = "lite"
+                    elif action.get("engine") == "lite" and engine == "vic" and ("fast" in text.lower()): engine = "lite"
                 elif not script:
                     found = last_ai_script(history, reply if ai else "")
                     if found: title, script = found
@@ -3424,17 +3724,14 @@ class H(BaseHTTPRequestHandler):
                             "ai_model": ai_model, "engine": engine, "job_id": None,
                             "video_quota": video_quota(c, usr), "run_id": run_id})
                     log_activity(chat["id"], usr["id"], run_id, "command",
-                        f"Queueing cloud render job #{job_id}",
-                        "Vic Engine (Blender) · Colab GPU"
+                        f"Queueing render job #{job_id}",
+                        vicbots.engine_info(engine)["label"]
                         + (" · priority" if (usr["priority"] or usr["is_owner"]) else ""), "done", job_id=job_id)
                     enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
                     quota = video_quota(c, usr)
-                    reply += (f"\n\n🎬 Job #{job_id} queued for Colab GPU cloud render on "
-                              "Vic Engine (Blender)"
+                    reply += (f"\n\n🎬 Job #{job_id} queued on {vicbots.engine_info(engine)['label']}"
                               f"{' — priority 👑' if (usr['priority'] or usr['is_owner']) else ''}. "
-                              "I'll post here when it starts/finishes — finished video appears "
-                              "below this chat. GPU on queue — CPU cores render "
-                              "first, then the GPU final replaces it.")
+                              + ("Fast local C++ render, fullscreen captions — video below this chat soon. ⚡" if engine=="lite" else "I'll post here when it starts/finishes — finished video appears below this chat. GPU on queue — CPU cores render first, then the GPU final replaces it."))
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "assistant", reply, time.time()))
             c.execute("UPDATE chats SET updated_at=? WHERE id=?", (time.time(), chat["id"])); c.commit()
             log_activity(chat["id"], usr["id"], run_id, "thinking", "Done thinking",
@@ -3464,7 +3761,7 @@ class H(BaseHTTPRequestHandler):
             except Exception: old_cast = []
             try: old_cust = json.loads(_row_get(old, "customization_json") or "[]")
             except Exception: old_cust = []
-            job_id = create_job_atomic(c, usr, old["chat_id"], "vic",
+            job_id = create_job_atomic(c, usr, old["chat_id"], old["engine"],
                                        old["rule"] or "", old["prompt"] or "",
                                        old["character_id"], character,
                                        scene_set=old_set, cast=old_cast,
@@ -3486,11 +3783,13 @@ class H(BaseHTTPRequestHandler):
                              f"Your next video slot opens in about {hrs}h "
                              f"({time.strftime('%Y-%m-%d %H:%M', time.localtime(quota['reset_at'])) if quota['reset_at'] else 'tomorrow'}).",
                     "video_quota": quota}, 429)
-            engine = "vic"  # ignore any legacy engine value; Blender always
             chat_id = ifield(d, "chat_id")
             if chat_id is None: return self.send_json({"error": "pick a chat first"}, 400)
             chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (chat_id, usr["id"])).fetchone()
             if not chat: return self.send_json({"error": "pick a chat first"}, 400)
+            # after chat load: reading chat["engine"] before this crashed
+            # /api/jobs with UnboundLocalError when no engine was sent
+            engine = vicbots.normalize_engine(d.get("engine") or chat["engine"])
             rule_in, prompt_in = sfield(d, "rule", ""), sfield(d, "prompt", "")
             if rule_in is None or prompt_in is None:
                 return self.send_json({"error": "rule and prompt must be text"}, 400)
@@ -3521,17 +3820,22 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day.",
                                        "video_quota": video_quota(c, usr)}, 429)
             log_activity(chat["id"], usr["id"], f"job-{job_id}", "command",
-                f"Queueing cloud render job #{job_id}",
-                "Vic Engine (Blender) · Colab GPU", "done", job_id=job_id)
+                f"Queueing render job #{job_id}",
+                vicbots.engine_info(engine)["label"], "done", job_id=job_id)
             enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
             return self.send_json({"ok": True, "job_id": job_id, "status": "queued_local",
                 "video_quota": video_quota(c, usr),
-                "backend": "colab_gpu",
+                "backend": "lite_local" if engine=="lite" else "colab_gpu", "engine": engine,
                 "priority": bool(usr["priority"] or usr["is_owner"]),
-                "message": "Queued for Colab GPU" + (" (priority — jumps the queue 👑)" if (usr["priority"] or usr["is_owner"]) else "") + ". GPU on queue — CPU cores render first, GPU final replaces it."})
+                "message": ("Queued for Vic Engine Lite (C++ fast, local) ⚡" if engine=="lite" else "Queued for Colab GPU" + (" (priority — jumps the queue 👑)" if (usr["priority"] or usr["is_owner"]) else "") + ". GPU on queue — CPU cores render first, GPU final replaces it.")})
         return self.send_json({"error": "not found"}, 404)
 
 if __name__ == "__main__":
     db(); seed_owner(); recover_jobs()
     print(f"VicX running at http://{HOST}:{PORT}  data={DATA}  email_configured={email_configured()}")
-    ThreadingHTTPServer((HOST, PORT), H).serve_forever()
+    class _Srv(ThreadingHTTPServer):
+        daemon_threads = True        # a hung handler can't block shutdown
+        allow_reuse_address = True   # fast restart, no TIME_WAIT bind fail
+        request_queue_size = 128     # burst headroom behind the tunnel
+        block_on_close = False
+    _Srv((HOST, PORT), H).serve_forever()

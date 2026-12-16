@@ -9,10 +9,12 @@
 # flags data/NEEDS_REDEPLOY.txt + logs it; it cannot auto-deploy.
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$APP/data"; mkdir -p "$DATA"
-# single instance via flock (held for the life of this process)
-exec 9>"$DATA/watchdog.lock"
-if ! flock -n 9; then
-  echo "watchdog already running (flock held)"; exit 0
+# Single instance via flock. Re-exec under flock --close: the lock fd is
+# NOT inherited by children (sleep/curl/subshells inheriting fd 9 held
+# the lock after the main watchdog died, so a replacement could never
+# start — found 2026-12-16).
+if [ -z "$VICX_WATCHDOG_LOCKED" ]; then
+  exec env VICX_WATCHDOG_LOCKED=1 flock -n --close "$DATA/watchdog.lock" "$0" "$@"
 fi
 echo $$ > "$DATA/watchdog.pid"
 NGROK_HDR="ngrok-skip-browser-warning: true"
@@ -55,13 +57,13 @@ start_tunnel(){
     FALLBACK_USED=1
     log "ngrok restarted 3x, falling back to tunnelmole (vercel.json updated locally, redeploy needed)"
     echo "ngrok unstable, tunnelmole fallback started $(date -Is). Push deploy-vercel/vercel.json to redeploy." > "$DATA/NEEDS_REDEPLOY.txt"
-    (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 9>&- &)
+    (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 9>&- &) 9>&-
   elif ngrok_ready; then
     NGROK_RESTARTS=$((NGROK_RESTARTS+1))
     log "starting ngrok stable tunnel"
-    (cd "$APP" && nohup tools/run_ngrok.sh >> "$DATA/tunnel.log" 2>&1 9>&- &)
+    (cd "$APP" && nohup tools/run_ngrok.sh >> "$DATA/tunnel.log" 2>&1 9>&- &) 9>&-
   else
-    (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 9>&- &)
+    (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 9>&- &) 9>&-
   fi
 }
 LAST_URL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
@@ -73,7 +75,7 @@ BACKEND_FAILS=0; TUNNEL_FAILS=0; LAST_TUNNEL_START=0
 ensure_minibot(){
   if ! pgrep -f "tools/minibot.py" >/dev/null 2>&1; then
     log "starting minibot"
-    (cd "$APP" && nohup python3 tools/minibot.py >> "$DATA/minibot.log" 2>&1 9>&- &)
+    (cd "$APP" && nohup python3 tools/minibot.py >> "$DATA/minibot.log" 2>&1 9>&- &) 9>&-
   fi
 }
 ensure_minibot
@@ -82,7 +84,7 @@ ensure_minibot
 ensure_vicguard(){
   if ! pgrep -f "tools/vicguard.py" >/dev/null 2>&1; then
     log "starting vicguard"
-    (cd "$APP" && nohup python3 tools/vicguard.py >> "$DATA/vicguard.log" 2>&1 9>&- &)
+    (cd "$APP" && nohup python3 tools/vicguard.py >> "$DATA/vicguard.log" 2>&1 9>&- &) 9>&-
   fi
 }
 ensure_vicguard
@@ -96,21 +98,33 @@ ensure_discord(){
   if ! pgrep -f "python.* -u bot\.py$" >/dev/null 2>&1 \
      && ! pgrep -f "bash run_bot\.sh$" >/dev/null 2>&1; then
     log "starting VicMod discord bot"
-    (cd "$DISCORD_DIR" && nohup bash run_bot.sh >> bot.log 2>&1 9>&- < /dev/null &)
+    (cd "$DISCORD_DIR" && nohup bash run_bot.sh >> bot.log 2>&1 9>&- < /dev/null &) 9>&-
   fi
 }
 ensure_discord
+# Warm standby tunnel (tunnelmole via relay 8766): a fallback URL always
+# exists if ngrok dies. Switching still needs vercel.json push+redeploy.
+ensure_standby(){
+  if ! pgrep -f "run_standby_tunnel.sh" >/dev/null 2>&1; then
+    log "starting standby tunnel"
+    (cd "$APP" && nohup tools/run_standby_tunnel.sh >> "$DATA/standby-tunnel.log" 2>&1 9>&- &) 9>&-
+  fi
+}
+ensure_standby
 while true; do
   ensure_minibot
   ensure_vicguard
   ensure_discord
+  ensure_standby
   if backend_ok; then BACKEND_FAILS=0; else
     BACKEND_FAILS=$((BACKEND_FAILS+1))
     log "backend check failed ($BACKEND_FAILS/2)"
     if [ "$BACKEND_FAILS" -ge 2 ]; then
       log "backend down, restarting"
-      pkill -f "python3 app.py" 2>/dev/null; sleep 1
-      (cd "$APP" && nohup tools/run_backend.sh >> "$DATA/server.log" 2>&1 9>&- &)
+      # Kill only the process listening on the backend port — a broad
+      # pkill -f "python3 app.py" also kills test servers (same argv).
+      fuser -k 8765/tcp >/dev/null 2>&1; sleep 1
+      (cd "$APP" && nohup tools/run_backend.sh >> "$DATA/server.log" 2>&1 9>&- &) 9>&-
       sleep 4
       if backend_ok; then log "backend recovered"; BACKEND_FAILS=0; else log "backend still down"; fi
     fi
@@ -125,8 +139,8 @@ while true; do
     # give a fresh tunnel a grace period before killing it
     if [ -f "$DATA/tunnel-url.txt" ] && [ $(( $(date +%s) - $(stat -c %Y "$DATA/tunnel-url.txt") )) -gt 60 ]; then
       log "tunnel down, restarting"
-      pkill -f run_tunnel.sh 2>/dev/null; pkill -f run_ngrok.sh 2>/dev/null
-      pkill -f tunnelmole 2>/dev/null; pkill -f vicx-ngrok.js 2>/dev/null; sleep 2
+      # primary only — never the warm standby tunnel
+      "$APP/tools/kill_primary_tunnel.sh" 2>/dev/null; sleep 2
       start_tunnel; sleep 12
       if tunnel_ok; then log "tunnel recovered: $(cat $DATA/tunnel-url.txt)"; NGROK_RESTARTS=0; TUNNEL_FAILS=0; else log "tunnel still down"; fi
     elif [ ! -f "$DATA/tunnel-url.txt" ]; then

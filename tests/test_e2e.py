@@ -24,7 +24,7 @@ try:
         except Exception: time.sleep(0.2)
     print("health", d)
     s, d = call(op, "/api/engines"); print("engines", [(e["id"], e["installed"], e["ready"]) for e in d["engines"]])
-    assert [e["id"] for e in d["engines"]] == ["vic"], d["engines"]  # Blender only, no Light
+    assert [e["id"] for e in d["engines"]] == ["vic", "lite"], d["engines"]
     s, d = call(op, "/api/signup", {"username": "testvic", "email": "testvic@gmail.com", "password": "password123"})
     assert s == 200, d; token = d["pending_token"]; print("signup delivery:", d["delivery"], "|", d["message"][:80])
     assert d["delivery"] == "pending_personal_send" and "vicx@muse.ai" in d["message"], d

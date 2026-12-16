@@ -43,13 +43,33 @@ ENGINES = {
         "voice": "Kokoro af_heart via make_video.py voice",
         "render": "make_video.py preview --renderer cycles-gpu",
     },
+    "lite": {
+        "key": "lite",
+        "name": "Vic Engine Lite",
+        "label": "Vic Engine Lite (C++ fast, local)",
+        "repo": "https://github.com/limyuzhevic/Vic-engine-lite",
+        "dir": "Vic-engine-lite",
+        "install_steps": [
+            "git clone limyuzhevic/Vic-engine-lite (if missing)",
+            "setup_assets.py --fetch-assets (release assets zip, SHA-checked)",
+            "cmake build VicCpp C++ engine",
+            "voice/setup.sh Kokoro TTS high-pitch af_heart",
+            "verify install: vic-lite binary + assets + Kokoro present",
+        ],
+        "voice": "Kokoro af_heart high-pitch via voice/kokoro_tts.py",
+        "render": "vic-lite render --fullscreen --captions vic --voice kokoro (1080x1920, 30fps)",
+    },
 }
 
 
+def normalize_engine(engine=None):
+    e=str(engine or "vic").strip().lower()
+    if e in ("lite","light","vic-lite","vic_engine_lite","cpp","c++"): return "lite"
+    return "vic"
+
 def engine_info(engine=None):
-    """VicX uses Vic Engine (Blender, Cycles GPU) for every video.
-    Any legacy/other engine value is normalised to Vic Engine."""
-    return ENGINES["vic"]
+    """Picked engine: vic=Blender flagship, lite=C++ fast local."""
+    return ENGINES[normalize_engine(engine)]
 
 
 def plan_text(engine, title=""):

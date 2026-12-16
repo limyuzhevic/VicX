@@ -91,7 +91,7 @@ try:
     # make the video -> action parsed/stripped, job queued with AI script
     s, d = call(vic, f"/api/chats/{chat}/message", {"text": "make the video", "engine": "vic"})
     assert s == 200 and d["job_id"], d
-    assert "vicx-action" not in d["reply"] and "queued for Colab GPU" in d["reply"], d
+    assert "vicx-action" not in d["reply"] and "queued on Vic Engine" in d["reply"], d
     db = sqlite3.connect(Path(tmp, "vicx.db")); db.row_factory = sqlite3.Row
     job = dict(db.execute("SELECT * FROM render_jobs WHERE id=?", (d["job_id"],)).fetchone())
     assert job["engine"] == "vic" and job["status"] in ("queued_colab_gpu", "running"), job

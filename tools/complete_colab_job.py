@@ -4,7 +4,7 @@ Usage: python3 tools/complete_colab_job.py <job_id> <path-to-out.mp4>
 Copies the video into data/jobs/<id>/colab-output.mp4, marks the job done
 (backend=colab_gpu); the app worker then posts the chat message and the
 video shows below the chat with Download / Save to Pictures."""
-import os, shutil, sqlite3, sys, time
+import hashlib, os, shutil, sqlite3, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
@@ -21,6 +21,16 @@ late_gpu = (job["status"] == "done"
 if job["status"] not in ("queued_colab_gpu", "interim_ready_gpu_pending",
                          "rendering_colab_gpu") and not late_gpu:
     sys.exit(f"job {jid} is {job['status']}, not waiting on Colab GPU")
+# Real-render guard: GPU final must not be the CPU interim/placeholder
+def _sha(path):
+    h=hashlib.sha256()
+    with open(path,"rb") as f:
+        for b in iter(lambda:f.read(1<<20),b""): h.update(b)
+    return h.hexdigest()
+for _col in ("interim_video_path","video_path"):
+    _old = job[_col] if _col in job.keys() else None
+    if _old and Path(_old).exists() and _sha(_old)==_sha(src):
+        sys.exit("GPU final is identical to CPU interim — not a real render")
 jdir = DATA / "jobs" / str(jid); jdir.mkdir(parents=True, exist_ok=True)
 dest = jdir / "colab-output.mp4"
 shutil.copyfile(src, dest)

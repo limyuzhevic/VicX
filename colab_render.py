@@ -67,11 +67,14 @@ print("VICX_PLAN cast", list(_plan.get("cast",{{}})), "sets", sorted({{b.get("se
 assert _plan.get("cast"), "plan has no cast — staging failed"
 assert any(b.get("set") not in (None,"baseplate") for b in _plan.get("beats",[])), "plan is empty baseplate — staging failed"
 assert any(b.get("do") for b in _plan.get("beats",[])), "plan has no actions"
+print("VICX_EVENTS", [e.get("type") for b in _plan.get("beats",[]) for e in b.get("events",[])])
+print("VICX_CAMERA", [(s.get("size"),s.get("move")) for b in _plan.get("beats",[]) for s in b.get("shots",[])])
+assert all(b.get("shots") for b in _plan.get("beats",[])), "plan has no camera direction"
 vicbot("KokoroBot", "voice", "verify Kokoro + generate narration (af_heart)")
 run([sys.executable, "setup_check.py", "--kokoro"])
 run([sys.executable, "make_video.py", "voice", name, "--target", "15", "--redo"])
-vicbot("RenderBot", "rendering", "Cycles GPU preview")
-run([sys.executable, "-u", "make_video.py", "preview", name, "--renderer", "cycles-gpu"])
+vicbot("RenderBot", "rendering", "Cycles GPU HD final 720x1280 samples64 (never preview)")
+run([sys.executable, "-u", "make_video.py", "hd", name, "--renderer", "cycles-gpu"])
 out = f"/content/Vic-engine/bounce/clips/{{name}}/out.mp4"
 vicbot("CheckBot", "verifying video", out)
 assert os.path.exists(out), "out.mp4 missing after render"

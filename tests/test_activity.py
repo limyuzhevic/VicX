@@ -96,7 +96,7 @@ try:
     titles = [e["title"] for e in d["events"]]
     print("after make-video:", titles)
     assert "Checking unlock + daily quota" in titles
-    assert any(t.startswith("Queueing cloud render job #") for t in titles)
+    assert any(t.startswith("Queueing render job #") for t in titles)
     assert any("Colab notebook generated" in t for t in titles), titles
     # VicBots pipeline rows in Thinking/Ran
     for bot in ("🤖 VicBot-Main: plan", "📝 ScriptBot: script ready",

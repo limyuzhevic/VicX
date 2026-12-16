@@ -1,0 +1,1 @@
+{"name":"vicx-ngrok","version":"1.0.0","private":true,"dependencies":{"@ngrok/ngrok":"^1.8.1"}}

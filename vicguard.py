@@ -236,9 +236,17 @@ class VicGuard:
         tunnel = tcode == 200 and '"ok": true' in tbody
         lcode, lbody = _http(LIVE_URL + "/api/health")
         live = lcode == 200 and '"ok": true' in lbody
-        watchdog = _proc_alive("tools/watchdog.sh")
+        # pid-file for watchdog (pgrep also matches orphan subshells);
+        # anchored discord pattern ("bot.py" matches minibot.py itself)
+        try:
+            _wpid = int((DATA / "watchdog.pid").read_text().strip())
+            watchdog = b"watchdog.sh" in Path(
+                f"/proc/{_wpid}/cmdline").read_bytes()
+        except Exception:
+            watchdog = False
         minibot = _proc_alive("tools/minibot.py")
-        discord = (not DISCORD_DIR.exists()) or _proc_alive("bot.py")
+        discord = (not DISCORD_DIR.exists()) or _proc_alive(
+            r"python.* -u bot\.py$") or _proc_alive(r"bash run_bot\.sh$")
         parts = {"backend": backend, "tunnel": tunnel, "live": live,
                  "watchdog": watchdog, "minibot": minibot,
                  "discord_bot": discord}

@@ -127,7 +127,7 @@ try:
     assert cleaned[0] == "Make the video" and len(cleaned) >= 3, cleaned
     assert not any("http" in x for x in cleaned), cleaned
     print("fallback stages + chip parser OK")
-    # UI: Try row above chat bar, chips send, NO engine picker (Blender always)
+    # UI: Try row above chat bar, chips send, vic+lite picker (no old Light)
     html = (ROOT / "public/index.html").read_text()
     assert html.index('className="tryrow"') < html.index('className="sendrow"'), \
         "Try row must be above the chat bar"
@@ -135,9 +135,10 @@ try:
     assert "loadSuggestions" in html and "/suggestions" in html
     assert "@media(max-width:760px){.composer{" in html
     assert 'className="suggest"' not in html  # old static chips gone
-    assert "engineswitch" not in html and ">Light<" not in html
-    assert "setEngine" not in html
-    print("Try-row-above-bar + no engine picker UI OK")
+    assert "engineswitch" in html and "Lite C++ fast" in html
+    assert ">Light<" not in html and "Vic Engine Light" not in html
+    assert "setEngine" in html or "pickEngine" in html
+    print("Try-row-above-bar + vic/lite picker, no old Light UI OK")
     print("ALL SUGGESTION TESTS PASSED")
 finally:
     proc.terminate(); mock.shutdown()

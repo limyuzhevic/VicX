@@ -616,7 +616,7 @@ function Auth({onLogin}){
       for(let i=0;i<buf.length;i+=32768)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));
       setMsg('Sending application…');
       const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});
-      setStep(4);setMsg(d.message||'Application sent ✓');}
+      setStep(d.status==='rejected'?3:4);setMsg(d.message||'Application sent ✓');}
     catch(err){setMsg(err.message||'Could not send — check connection and press Send again. Your picture is still picked.');}});
   return <section className="hero"><div className="card">
     <img className="pic authpic" src={HERO} alt="VicX character"/>
@@ -649,7 +649,7 @@ function Auth({onLogin}){
             <input placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength="9" value={code} onChange={e=>setCode(e.target.value.replace(/[\s-]/g,''))}/>
             <button style={{width:'100%'}} disabled={busy}>{busy?'Checking…':'Verify code'}</button>
             <button type="button" style={{width:'100%',marginTop:8}} disabled={busy} onClick={resend}>Resend code (one at a time)</button></form>}
-          {step===3&&<div><p className="steps"><b>Step 3:</b> upload a picture proving you subscribed. Big phone photos are shrunk automatically.</p>
+          {step===3&&<div><p className="steps"><b>Step 3:</b> upload a picture proving you subscribed — make sure the channel name and the <b>Subscribed</b> button are visible, it gets auto-checked. Big phone photos are shrunk automatically.</p>
             <label className="proofpick" htmlFor="vicx-proof-file">📷 {proof?'Change picture':'Tap to upload subscription picture'}
               <input id="vicx-proof-file" type="file" accept="image/*,.heic,.heif" onChange={pickProof}/></label>
             {proof&&<div className="prooffile">✓ {proof.name||'picture'} ({Math.max(1,Math.round(proof.size/1024))} KB) — check the preview, then press Send.</div>}
@@ -657,7 +657,7 @@ function Auth({onLogin}){
             <button className="green" style={{width:'100%',minHeight:52,fontSize:16}} disabled={busy||!proof} onClick={upload}>{busy?'Sending…':'📤 Send application for approval'}</button>
             {!proof&&<p className="steps">Send unlocks after you pick a picture.</p>}</div>}
           {step===4&&<div className="proofsent"><p className="steps" style={{fontSize:16}}><b>✅ Application sent!</b></p>
-            <p className="steps">⏳ The owner personally checks your Gmail + subscription picture. Login unlocks after approval — sign in again once approved.</p></div>}
+            <p className="steps">🤖 Auto-checking your subscription picture — clearly subscribed = accepted instantly, clearly not = declined, unsure = owner checks personally. Sign in again in a minute.</p></div>}
         </div>}
     {msg&&<div className="msg" ref={msgRef}>{msg}</div>}
   </div></section>;
@@ -688,7 +688,7 @@ function VideoCard({job}){
     }catch(e){download();}}
   return <div className="videocard">
     <b>🎬 Your video is ready</b>
-    <div className="steps">Vic Engine (Blender) · {title} · {job.backend==='colab_gpu'?'Rendered on Colab GPU':job.backend==='cpu_fallback'?'GPU on queue — using CPU cores (preview render)':'preview render'}</div>
+    <div className="steps">{job.engine==='lite'?'⚡ Vic Engine Lite (C++)':'🎬 Vic Engine (Blender)'} · {title} · {job.backend==='lite_local'?'Rendered locally · fullscreen captions':job.backend==='colab_gpu'?'Rendered on Colab GPU':job.backend==='cpu_fallback'?'GPU on queue — using CPU cores (preview render)':'preview render'}</div>
     {state==='ready'&&url
       ? <video controls playsInline preload="metadata" src={url} autoPlay/>
       : state==='error'
@@ -856,7 +856,7 @@ function SetViewer({set,selected,onClose,onEdited,onDeleted,onSelect}){
 }
 function ChatApp({me,unlock}){
   const [chats,setChats]=useState([]),[current,setCurrent]=useState(null),[msgs,setMsgs]=useState([]);
-  const [rules,setRules]=useState([]);const engine='vic';
+  const [rules,setRules]=useState([]);const [engine,setEngine]=useState(()=>{try{return localStorage.getItem('vicx-engine')==='lite'?'lite':'vic';}catch(e){return 'vic';}});function pickEngine(e){setEngine(e);try{localStorage.setItem('vicx-engine',e);}catch(x){}}
   const [prompt,setPrompt]=useState(''),[jobs,setJobs]=useState([]),[side,setSide]=useState(false),[busy,setBusy]=useState(false),[showMenu,setShowMenu]=useState(false);
   const [quota,setQuota]=useState(null);
   const [activity,setActivity]=useState([]),[elapsed,setElapsed]=useState(0);
@@ -1138,7 +1138,7 @@ function ChatApp({me,unlock}){
         nearBottomRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<140;}}>
         {msgs.map((m,i)=><div key={i} className={'bubble '+(m.role==='user'?'me':'bot')}>{m.text}</div>)}
         <ActivityPanel events={activity} busy={busy} elapsed={elapsed}/>
-        {chatJobs.filter(j=>j.status!=='done'&&!dismissed.includes(j.id)).map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · Vic Engine (Blender) · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status==='queued_local'?'queued':j.status==='interim_ready_gpu_pending'?'CPU video ready · GPU still coming':j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}
+        {chatJobs.filter(j=>j.status!=='done'&&!dismissed.includes(j.id)).map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · {j.engine==='lite'?'⚡ Lite C++':'🎬 Vic Blender'} · {j.backend==='lite_local'?'⚡ local fast':j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status==='queued_local'?'queued':j.status==='interim_ready_gpu_pending'?'CPU video ready · GPU still coming':j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}
           {(j.status==='failed'||j.status==='cancelled')&&<span> <button className="alt" onClick={async()=>{try{await post(`/api/jobs/${j.id}/retry`);loadJobs(current);}catch(e){alert(e.message);}}}>Retry</button>
           <button className="alt" onClick={()=>{const next=[...dismissed,j.id];setDismissed(next);
             try{localStorage.setItem('vicx-dismissed-jobs',JSON.stringify(next));}catch(e){}}}>Dismiss</button></span>}
@@ -1161,6 +1161,10 @@ function ChatApp({me,unlock}){
               onClick={()=>{setView('hub');loadHub();}}>▦ Pick a set + cast in the Hub</button>}
           </span>
           <span className="sp"></span>
+          <span className="engineswitch" role="group" aria-label="Engine picker" style={{display:'flex',gap:6,flex:'none'}}>
+            <button type="button" className={'alt'+(engine==='vic'?' on':'')} aria-pressed={engine==='vic'} onClick={()=>pickEngine('vic')} title="Best quality, Blender Cycles GPU cloud">🎬 Vic Blender</button>
+            <button type="button" className={'alt'+(engine==='lite'?' on':'')} aria-pressed={engine==='lite'} onClick={()=>pickEngine('lite')} title="Fast local C++, fullscreen captions">⚡ Lite C++ fast</button>
+          </span>
         </div>
       </div></div>
       </div>
@@ -1291,6 +1295,7 @@ function Admin(){
       </div>:<div className="steps">⚠️ VicGuard not running / no recent check. It auto-starts with the watchdog.</div>}
     </div>}
     {apps&&apps.map(a=><div key={a.id} className="appcard"><b>@{a.username}</b> · {a.email} · <b>{a.status}</b>
+      {a.auto_decision&&<div className="steps">🤖 auto-check: <b>{a.auto_decision}</b>{a.auto_confidence!=null?' ('+Math.round(a.auto_confidence*100)+'%)':''} — {a.auto_reason||''}</div>}
       {a.has_proof&&<ProofImg id={a.id}/>}
       {a.status==='pending'&&<div className="row"><button className="green" onClick={()=>decide(a.id,'approve')}>✅ Approve</button>
         <button className="alt" onClick={()=>decide(a.id,'reject')}>Reject</button></div>}</div>)}
@@ -1340,6 +1345,16 @@ function Admin(){
       <input type="password" placeholder="Paste work.ink API key" onChange={e=>setForm({...form,workink_api_key:e.target.value})}/>
       <label className="steps"><b>🌐 ngrok authtoken (stable backend address)</b> — free account at ngrok.com, copy your authtoken, paste here, Save keys. Your free dev domain never changes, so the site survives restarts.</label>
       <input type="password" placeholder="Paste ngrok authtoken here" onChange={e=>setForm({...form,ngrok_authtoken:e.target.value})}/>
+      <label className="steps" style={{fontSize:15}}><b>⚡ Zapier webhook URL (codes via your Gmail, no approval)</b> — Zapier: Webhooks by Zapier Catch Hook → Gmail Send Email (to=to, subject=subject, body=body). Paste the hooks.zapier.com URL here, Save keys. {sec&&sec.zapier_webhook_configured?'✅ webhook saved':''}</label>
+      <input type="password" placeholder="https://hooks.zapier.com/hooks/catch/…" onChange={e=>setForm({...form,zapier_webhook_url:e.target.value})}/>
+      <label className="steps" style={{fontSize:15}}><b>🤖 Subscription auto-check</b> — proof pictures are checked automatically (OCR + Kilo vision): clearly subscribed = auto-accept, clearly not = auto-decline, unsure = stays pending for you. You get notified of every decision. {sec&&sec.proof_auto_check?'✅ ON':'❌ OFF'}</label>
+      <label className="steps"><input type="checkbox" style={{width:'auto'}} defaultChecked={sec?sec.proof_auto_check:true} onChange={e=>setForm({...form,proof_auto_check:e.target.checked?'1':'0'})}/> Auto-check subscription pictures</label>
+      <label className="steps">Your channel names (comma separated, as shown on YouTube/TikTok)</label>
+      <input placeholder="notvicbread, vic bread" defaultValue={sec?sec.proof_channel_names:''} onChange={e=>setForm({...form,proof_channel_names:e.target.value})}/>
+      <label className="steps">Owner notify email (application decisions)</label>
+      <input placeholder="you@gmail.com" defaultValue={sec?sec.owner_notify_email:''} onChange={e=>setForm({...form,owner_notify_email:e.target.value})}/>
+      <label className="steps">Discord webhook URL (optional, decision alerts to a channel) {sec&&sec.discord_webhook_configured?'✅ saved':''}</label>
+      <input type="password" placeholder="https://discord.com/api/webhooks/…" onChange={e=>setForm({...form,discord_webhook_url:e.target.value})}/>
       <label className="steps" style={{fontSize:15}}><b>📧 Resend API key (auto-send verification codes, no approval)</b> — free at resend.com → API Keys. Paste here, Save keys. Codes then send instantly server-side.</label>
       <input type="password" placeholder="re_…" onChange={e=>setForm({...form,resend_api_key:e.target.value})}/>
       <label className="steps">Mail from address (Resend: your verified domain, e.g. VicX &lt;codes@yourdomain&gt;; blank = onboarding@resend.dev test sender)</label>
