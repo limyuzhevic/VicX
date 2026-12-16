@@ -27,3 +27,10 @@ for rel in ("public/index.html","deploy-vercel/index.html"):
         assert m in h,(rel,m)
 print("purple logged-in app ok")
 print("ALL LANDING GOOGLE TESTS PASSED")
+for rel in ("public/index.html","deploy-vercel/index.html"):
+    h=(APP/rel).read_text()
+    for m in ("figma-source-exact","Space Grotesk","#0d0b11","#a486ff","#150d29","#34254a","#18131f","#1a1423",
+              "Build with a conversation","Two ways to create","See what happened","From prompt to play.",
+              "An independent creator workspace. Not affiliated with Roblox.","lart","picbox"):
+        assert m in h,(rel,m)
+print("figma source exact ok")

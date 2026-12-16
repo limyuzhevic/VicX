@@ -58,12 +58,12 @@ def check_auth_layout(rel):
     """Auth screen: picture top, Log in/Sign up tabs, Google container, form below;
     hero must be a scrollable block (grid place-items:center clipped the tall card)."""
     html = (APP / rel).read_text()
-    for marker in ('className="pic authpic"', '>Log in</button>', '>Sign up</button>',
+    for marker in ('className="picbox"', '>Log in</button>', '>Sign up</button>',
                    'className="googlebox"', 'Continue with Google',
                    'or log in / sign up below', 'placeholder="Username or Gmail"',
                    '.hero{display:block', '.googlebox{'):
         assert marker in html, f"{rel} missing auth marker {marker!r}"
-    order = [html.index(m) for m in ('className="pic authpic"', '>Log in</button>',
+    order = [html.index(m) for m in ('className="picbox"', '>Log in</button>',
              'className="googlebox"', 'placeholder="Username or Gmail"')]
     assert order == sorted(order), f"{rel} auth order wrong: {order}"
     print(rel, "auth layout ok (picture -> tabs -> Google box -> login form)")
