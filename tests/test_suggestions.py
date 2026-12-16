@@ -1,145 +1,25 @@
 #!/usr/bin/env python3
-"""AI suggestion chips + slim engine switch.
-Mocked Kilo: chips generated from chat context (empty/ideas/script),
-cached briefly, context-aware fallback on Kilo 429, auth required.
-UI: Try row above chat bar, tappable chips, thinner engine pill."""
-import http.cookiejar, json, os, shutil, subprocess, sys
-import tempfile, threading, time, urllib.request, urllib.error
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-ROOT = Path(__file__).resolve().parent.parent
-tmp = tempfile.mkdtemp(prefix="vicx-suggest-")
-seen = []
-
-class Mock(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        seen.append(body)
-        msgs = body["messages"]
-        blob = json.dumps(msgs)
-        if "FORCEFAIL" in blob:
-            b = b'{"error":"rate limited"}'
-            self.send_response(429); self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(b))); self.end_headers()
-            self.wfile.write(b); return
-        if "suggestion chips" in msgs[0]["content"]:
-            assert body["model"] == "kilo-auto/free", body
-            if "Script:" in blob:
-                content = '["Make the video", "Change the ending", "Make it funnier", "Add Santa"]'
-            elif "Sneeze Shoes" in blob and "Pick a number" in blob:
-                content = '["Idea 1: Gravity Claps", "Idea 2: Sneeze Shoes", "Idea 3: Quiet Town", "More ideas please"]'
-            else:
-                content = '["Give me video ideas", "A Christmas town rule", "School chaos rule", "Surprise me"]'
-        elif msgs[-1]["content"].strip() == "Idea 2: Sneeze Shoes":
-            content = ("Great pick! Script: In this town every sneeze swaps "
-                       "shoes. Milo sneezes into giant boots. Want changes, "
-                       "or should I make the video?")
-        elif "idea" in msgs[-1]["content"].lower():
-            content = ("Here are 3 ideas:\n"
-                "1. **Gravity Claps** — every clap flips gravity.\n"
-                "2. **Sneeze Shoes** — every sneeze swaps shoes.\n"
-                "3. **Quiet Town** — saying quiet makes everyone sleep.\n"
-                "Pick a number!")
-        else:
-            content = "Ha! Tell me more, or ask me for video ideas."
-        out = {"model": "mock/free", "choices": [{"message": {"content": content}}]}
-        b = json.dumps(out).encode()
-        self.send_response(200); self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
-
-mock = ThreadingHTTPServer(("127.0.0.1", 8897), Mock)
-threading.Thread(target=mock.serve_forever, daemon=True).start()
-env = {**os.environ, "VICX_DATA_DIR": tmp, "VICX_PORT": "8882",
-       "VICX_ADMIN_PASSWORD": "test-admin-pw", "VICX_KAGGLE_RENDER": "0",
-       "VICX_KILO_BASE": "http://127.0.0.1:8897",
-       "VICX_SEED_OWNER_PASSWORD": "owner-test-pw-123"}
-proc = subprocess.Popen([sys.executable, str(ROOT / "app.py")], env=env,
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-def opener():
-    return urllib.request.build_opener(
-        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-def call(op, path, data=None):
-    req = urllib.request.Request("http://127.0.0.1:8882" + path,
-        data=json.dumps(data).encode() if data is not None else None,
-        headers={"Content-Type": "application/json", "X-VicX-Client": "1"})
-    try:
-        with op.open(req, timeout=30) as r: return r.status, json.loads(r.read())
-    except urllib.error.HTTPError as e: return e.code, json.loads(e.read())
-try:
-    vic, anon = opener(), opener()
-    for _ in range(50):
-        try:
-            s, d = call(vic, "/api/health"); assert d["ok"]; break
-        except Exception: time.sleep(0.2)
-    # auth required
-    s, d = call(anon, "/api/suggestions"); assert s == 401, (s, d)
-    s, d = call(vic, "/api/login", {"identifier": "vic", "password": "owner-test-pw-123"})
-    assert s == 200, d
-    # empty chat: AI starter chips
-    s, d = call(vic, "/api/suggestions")
-    assert s == 200 and d["source"] == "ai" and len(d["suggestions"]) == 4, d
-    assert "Christmas" in " ".join(d["suggestions"]), d
-    print("empty-chat AI starter chips OK:", d["suggestions"])
-    # cache: same context again -> no new Kilo call
-    n = len(seen)
-    s, d2 = call(vic, "/api/suggestions")
-    assert d2["suggestions"] == d["suggestions"] and len(seen) == n, (d2, len(seen), n)
-    print("suggestion cache OK")
-    # ideas context -> pick chips
-    s, d = call(vic, "/api/chats", {"engine": "vic"}); chat = d["chat_id"]
-    s, d = call(vic, f"/api/chats/{chat}/message",
-                {"text": "give me video ideas", "engine": "vic"})
-    assert "Sneeze Shoes" in d["reply"], d
-    s, d = call(vic, f"/api/chats/{chat}/suggestions")
-    assert d["source"] == "ai" and any("Idea 2" in x for x in d["suggestions"]), d
-    print("ideas-context pick chips OK:", d["suggestions"])
-    # tapping a chip sends it -> script -> make/change chips
-    s, d = call(vic, f"/api/chats/{chat}/message",
-                {"text": "Idea 2: Sneeze Shoes", "engine": "vic"})
-    assert "Script:" in d["reply"] and not d["job_id"], d
-    s, d = call(vic, f"/api/chats/{chat}/suggestions")
-    assert d["source"] == "ai" and d["suggestions"][0] == "Make the video", d
-    assert any("ending" in x for x in d["suggestions"]), d
-    print("script-context chips OK:", d["suggestions"])
-    # Kilo 429 -> sensible fallback, still 200 with chips
-    s, d = call(vic, "/api/chats", {"engine": "vic"}); chat2 = d["chat_id"]
-    s, d = call(vic, f"/api/chats/{chat2}/message",
-                {"text": "FORCEFAIL hello", "engine": "vic"})
-    s, d = call(vic, f"/api/chats/{chat2}/suggestions")
-    assert s == 200 and d["source"] == "fallback" and len(d["suggestions"]) >= 3, d
-    print("Kilo-failure fallback chips OK:", d["suggestions"])
-    # other user's chat -> 404 (no leaking context)
-    s, d = call(vic, "/api/chats/99999/suggestions"); assert s == 404, (s, d)
-    # unit: fallback stages + parser cleanup
-    sys.path.insert(0, str(ROOT))
-    import features
-    assert features.fallback_suggestions([])[0] == "Give me video ideas"
-    ideas = [{"role": "user", "text": "ideas"},
-             {"role": "assistant", "text": "1. A\n2. B\n3. C\nPick a number!"}]
-    assert features.fallback_suggestions(ideas)[:3] == ["Idea 1", "Idea 2", "Idea 3"]
-    script = [{"role": "user", "text": "2"},
-              {"role": "assistant", "text": "Script: hi. Should I make the video?"}]
-    assert features.fallback_suggestions(script)[0] == "Make the video"
-    cleaned = features._clean_suggestions(
-        '1. "Make the video"\n2. Change the ending please now ok\n'
-        '3. https://evil.example/x\n4. Make the video', script)
-    assert cleaned[0] == "Make the video" and len(cleaned) >= 3, cleaned
-    assert not any("http" in x for x in cleaned), cleaned
-    print("fallback stages + chip parser OK")
-    # UI: Try row above chat bar, chips send, vic+lite picker (no old Light)
-    html = (ROOT / "public/index.html").read_text()
-    assert html.index('className="try-above"') < html.index('className="composer"'), \
-        "Try row must be above the chat bar"
-    assert '>Try:</span>' in html and "onClick={()=>send(s)}" in html
-    assert "loadSuggestions" in html and "/suggestions" in html
-    assert ".composer-wrap{" in html
-    assert 'className="suggest"' not in html  # old static chips gone
-    assert "maker-mode" in html and "Vic Engine Lite" in html
-    assert ">Light<" not in html and "Vic Engine Light" not in html
-    assert "setMode" in html and "engineOf" in html
-    print("Try-row-above-bar + vic/lite picker, no old Light UI OK")
-    print("ALL SUGGESTION TESTS PASSED")
-finally:
-    proc.terminate(); mock.shutdown()
-    shutil.rmtree(tmp, ignore_errors=True)
+"""Suggestions/Try chips removed entirely (user 2026-12-17): no UI,
+no endpoint, no generator. Real engine skills loaded instead."""
+import pathlib, re, sys
+ROOT = pathlib.Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+import features
+html = (ROOT/"public/index.html").read_text()
+assert html == (ROOT/"deploy-vercel/index.html").read_text()
+for bad in ("suggestion", "try-row", "try-above", "sourcePrompts",
+            "loadSuggestions"):
+    assert bad.lower() not in re.sub(r"data:image[^\"]+","",html).lower(), bad
+assert not re.search(r"(?<![A-Za-z])Try:", re.sub(r"data:image[^\"]+","",html))
+app_src = (ROOT/"app.py").read_text()
+assert "/api/suggestions" not in app_src and "kilo_suggestions" not in app_src
+assert not hasattr(features, "kilo_suggestions")
+assert not hasattr(features, "fallback_suggestions")
+# real skills embedded per engine
+vic = features.ai_skill("vic"); lite = features.ai_skill("lite")
+assert "vic-story-scripts" in vic and "make-vic-video" in vic
+assert "first sentence" in vic.lower() and "loophole" in vic.lower()
+assert "vic-engine-lite" in lite and "Directing playbook" in lite
+assert features.engine_skill_names("vic") == ["vic-story-scripts", "make-vic-video"]
+assert features.engine_skill_names("lite") == ["vic-engine-lite"]
+print("suggestions removed + real engine skills loaded OK")

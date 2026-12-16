@@ -58,7 +58,7 @@ c = sqlite3.connect(Path(tmp) / "vicx.db"); c.row_factory = sqlite3.Row
 j1 = dict(c.execute("SELECT * FROM render_jobs WHERE id=1").fetchone())
 j2 = dict(c.execute("SELECT * FROM render_jobs WHERE id=2").fetchone())
 assert j1["colab_status"] == "gpu_full", j1
-assert "GPU on queue" in j1["backend_message"], j1
+assert "GPU unavailable" in j1["backend_message"], j1
 assert j2["colab_status"] == "queued", j2
 print("stuck colab job -> gpu_full CPU fallback, fresh job untouched")
 

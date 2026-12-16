@@ -88,7 +88,7 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`.
   downloads `out.mp4`. **There is no Colab API — Muse operates Colab in
   the browser** (operator loop below). Finished video appears **below the
   chat**, playable, with **Download** and **Save to Pictures**; the job
-  card shows backend (☁️ Colab GPU / 🖥 CPU cores), stage, and queue
+  card shows backend (☁️ Colab GPU), stage, and queue
   message. Kaggle path remains available with
   `VICX_RENDER_BACKEND=kaggle` (blocked on phone verification, see below).
 - **VicBots pipeline** (`vicbots.py`): every make-video job is run by
@@ -107,18 +107,21 @@ Muse's scheduled check runs this loop for pending jobs:
 2. Open Colab signed in as the owner, set runtime to **GPU (T4)**, upload
    the job notebook, Run all. Optionally
    `python3 tools/mark_colab_rendering.py <id>`.
-3. **CPU first, GPU continues:** the moment a job queues for Colab, the
-   CPU cores render an interim video (`interim_ready_gpu_pending`,
-   playable below the chat) while the GPU notebook waits/runs. When the
-   GPU final arrives (step 4) it **replaces** the interim.
+3. **Real engine only — no interim/placeholder video.** While the job
+   queues/renders the chat shows status only (Worked-for events); no
+   video card exists until the real GPU final lands. The notebook
+   clones `https://github.com/limyuzhevic/Vic-engine`, reads its
+   `.claude/skills/make-vic-video` + `vic-story-scripts` SKILL.md and
+   `bounce/STORY_PIPELINE.md` (logs `VICX_SKILL_READ`), installs
+   Blender 5.3.1/deps, fetches SHA-checked assets, stages, runs
+   `make_video.py check`, voices with Kokoro, renders
+   `make_video.py hd --renderer cycles-gpu`.
    **GPU full/unavailable** (no GPU runtime, notebook prints
    `VICX_GPU_FULL`, or queue too long):
-   `python3 tools/mark_colab_gpu_full.py <id>` — the CPU-cores interim
-   (local engine stages + playable 540×960 preview MP4, ffmpeg on all
-   CPU cores) becomes the final and the user is told
-   **"GPU on queue — using CPU cores first"** in the job card and chat; the CPU interim is playable immediately and the GPU final replaces it when ready.
-   Same fallback happens automatically if a job waits longer than
-   `VICX_COLAB_GPU_WAIT` seconds (default 600 = 10 min).
+   `python3 tools/mark_colab_gpu_full.py <id> (GPU unavailable only); notebook/render error with GPU available: tools/mark_colab_failed.py <id> "<reason>" — job fails honestly, refund, Retry, never stuck rendering` — the job **fails
+   honestly**, quota refunded, user told no video was made. Same if a
+   job waits longer than `VICX_COLAB_GPU_WAIT` seconds (default 600).
+   Suggestions/Try chips were removed entirely (2026-12-17).
 4. On `VICX_JOB_DONE`, retrieve `out.mp4` (browser download from
    `files.download`, or Drive) and run
    `python3 tools/complete_colab_job.py <id> <path-to-out.mp4>` — copies
@@ -134,8 +137,8 @@ engine's skeleton plan (one beat per sentence) until staged properly.
 ## Honest limits / needs external config for public launch
 1. **Colab execution is Muse-operated, not an API** — jobs wait in
    `queued_colab_gpu` until Muse's operator loop runs the notebook in
-   the browser and retrieves the MP4; GPU-full/timeout falls back to
-   CPU cores first (interim playable), GPU final replaces it; if GPU never comes the CPU version is final.
+   the browser and retrieves the MP4; GPU-full/timeout fails the job
+   honestly with quota refunded — no placeholder/CPU video ever.
    Kaggle remains blocked on phone verification (evidence below).
 2. **Verification emails depend on atlas's sending loop** — codes queue in
    the outbox until Muse personally sends them from vicx@muse.ai and
@@ -152,7 +155,7 @@ engine's skeleton plan (one beat per sentence) until staged properly.
 python3 ~/workspace/vicx-app/tests/test_e2e.py
 ```
 Temp dataset: signup → code via verification outbox + tools → proof → login blocked → admin approve → login →
-chat → Vic job queued_colab_gpu → simulated GPU-full → CPU-cores fallback done (playable MP4, exact queue message) →
+chat → Vic job queued_colab_gpu (status only, no video) → simulated GPU-full → honest failure + refund →
 second Vic job (legacy engine=light request, forced to Vic Engine) → operator checker/rendering/complete tools → done (backend colab_gpu). Test data deleted after; the Vic test job
 also creates `bounce/clips/vicx_job_<id>` inside Vic Engine (harmless).
 
@@ -167,7 +170,7 @@ also creates `bounce/clips/vicx_job_<id>` inside Vic Engine (harmless).
   not yet: likely Kaggle phone verification is required to run
   internet/GPU kernels, or a long GPU queue. Owner action: verify phone
   number on Kaggle, then re-run a tiny job. Until a kernel completes and
-  an engine MP4 downloads, jobs honestly fall back to local preview.
+  an engine MP4 downloads, Kaggle jobs fail honestly (no preview).
 
 ## Security / what is NOT in this repo
 Runtime data lives in `data/` and is gitignored: SQLite database, admin
@@ -176,8 +179,7 @@ outbox (contains live codes), job outputs/logs, compiled binaries. No
 tokens or passwords are in the code; Kaggle auth is via the owner's
 secure connector, email/admin secrets via environment variables
 (`VICX_ADMIN_PASSWORD`, Resend/SMTP env). The hero picture is embedded
-in `public/index.html` as a data URI; `public/hero.png` (local only)
-is used for preview-video frames when present.
+in `public/index.html` as a data URI.
 
 ## Hub (▦): Sets, Characters, My Videos + chat below
 - **Hub icon** in the sidebar and top bar opens the Hub: clickable cards on

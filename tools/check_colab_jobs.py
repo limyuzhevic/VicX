@@ -7,7 +7,7 @@ Prints JSON. For each pending job Muse should:
  2. Upload/run the job notebook (colab_notebook_path), Run all.
  3. If no GPU / GPU full / queue too long:
       python3 tools/mark_colab_gpu_full.py <id>
-    (CPU interim already rendered first becomes the final; user sees "GPU on queue — using CPU cores")
+    (job fails honestly, quota refunded; NO placeholder/CPU video ever)
  4. When rendering starts (optional):
       python3 tools/mark_colab_rendering.py <id>
  5. On VICX_JOB_DONE, retrieve out.mp4 (browser download / Drive) and:

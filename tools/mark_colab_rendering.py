@@ -13,7 +13,7 @@ if job["status"] not in ("queued_colab_gpu", "interim_ready_gpu_pending", "rende
     sys.exit(f"job {jid} is {job['status']}, not waiting on Colab GPU")
 c.execute("""UPDATE render_jobs SET status='rendering_colab_gpu', colab_status='rendering',
              backend='colab_gpu', backend_message='Rendering on Colab GPU',
-             stage='Rendering on Colab GPU (T4, Cycles GPU) — CPU-cores interim playable below, GPU final will replace it', updated_at=? WHERE id=?""",
+             stage='Rendering on Colab GPU (T4, Cycles GPU) — installing the real Vic Engine in Colab; no video until the real render finishes', updated_at=? WHERE id=?""",
           (time.time(), jid))
 
 def _act(job, title, detail, status="done"):

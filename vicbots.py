@@ -34,14 +34,14 @@ ENGINES = {
         "repo": "https://github.com/limyuzhevic/Vic-engine",
         "dir": "Vic-engine",
         "install_steps": [
-            "git clone limyuzhevic/Vic-engine",
+            "git clone https://github.com/limyuzhevic/Vic-engine + rev-parse HEAD",
             "setup_check.py --fetch-assets (release assets zip, SHA-checked)",
             "download Blender 5.3.1",
             "pip install -r requirements.txt",
             "verify install: blender binary + assets present",
         ],
         "voice": "Kokoro af_heart via make_video.py voice",
-        "render": "make_video.py preview --renderer cycles-gpu",
+        "render": "make_video.py hd --renderer cycles-gpu (720x1280, never preview)",
     },
     "lite": {
         "key": "lite",
@@ -50,7 +50,7 @@ ENGINES = {
         "repo": "https://github.com/limyuzhevic/Vic-engine-lite",
         "dir": "Vic-engine-lite",
         "install_steps": [
-            "git clone limyuzhevic/Vic-engine-lite (if missing)",
+            "git clone/pull https://github.com/limyuzhevic/Vic-engine-lite + rev-parse HEAD",
             "setup_assets.py --fetch-assets (release assets zip, SHA-checked)",
             "cmake build VicCpp C++ engine",
             "voice/setup.sh Kokoro TTS high-pitch af_heart",

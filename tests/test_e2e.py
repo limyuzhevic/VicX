@@ -62,81 +62,73 @@ try:
     s, d = call(op, f"/api/chats/{chat}/rename", {"title": "Santa hears you"}); assert s == 200
     s, d = call(op, f"/api/chats/{chat}/message", {"text": "Santa hears you", "rule": "santa"}); assert "Script ready" in d["reply"]
     print("chat + message persisted")
-    first_preview = None
     for idx, engine in enumerate(("vic", "vic")):
         s, d = call(op, "/api/jobs", {"chat_id": chat, "engine": engine, "rule": "santa", "prompt": "Santa hears you"})
         assert s == 200 and d["backend"] == "colab_gpu" and ("GPU" in d["message"]), d; jid = d["job_id"]
-        # CPU cores render FIRST while GPU is on queue: interim playable,
-        # GPU still pending, notebook generated for the operator
+        # Real engine only: status while Colab installs/renders, NO video
+        # card, no interim/placeholder ever.
         for _ in range(120):
             s, d = call(op, f"/api/jobs/{jid}"); job = d["job"]
-            if job["status"] == "interim_ready_gpu_pending": break
+            if job["status"] in ("queued_colab_gpu", "rendering_colab_gpu"): break
             time.sleep(0.5)
-        assert job["status"] == "interim_ready_gpu_pending", job
-        assert job["has_video"] and job["interim_ready"] and job["gpu_pending"], job
-        assert "CPU cores" in job["backend_message"], job
+        assert job["status"] in ("queued_colab_gpu", "rendering_colab_gpu"), job
+        assert not job["has_video"] and not job["interim_ready"] and job["gpu_pending"], job
         assert "colab_notebook_path" not in job and "log" not in job and "video_path" not in job, job
         _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
         _row = dict(_db.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone())
         nb = json.loads(Path(_row["colab_notebook_path"]).read_text())
-        nb_src = "".join(nb["cells"][1]["source"])
-        assert "VICX_JOB_DONE" in nb_src and "VICX_GPU_FULL" in nb_src, nb_src[:200]
-        assert job["engine"] == "vic", job  # vic engine job
-        assert "cycles-gpu" in nb_src and "Vic-engine" in nb_src and "Vic-engine-light" not in nb_src
+        nb_src = "".join(c["source"] if isinstance(c["source"],str) else "".join(c["source"]) for c in nb["cells"])
+        for k in ("VICX_JOB_DONE", "VICX_GPU_FULL", "VICX_SKILL_READ",
+                  "https://github.com/limyuzhevic/Vic-engine", "cycles-gpu",
+                  "VICX_CAMERA", "VICX_BLENDER", "--fetch-assets"):
+            assert k in nb_src, k
+        assert "Vic-engine-light" not in nb_src
         out = subprocess.run([sys.executable, str(ROOT/"tools/check_colab_jobs.py")],
                              env=env, capture_output=True, text=True)
         pending = json.loads(out.stdout or "[]"); assert out.returncode==0, out.stderr
         assert [x["id"] for x in pending] == [jid], pending
-        print(f"job {jid} [{engine}] CPU interim ready + GPU pending, notebook OK, operator checker OK")
+        print(f"job {jid} [{engine}] rendering status only, no video, notebook OK")
         if idx == 0:
-            # simulate Colab GPU full -> CPU-cores fallback, real playable mp4
+            # GPU full -> honest failure, refund, NO placeholder video
             out = subprocess.run([sys.executable, str(ROOT/"tools/mark_colab_gpu_full.py"), str(jid)],
                                  env=env, capture_output=True, text=True)
-            assert "GPU on queue — using CPU cores" in out.stdout, out.stdout + out.stderr
+            assert "fails it honestly" in out.stdout, out.stdout + out.stderr
         else:
-            # operator completes with retrieved mp4 (reuse first job preview as retrieved output)
             out = subprocess.run([sys.executable, str(ROOT/"tools/mark_colab_rendering.py"), str(jid)],
                                  env=env, capture_output=True, text=True)
-            assert "rendering on Colab GPU" in out.stdout, out.stdout + out.stderr
+            assert "rendering" in out.stdout.lower(), out.stdout + out.stderr
             _gpu = str(Path(tmp, "gpu-final.mp4"))
-            subprocess.run(["ffmpeg","-y","-i",first_preview,"-c:v","libx264","-crf","20","-c:a","aac",_gpu],capture_output=True)
+            subprocess.run(["ffmpeg","-y","-f","lavfi","-i",
+                            "testsrc=size=720x1280:rate=24:duration=4,noise=alls=40:allf=t",
+                            "-f","lavfi","-i","sine=frequency=440:duration=4",
+                            "-c:v","libx264","-crf","20","-c:a","aac","-shortest",_gpu],
+                           capture_output=True)
+            assert Path(_gpu).stat().st_size > 500_000
             out = subprocess.run([sys.executable, str(ROOT/"tools/complete_colab_job.py"), str(jid), _gpu],
                                  env=env, capture_output=True, text=True)
-            assert "done via Colab GPU" in out.stdout, out.stdout + out.stderr
+            assert "done" in out.stdout.lower(), out.stdout + out.stderr
         for _ in range(90):
             s, d = call(op, f"/api/jobs/{jid}"); job = d["job"]
             if job["status"] in ("done", "failed"): break
             time.sleep(1)
         print(f"job {jid} [{engine}] {job['status']} backend={job['backend']}: {job['stage'][:110]}")
-        assert job["status"] == "done", job
         if idx == 0:
-            assert job["backend"] == "cpu_fallback", job
-            assert job["backend_message"] == "GPU on queue — using CPU cores", job
-            _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
-            _row = dict(_db.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone())
-            assert Path(_row["output_path"]).exists() and _row["output_path"].endswith("preview.mp4")
-            assert _row["interim_video_path"] == _row["video_path"]
-            assert job["has_video"], job
-            first_preview = _row["output_path"]
-        else:
-            assert job["backend"] == "colab_gpu" and job["colab_status"] == "operator_done", job
-            _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
-            _row = dict(_db.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone())
-            assert Path(_row["video_path"]).name == "colab-output.mp4" and Path(_row["video_path"]).exists()
-            # GPU final replaced the CPU interim (interim path kept for record)
-            assert _row["gpu_final_path"] == _row["video_path"]
-            assert _row["interim_video_path"] and _row["interim_video_path"] != _row["video_path"]
-        if idx == 0:
-            _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
-            _log = _db.execute("SELECT log FROM render_jobs WHERE id=?", (jid,)).fetchone()["log"]
-            assert "C++ media_probe" in _log and '"width": 540' in _log, _log[-400:]
+            assert job["status"] == "failed" and not job["has_video"], job
+            try:
+                op.open(f"http://127.0.0.1:8877/api/jobs/{jid}/video", timeout=10)
+                raise AssertionError("failed job served a video")
+            except urllib.error.HTTPError as e:
+                assert e.code == 404, e.code
+            print("  gpu_full: failed honestly, video endpoint 404")
+            continue
+        assert job["status"] == "done" and job["backend"] == "colab_gpu", job
+        assert job["has_video"] and not job["interim_ready"], job
         req=urllib.request.Request(f"http://127.0.0.1:8877/api/jobs/{jid}/video",headers={"Range":"bytes=0-99"})
         with op.open(req,timeout=30) as r:
             assert r.status==206 and r.headers["Content-Type"]=="video/mp4" and len(r.read())==100
         with op.open(f"http://127.0.0.1:8877/api/jobs/{jid}/download",timeout=30) as r:
-            assert "attachment" in r.headers["Content-Disposition"] and ".mp4" in r.headers["Content-Disposition"]
-            assert r.read(4)[0:4] and True
-        print("  video endpoint OK (range+download)")
+            assert "attachment" in r.headers["Content-Disposition"]
+        print("  real GPU video endpoint OK (range+download)")
     db = sqlite3.connect(Path(tmp, "vicx.db"))
     counts = {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
               for t in ("users", "applications", "chats", "messages", "render_jobs", "sessions", "verification_outbox")}

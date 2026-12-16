@@ -5,7 +5,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-17-figma-full-workspace-hub-import-modern-verify-worked">
+<meta name="vicx-version" content="2026-12-17-figma-full-workspace-hub-import-modern-verify-worked-realengine">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <title>vicX — Your AI-powered Roblox maker</title>
 <meta name="description" content="A workspace for building Roblox experiences, from your first prompt to your next playtest.">
@@ -186,8 +186,6 @@ dialog.modal.wide{max-width:920px;border-radius:20px}
 .mode-card strong{display:block}
 .mode-card small{font-size:14px;color:#cfbfdc}
 .try-label{margin:24px 0 8px;font-size:14px;font-weight:600;color:#c0b6cb}
-.try-row{display:flex;flex-wrap:wrap;gap:8px}
-.try-row .secondary{font-size:14px;height:auto;min-height:44px;text-align:left}
 .msgs{display:grid;gap:16px}
 .msg-user{max-width:90%;justify-self:end;border-radius:12px;background:#34254a;padding:12px 16px;white-space:pre-wrap;overflow-wrap:anywhere;color:#faf7ff}
 .reply{min-width:0;flex:1;border-radius:12px;border:1px solid #332740;background:#18131f;padding:16px}
@@ -214,9 +212,6 @@ dialog.modal.wide{max-width:920px;border-radius:20px}
 .sendbtn{width:44px;height:44px;flex:none;padding:0}
 .sendbtn:disabled{background:#3b3049;color:#d0bfdc}
 .composer-note{margin:8px 0 0;text-align:center;font-size:14px;color:#c0b6cb}
-.try-above{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;align-items:center}
-.try-above .try-label{margin:0}
-.try-above .secondary{min-height:36px;font-size:13px;padding:4px 12px}
 .videocard{margin-top:12px;border-radius:12px;border:1px solid #3a2e49;background:#110e17;padding:12px}
 .videocard video{width:100%;max-height:62dvh;border-radius:8px;background:#000;display:block}
 .videocard .vrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
@@ -375,7 +370,6 @@ async function fetchTimeout(url,opts,ms){const ctl=new AbortController();const t
   finally{clearTimeout(timer);}}
 function timeoutFor(path){
   if(/\/message$/.test(path))return 90000;
-  if(/suggestions/.test(path))return 45000;
   if(/\/api\/(sets\/ai|sets\/edit|library\/ai|import)/.test(path))return 90000;
   return 30000;}
 const NONJSON_RETRY_DELAYS=[2500,5000,10000];
@@ -712,12 +706,11 @@ function VideoCard({job}){const [url,setUrl]=useState(null),[blob,setBlob]=useSt
       <button className="secondary" onClick={savePictures}>Save to Pictures</button></div>
   </div>;}
 function JobCard({job,onRetry,onDismiss}){
-  const interim=job.interim_ready||job.status==='interim_ready_gpu_pending';
   const label=job.status==='done'?'Video ready ✓':job.status==='failed'?'Render failed':
-    interim?'CPU video ready — GPU final still rendering':(job.stage||job.status||'Rendering…');
+    (job.stage||job.status||'Rendering on the real engine…');
   return <div className="jobcard"><p className="reply-name">{label}</p>
     <p>{job.backend_message||job.prompt||''}{job.engine?(' · '+(job.engine==='lite'?'Lite':'Blender')):''}</p>
-    {(job.has_video||interim)&&<VideoCard job={job}/>}
+    {job.status==='done'&&job.has_video&&<VideoCard job={job}/>}
     <div className="vrow">
       {job.status==='failed'&&<button className="secondary" onClick={()=>onRetry(job)}>Retry</button>}
       <button className="secondary" onClick={()=>onDismiss(job)}>Dismiss</button>
@@ -1090,17 +1083,12 @@ const modeOptions=[
   {name:'Blender',icon:'cube',detail:'3D models, materials, and scenes',engine:'vic'},
   {name:'Lite',icon:'bolt',detail:'Fast prototypes and Luau scripts',engine:'lite'},
 ];
-const sourcePrompts={
-  Lite:['Design a checkpoint system for an obby','Plan a cozy tycoon game','Create a collectible coin mechanic'],
-  Blender:['Design a low-poly floating island','Plan a modular sci-fi hallway','Create a stylized forest prop pack'],
-};
 function engineOf(mode){return mode==='Blender'?'vic':'lite';}
 function modeOf(engine){return engine==='lite'?'Lite':'Blender';}
 function Workspace({me,unlock,onLogout,refreshMe}){
   const [chats,setChats]=useState([]),[folders,setFolders]=useState([]);
   const [current,setCurrent]=useState(null),[msgs,setMsgs]=useState([]);
   const [activity,setActivity]=useState([]),[runs,setRuns]=useState([]),[serverOffset,setServerOffset]=useState(0),[jobs,setJobs]=useState([]),[quota,setQuota]=useState(null);
-  const [suggestions,setSuggestions]=useState([]);
   const [hub,setHub]=useState(null),[hubLoading,setHubLoading]=useState(false),[hubErr,setHubErr]=useState('');
   const [selection,setSelection]=useState({set_key:null,character_ids:[]});
   const [profile,setProfile]=useState(me),[usage,setUsage]=useState(null);
@@ -1110,7 +1098,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
   const [defaultMode,setDefaultMode]=useState(()=>{try{return localStorage.getItem('vicx-default-mode')==='Blender'?'Blender':'Lite';}catch(e){return 'Lite';}});
   const [mode,setMode]=useState(defaultMode);
   const [dismissed,setDismissed]=useState(()=>{try{return JSON.parse(localStorage.getItem('vicx-dismissed-jobs')||'[]');}catch(e){return [];}});
-  const feedRef=useRef(null),busyRef=useRef(false),openSeq=useRef(0),activityCursor=useRef(0),suggestSeq=useRef(0),currentRef=useRef(null),jobsSeq=useRef(0),newChatBusy=useRef(false);
+  const feedRef=useRef(null),busyRef=useRef(false),openSeq=useRef(0),activityCursor=useRef(0),currentRef=useRef(null),jobsSeq=useRef(0),newChatBusy=useRef(false);
   const [unlockLeft,setUnlockLeft]=useState(null);
   const nearBottomRef=useRef(true),forceScrollRef=useRef(true);
   const active=chats.find(c=>c.id===current)||null;
@@ -1126,9 +1114,6 @@ function Workspace({me,unlock,onLogout,refreshMe}){
     if(d.selection)setSelection({set_key:d.selection.set_key||null,character_ids:d.selection.character_ids||[]});
     if(d.video_quota)setQuota(d.video_quota);}catch(e){setHubErr(e.message);}
     finally{setHubLoading(false);}}
-  async function loadSuggestions(id){const seq=++suggestSeq.current;
-    try{const d=await api(id?'/api/chats/'+id+'/suggestions':'/api/suggestions');
-      if(seq===suggestSeq.current)setSuggestions(d.suggestions||[]);}catch(e){if(seq===suggestSeq.current)setSuggestions([]);}}
   async function loadActivity(id,reset){try{const after=reset?0:activityCursor.current;
       const d=await api('/api/chats/'+id+'/activity?after='+after);
       if(id!==currentRef.current)return;
@@ -1144,16 +1129,16 @@ function Workspace({me,unlock,onLogout,refreshMe}){
       if(seq!==jobsSeq.current)return;
       if(id&&id!==currentRef.current)return;
       setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);}catch(e){}}
-  async function openChat(id){const seq=++openSeq.current;setCurrent(id);currentRef.current=id;activityCursor.current=0;setActivity([]);setRuns([]);setSuggestions([]);setError('');
+  async function openChat(id){const seq=++openSeq.current;setCurrent(id);currentRef.current=id;activityCursor.current=0;setActivity([]);setRuns([]);setError('');
     if(window.innerWidth<768)setSidebar(false);
     const chat=chats.find(c=>c.id===id);if(chat&&chat.engine)setMode(modeOf(chat.engine));
     forceScrollRef.current=true;
     try{const d=await api('/api/chats/'+id+'/messages');if(seq!==openSeq.current)return;
       setMsgs(d.messages);if(d.chat&&d.chat.engine)setMode(modeOf(d.chat.engine));}
     catch(e){if(seq===openSeq.current)setError(e.message);return;}
-    loadJobs(id);loadSuggestions(id);loadActivity(id,true);}
+    loadJobs(id);loadActivity(id,true);}
   useEffect(()=>{try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');}catch(e){}
-    loadSettings();loadFolders();loadHub();loadSuggestions(null);
+    loadSettings();loadFolders();loadHub();
     loadChats().then(list=>{if(list.length)openChat(list[0].id);}).catch(e=>setError(e.message));
   },[]);
   useEffect(()=>{setUnlockLeft(unlock&&unlock.seconds_left>0?unlock.seconds_left:null);},[unlock&&unlock.seconds_left]);
@@ -1164,7 +1149,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
     const t=setTimeout(loadHub,5000);return ()=>clearTimeout(t);},[modal,hub]);
   useEffect(()=>{const el=feedRef.current;if(!el)return;
     if(forceScrollRef.current||nearBottomRef.current){el.scrollTop=el.scrollHeight;forceScrollRef.current=false;}},[msgs,jobs,activity,runs,busy]);
-  useEffect(()=>{if(!jobs.some(j=>['queued_local','queued','running','running_cpu','queued_colab_gpu','interim_ready_gpu_pending','rendering_colab_gpu'].includes(j.status)))return;
+  useEffect(()=>{if(!jobs.some(j=>['queued_local','queued','running','running_cpu','queued_colab_gpu','rendering_colab_gpu'].includes(j.status)))return;
     const t=setTimeout(()=>{loadJobs(current);if(current){const id=current;
       api('/api/chats/'+id+'/messages').then(d=>{if(id===current)setMsgs(d.messages);}).catch(()=>{});
       loadActivity(id);}},3500);
@@ -1189,7 +1174,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
         if(d.created_set||(d.created_items&&d.created_items.length))loadHub();
       }finally{clearInterval(poll);}
       const d2=await api('/api/chats/'+id+'/messages');
-      if(id===currentRef.current){setMsgs(d2.messages);loadJobs(id);loadActivity(id);loadSuggestions(id);}
+      if(id===currentRef.current){setMsgs(d2.messages);loadJobs(id);loadActivity(id);}
       loadChats();loadSettings();
     }catch(e){if(id===currentRef.current){setError('The maker could not respond. '+(e.message||'')+' Your prompt is back in the box — send it again to retry.');
         setDraft(prev=>prev||text);}
@@ -1280,9 +1265,6 @@ function Workspace({me,unlock,onLogout,refreshMe}){
                 <small>{option.detail}</small></span>
                 {mode===option.name&&<Icon name="check" size={17}/>}
               </button>)}</div>
-            <p className="try-label">Try a prompt</p>
-            <div className="try-row">{(suggestions.length?suggestions:sourcePrompts[mode]).slice(0,4).map(p=>
-              <button key={p} className="secondary" disabled={busy} onClick={()=>send(p)}>{p}</button>)}</div>
           </section>
           :<div role="log" aria-label="Chat messages" className="msgs">
             {feedItems.map(it=>it.kind==='run'
@@ -1300,8 +1282,6 @@ function Workspace({me,unlock,onLogout,refreshMe}){
         </div>
       </div>
       <div className="composer-wrap">
-        {msgs.length>0&&suggestions.length>0&&<div className="try-above"><span className="try-label">Try:</span>
-          {suggestions.slice(0,4).map(s=><button key={s} className="secondary" disabled={busy} onClick={()=>send(s)}>{s}</button>)}</div>}
         <form className="composer" onSubmit={e=>{e.preventDefault();send();}}>
           <input aria-label={'Message '+brandName} placeholder="Describe what you want to build…"
             value={draft} onChange={e=>setDraft(e.target.value)}/>
@@ -1329,7 +1309,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
         <button autoFocus className="secondary" onClick={()=>setModal(null)}>Cancel</button>
         <button className="secondary danger" onClick={async()=>{
           try{await post('/api/chats/'+modal.id+'/delete');
-            if(current===modal.id){setCurrent(null);currentRef.current=null;setMsgs([]);setActivity([]);setRuns([]);setJobs([]);setSuggestions([]);activityCursor.current=0;}
+            if(current===modal.id){setCurrent(null);currentRef.current=null;setMsgs([]);setActivity([]);setRuns([]);setJobs([]);activityCursor.current=0;}
             loadChats();setModal(null);}
           catch(e){setError(e.message);setModal(null);}}}>Delete chat</button>
       </div></Modal>}

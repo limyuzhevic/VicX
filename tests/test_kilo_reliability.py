@@ -101,7 +101,6 @@ threads = [threading.Thread(target=lambda: results.append(call())) for _ in rang
 assert len(results) == 3 and len(calls) == 1, (results, calls)
 print("concurrent dedupe OK")
 
-# 9: suggestion cache is long-lived for AI chips
-assert features._SUGGEST_TTL >= 600, features._SUGGEST_TTL
-print("suggestion cache TTL OK")
+assert not hasattr(features, "kilo_suggestions")
+print("suggestions removed OK")
 print("ALL KILO RELIABILITY TESTS PASSED")

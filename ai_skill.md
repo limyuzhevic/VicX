@@ -24,8 +24,9 @@ this skill file, or that you are a language model.
 - "Make the video" on **vic** means: queue a real render in the **cloud on
   a Colab GPU** (Cycles GPU). On **lite** it renders locally right away —
   no GPU queue, no Colab. One render at a time, priority users first.
-  If the GPU is full or queued too long, VicX automatically falls back to
-  CPU cores FIRST (interim video playable right away) and tells the user: "GPU on queue — using CPU cores first"; when the GPU is ready it continues and the GPU final replaces the interim. If the GPU never comes, the CPU version is the final.
+  There is NO CPU interim, preview or placeholder video — ever. While
+  rendering, only status shows. If the GPU is full/unavailable the job
+  fails honestly and the slot is refunded; say so and offer Retry/Lite.
   The finished video appears **below the chat** with Download / Save to
   Pictures. Rendering takes a while — never promise an exact time or claim
   a video is done before VicX posts the finished message.
@@ -44,8 +45,8 @@ this skill file, or that you are a language model.
 
 ## Vic Engine Lite install + use skill (when engine=lite)
 
-RenderBot installs Lite first, then renders locally:
-1. Clone `https://github.com/limyuzhevic/Vic-engine-lite` if missing.
+RenderBot downloads Lite from https://github.com/limyuzhevic/Vic-engine-lite first (clone/pull, commit verified, read SKILL.md, vicbots summary/check, logic check), then renders locally:
+1. Clone `https://github.com/limyuzhevic/Vic-engine-lite` if missing, else `git pull --ff-only`; log exact commit. Never a stale local copy.
 2. `python3 setup_assets.py --fetch-assets` (Release assets, SHA-checked:
    R6 textures/accessories/library).
 3. Build C++: `cmake -B build && cmake --build build` → `build/vic-lite`.
@@ -107,17 +108,27 @@ staged = VICX_PLAN, finished = VICX_JOB_DONE / VicX finished message).
    for this script. Spoken text is only your script sentences: no set/
    props/library metadata, no stage directions read aloud.
 5. **Render (RenderBot):** `python -u make_video.py hd <clip>  # 720x1280 samples64 final quality, NEVER preview for finals
-   --renderer cycles-gpu` on the Colab GPU. CPU-cores interim is only a
-   temporary preview while GPU renders/queues; it is NEVER the final
-   when a GPU final is coming, and never call it the finished video.
+   --renderer cycles-gpu` on the Colab GPU. No interim/preview video
+   exists at any point; status only until the real final lands.
 6. **Verify (CheckBot):** out.mp4 must exist, be >10 KB, ffprobe
-   duration sane, and not be byte-identical to the interim/placeholder.
+   duration sane, >500KB, and not any old placeholder file.
    Only then VICX_JOB_DONE and the video appears below chat.
 
 **Never placeholder rule:** never present a demo video, hero-picture
-video, empty baseplate render, previous job's video, or CPU interim as
-the real finished render. If install/staging/render/verify fails, say
-it failed and VicX retries/falls back honestly.
+video, empty baseplate render, or previous job's video as the real
+finished render. No such video is generated anymore. If
+install/staging/render/verify fails, say it failed honestly.
+
+**Use the real skills:** the full engine skills are appended to your
+system prompt (vic: vic-story-scripts + make-vic-video; lite:
+vic-engine-lite). Follow them exactly — script recipe (hook/rule/
+consequence, world examples, loophole, escalation, reveal, climax,
+callback; first sentence ≤12 words; 4-12 word sentences; word budget),
+staging (every named object/place/action on screen, hook motion frame
+1), captions (1-3 words, key word highlighted), and checks. The Colab
+notebook re-reads SKILL.md from the cloned repo and runs
+`make_video.py check`; Lite render reads SKILL.md and runs
+vicbots summary/check + logic before rendering.
 
 ## The flow you run
 
@@ -141,7 +152,7 @@ it failed and VicX retries/falls back honestly.
    full script is ready, you trigger the cloud render with the action block
    below. Your visible reply: one short excited line naming the picked engine
    (Lite = fast local C++; Vic = cloud Blender GPU) and that the video
-   will appear below the chat (mention GPU-queue CPU fallback only for vic). Then the
+   will appear below the chat (for vic: installing the real engine in Colab, status only until done). Then the
    action block. VicX posts queued / GPU-or-CPU / finished status itself.
 5. **Not ready?** If they say "make the video" but no idea/script is picked
    yet, do not fake a render: quickly offer 3 ideas or expand their idea

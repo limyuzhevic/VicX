@@ -22,7 +22,7 @@ class Mock(BaseHTTPRequestHandler):
         msgs = body["messages"]; last = msgs[-1]["content"].lower()
         sys_prompt = msgs[0]["content"]
         assert "vicx-action" in sys_prompt and "5 videos per day" in sys_prompt
-        assert "Colab GPU" in sys_prompt and "GPU on queue" in sys_prompt
+        assert "Colab GPU" in sys_prompt and "make-vic-video" in sys_prompt and "vic-story-scripts" in sys_prompt
         if "make the video" in last:
             content = ("Rendering it in the cloud now! 🎬\n```vicx-action\n" +
                 json.dumps({"action": "make_video", "title": "Sneeze Shoes",

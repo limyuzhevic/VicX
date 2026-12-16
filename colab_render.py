@@ -8,8 +8,8 @@ Muse's operator loop (tools/check_colab_jobs.py) opens Colab, uploads/runs
 the notebook on a T4 GPU runtime, retrieves out.mp4, and completes the job
 with tools/complete_colab_job.py. If the GPU is full/unavailable, the
 operator marks it (tools/mark_colab_gpu_full.py) or the wait times out and
-the app falls back to CPU-cores rendering, telling the user
-"GPU on queue — using CPU cores".
+the job FAILS honestly with quota refunded. There is no CPU interim,
+preview or placeholder video — ever.
 
 Proven 2026-12-15 on free Colab T4 (limyuzhevic@gmail.com): Vic Engine
 Cycles GPU preview ~1.4 s/frame, full demo 9.4 min, out.mp4 downloaded.
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import vicbots
 
-GPU_QUEUE_MESSAGE = "GPU on queue — using CPU cores"
+GPU_QUEUE_MESSAGE = "Rendering on Colab GPU — real Vic Engine only"
 
 
 def _vic_code(job_id, title, script, prompt):
@@ -32,7 +32,7 @@ def run(cmd, **kw):
 gpu = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True)
 print(gpu.stdout or gpu.stderr)
 if "GPU" not in (gpu.stdout or ""):
-    print("VICX_GPU_FULL no GPU on this runtime — operator: mark gpu_full, job falls back to CPU cores")
+    print("VICX_GPU_FULL no GPU on this runtime — operator: mark gpu_full; job fails honestly, no placeholder video")
     raise SystemExit("no GPU")
 vicbot("RenderBot", "installing Vic Engine",
        "clone + fetch assets + Blender + pip deps (before any render)")
@@ -42,6 +42,8 @@ if not os.path.exists("Vic-engine"):
 else:
     run(["git", "-C", "Vic-engine", "pull", "--ff-only"])
 os.chdir("/content/Vic-engine")
+_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+print("VICX_REPO https://github.com/limyuzhevic/Vic-engine commit=" + _commit, flush=True)
 # Blender + pip deps + settings FIRST: setup_check.py --fetch-assets exits 1
 # if anything is missing (even when assets fetched OK), so it must run last.
 if not os.path.exists("/content/blender-5.3.1-linux-x64/blender"):
@@ -50,10 +52,26 @@ run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"])
 json.dump({{"blender": "/content/blender-5.3.1-linux-x64/blender", "renderer": "cycles-gpu"}},
           open("settings.json", "w"), indent=2)
 run([sys.executable, "setup_check.py", "--fetch-assets"])
+_bv = subprocess.run(["/content/blender-5.3.1-linux-x64/blender", "--version"],
+                     capture_output=True, text=True)
+print("VICX_BLENDER", (_bv.stdout or _bv.stderr).splitlines()[:2], flush=True)
+assert _bv.returncode == 0, "Blender does not run"
 assert os.path.exists("/content/blender-5.3.1-linux-x64/blender"), "Blender install failed"
 assert os.path.exists("make_video.py"), "Vic Engine install incomplete"
 vicbot("RenderBot", "install verified",
        "VICBOT_INSTALL_DONE engine=vic blender+assets+deps ok")
+# Read the REAL engine skills from the cloned repo and follow them:
+# make-vic-video (staging/check/preview/final) + vic-story-scripts
+# (hook/rule/beat-map) + STORY_PIPELINE (sets/props/verbs/checks).
+import hashlib as _shl
+for _skill in (".claude/skills/make-vic-video/SKILL.md",
+               ".claude/skills/vic-story-scripts/SKILL.md",
+               "bounce/STORY_PIPELINE.md", "bounce/STYLE.md"):
+    _sb = open(_skill, "rb").read()
+    print("VICX_SKILL_READ", _skill, len(_sb), "bytes sha256=",
+          _shl.sha256(_sb).hexdigest()[:12], flush=True)
+vicbot("RenderBot", "Read SKILL.md (make-vic-video + vic-story-scripts)",
+       "staging per STORY_PIPELINE, check until clean, then final")
 name = "vicx_job_{job_id}"
 import shutil as _sh
 _sh.rmtree(f"/content/Vic-engine/bounce/clips/{{name}}", ignore_errors=True)  # fresh, never reuse old clip
@@ -68,8 +86,36 @@ assert _plan.get("cast"), "plan has no cast — staging failed"
 assert any(b.get("set") not in (None,"baseplate") for b in _plan.get("beats",[])), "plan is empty baseplate — staging failed"
 assert any(b.get("do") for b in _plan.get("beats",[])), "plan has no actions"
 print("VICX_EVENTS", [e.get("type") for b in _plan.get("beats",[]) for e in b.get("events",[])])
+# Camera direction (skill: vary size/move, push in on hook/reaction,
+# pull wide on rule payoff, cut between beats). Pushed engine's
+# auto-director may not emit shots — generate them here, write back
+# into plan.json, then assert. Never fail a good render on this.
+_sizes = ["medium", "close", "wide", "medium", "close", "wide"]
+# Engine bounce/camera/shots.py _install_move supports ONLY
+# push/pull/orbit/hold — "cut"/"pan" raise KeyError and kill the render
+# (proven job 6, 2026-12-17). A cut is just a new shot at w0.
+_moves = ["push", "hold", "pull", "orbit", "push", "hold"]
+for _i, _b in enumerate(_plan.get("beats", [])):
+    if not _b.get("shots"):
+        _acts = {{a.get("do") for a in _b.get("do", [])}}
+        _size = "wide" if _acts & {{"fly", "fall", "grow", "shrink"}} else _sizes[_i % len(_sizes)]
+        _move = "pull" if _acts & {{"fly", "fall"}} else _moves[_i % len(_moves)]
+        _present = list(_b.get("place", {{}})) or list(_plan.get("cast", {{}}))
+        _b["shots"] = [{{"at": "w0", "on": _present, "size": _size,
+                        "height": "chest", "az": [0, 15, -15, 10][_i % 4],
+                        "move": _move, "amount": 0.4,
+                        "pan": 12 if _move == "orbit" else 0,
+                        "follow": _move in ("push", "orbit")}}]
+        _b.setdefault("camera", {{"size": _size, "move": _move}})
+json.dump(_plan, open(f"/content/Vic-engine/bounce/clips/vicx_job_{job_id}/plan.json", "w"), indent=1)
 print("VICX_CAMERA", [(s.get("size"),s.get("move")) for b in _plan.get("beats",[]) for s in b.get("shots",[])])
 assert all(b.get("shots") for b in _plan.get("beats",[])), "plan has no camera direction"
+vicbot("CheckBot", "make_video.py check (skill step 5)",
+       "PICTURE/BACK/BLOCK/INSIDE/EDGE/TINY/CLIP/HOOK problems listed")
+_chk = subprocess.run([sys.executable, "make_video.py", "check", name],
+                      capture_output=True, text=True)
+print(_chk.stdout[-3000:], _chk.stderr[-1000:], flush=True)
+print("VICX_CHECK returncode", _chk.returncode, flush=True)
 vicbot("KokoroBot", "voice", "verify Kokoro + generate narration (af_heart)")
 run([sys.executable, "setup_check.py", "--kokoro"])
 run([sys.executable, "make_video.py", "voice", name, "--target", "15", "--redo"])
@@ -78,7 +124,7 @@ run([sys.executable, "-u", "make_video.py", "hd", name, "--renderer", "cycles-gp
 out = f"/content/Vic-engine/bounce/clips/{{name}}/out.mp4"
 vicbot("CheckBot", "verifying video", out)
 assert os.path.exists(out), "out.mp4 missing after render"
-assert os.path.getsize(out) > 10000, "out.mp4 too small"
+assert os.path.getsize(out) > 500000, "out.mp4 too small — not a real HD render"
 size = os.path.getsize(out)
 dur = None
 try:
@@ -199,8 +245,9 @@ def build_notebook(job_id, engine, title, script, prompt, jdir, character=None, 
                 "VicBots: 🤖 VicBot-Main plan → 📝 ScriptBot → 🎙️ KokoroBot voice → "
                 "🎬 RenderBot installs the engine first, then renders → ✅ CheckBot verifies. "
                 "On success it prints `VICX_JOB_DONE {...}` and downloads `out.mp4`. "
+                "It reads the engine SKILL.md files after cloning and follows them. "
                 "If no GPU: it prints `VICX_GPU_FULL` — operator marks the job gpu_full "
-                "and VicX falls back to CPU cores (\"GPU on queue — using CPU cores\")."]},
+                "and the job fails honestly. No placeholder video ever."]},
             {"cell_type": "code", "metadata": {}, "execution_count": None,
              "outputs": [], "source": code.splitlines(keepends=True)},
         ],

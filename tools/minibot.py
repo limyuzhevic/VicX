@@ -25,10 +25,9 @@ main watchdog first chance on backend/tunnel):
   watchdog down           -> systemctl start vicx-watchdog.service
   discord bot down        -> systemctl start vicmod-bot.service
   vicverify down/stale    -> systemctl start vicx-vicverify.service
-  colab job past GPU wait -> mark gpu_full (CPU-cores interim, rendered
-                             first, becomes the final; user sees
-                             "GPU on queue — using CPU cores"); a stuck
-                             interim_ready job is finalized directly
+  colab job past GPU wait -> mark gpu_full; backend watcher fails it
+                             honestly + refunds quota (no placeholder
+                             or CPU video ever)
   job queued_local/running stuck >30m -> requeue + restart backend
                              (startup recover_jobs picks it up)
   outbox stale claim >10m -> release back to pending_send
@@ -370,7 +369,7 @@ class MiniBot:
         stuck_colab = [dict(r) for r in c.execute(
             "SELECT id,status,created_at,colab_queued_at,updated_at "
             "FROM render_jobs WHERE status IN "
-            "('queued_colab_gpu','rendering_colab_gpu')")]
+            "('queued_colab_gpu','interim_ready_gpu_pending','rendering_colab_gpu')")]
         stuck = [j for j in stuck_colab
                  if now - (j["colab_queued_at"] or j["created_at"])
                  > (COLAB_RENDER_STUCK
@@ -386,38 +385,22 @@ class MiniBot:
         for j in stuck:
             def mark(j=j):
                 jid = j["id"]
-                msg = "GPU on queue — using CPU cores"
-                if j.get("interim_video_path"):
-                    # CPU interim already playable: it becomes the final
-                    c.execute(
-                        "UPDATE render_jobs SET status='done',"
-                        "backend='cpu_fallback',colab_status='gpu_full',"
-                        "backend_message=?,stage=?,video_path=?,"
-                        "output_path=?,log=log||?,updated_at=? WHERE id=? "
-                        "AND status IN ('queued_colab_gpu',"
-                        "'interim_ready_gpu_pending','rendering_colab_gpu')",
-                        (msg, msg + ". CPU-cores render is the final video "
-                         "(mini-bot: Colab wait exceeded). Video below "
-                         "the chat.", j["interim_video_path"],
-                         j["interim_video_path"],
-                         "Mini-bot finalized CPU interim after stuck "
-                         "Colab wait.\n", now, jid))
-                else:
-                    c.execute(
-                        "UPDATE render_jobs SET colab_status='gpu_full',"
-                        "backend_message=?,stage=?,log=log||?,updated_at=? "
-                        "WHERE id=? AND status IN "
-                        "('queued_colab_gpu','interim_ready_gpu_pending',"
-                        "'rendering_colab_gpu')",
-                        (msg, msg + " (mini-bot: Colab wait exceeded — "
-                         "CPU-cores interim becomes the final)",
-                         "Mini-bot marked gpu_full after stuck Colab wait.\n",
-                         now, jid))
+                msg = "Colab GPU unavailable"
+                c.execute(
+                    "UPDATE render_jobs SET colab_status='gpu_full',"
+                    "backend_message=?,stage=?,log=log||?,updated_at=? "
+                    "WHERE id=? AND status IN "
+                    "('queued_colab_gpu','interim_ready_gpu_pending',"
+                    "'rendering_colab_gpu')",
+                    (msg, msg + " (mini-bot: Colab wait exceeded — "
+                     "job fails honestly, no placeholder video)",
+                     "Mini-bot marked gpu_full after stuck Colab wait.\n",
+                     now, jid))
                 c.commit()
             # per-job fix, no shared cooldown key collision
             self.last_fix.pop(f"colab_gpu_full_{j['id']}", None)
             self.act(f"colab_gpu_full_{j['id']}",
-                     f"job #{j['id']} stuck on Colab -> CPU fallback", mark)
+                     f"job #{j['id']} stuck on Colab -> gpu_full (honest fail)", mark)
         if local:
             def requeue():
                 for j in local:

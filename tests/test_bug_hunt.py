@@ -47,13 +47,7 @@ print("last_ai_script strip/explanation/no-stale-topic OK")
 
 clean, act = features.parse_vicx_action('Here you go ```vicx-action {"action":"make_vid')
 assert "vicx-action" not in clean and act is None, clean
-assert features._suggest_stage([{"role": "assistant",
-    "text": "Hey! I'm the VicX AI 🎬 Ask me for video ideas, then say \"make the video\""}]) == "empty"
-assert features._suggest_stage([{"role": "user", "text": "hi"},
-    {"role": "assistant", "text": "Job #3 finished on Colab GPU. Video is below this chat."}]) == "finished"
-chips = features._clean_suggestions('["Make the video","Idea 1","More ideas"]',
-                                    hist_script, can_render=False)
-assert not any("make the video" in c.lower() for c in chips), chips
+assert not hasattr(features, "kilo_suggestions")
 print("action fence leak + chip stages/quota OK")
 
 # ---------------- unit: secrets validation ----------------
