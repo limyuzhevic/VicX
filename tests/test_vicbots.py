@@ -94,5 +94,15 @@ assert "✅ CheckBot: video verified" in complete
 assert "🎬 RenderBot: render done" in complete
 skill = (ROOT / "ai_skill.md").read_text()
 assert "VicBots pipeline" in skill and "KokoroBot" in skill
+# Kilo skill must teach actually installing+using the real Vic Engine.
+for marker in ["REAL Vic Engine install + use skill",
+               "git clone --depth 1",
+               "https://github.com/limyuzhevic/Vic-engine",
+               "setup_check.py --fetch-assets",
+               "cycles-gpu", "VICBOT_INSTALL_DONE", "VICX_PLAN",
+               "baseplate", "setup_check.py --kokoro",
+               "make_video.py voice", "--renderer cycles-gpu",
+               "VICX_JOB_DONE", "Never placeholder rule"]:
+    assert marker in skill, marker
 print("app + complete-tool + ai_skill integration OK")
 print("ALL VICBOTS TESTS PASSED")

@@ -418,22 +418,38 @@ function timeoutFor(path){
   if(path.includes('suggestions'))return 35000;
   if(/\/(signup|login|verify|proof|resend-code|auth\/google)$/.test(path)||path.startsWith('/api/unlock'))return 45000;
   return 15000;}
+const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
+// Tunnel/backend restarts answer with ngrok HTML (non-JSON) for a few
+// seconds. Auto-retry non-JSON 3x with backoff before showing any error,
+// so a brief flap never reaches the user. The request never reached the
+// backend in that state, so retrying is safe even for POSTs.
+const NONJSON_RETRY_DELAYS=[2500,5000,10000];
 async function api(path,opts={}){const {headers:extraHeaders,timeoutMs,...rest}=opts;
+  for(let attempt=0;;attempt++){
   const r=await fetchTimeout(API_BASE+path,{credentials:'include',...rest,
   headers:{'Content-Type':'application/json','Accept':'application/json','X-VicX-Client':'1',...NGROK_HDR,...(extraHeaders||{})}},timeoutMs||timeoutFor(path));
   const ct=(r.headers.get('content-type')||'').toLowerCase();
   const text=await r.text();
+  let nonJsonErr=null;
   if(!ct.includes('application/json')&&!ct.includes('+json')){
-    const e=new Error('Server returned a non-JSON response (possible tunnel warning page) — tap Retry.');
-    e.status=r.status;e.nonJson=true;throw e;}
-  let d;try{d=JSON.parse(text);}catch(_){const e=new Error('Server returned invalid JSON — tap Retry.');e.status=r.status;e.nonJson=true;throw e;}
+    nonJsonErr=new Error('Server returned a non-JSON response (possible tunnel warning page) — tap Retry.');
+    nonJsonErr.status=r.status;nonJsonErr.nonJson=true;}
+  let d=null;
+  if(!nonJsonErr){try{d=JSON.parse(text);}catch(_){nonJsonErr=new Error('Server returned invalid JSON — tap Retry.');nonJsonErr.status=r.status;nonJsonErr.nonJson=true;}}
+  if(nonJsonErr){
+    if(attempt<NONJSON_RETRY_DELAYS.length){await sleepMs(NONJSON_RETRY_DELAYS[attempt]);continue;}
+    throw nonJsonErr;}
   if(!d||typeof d!=='object'||Array.isArray(d)){const e=new Error('Server returned an unexpected response — tap Retry.');e.status=r.status;throw e;}
   if(!r.ok){const e=new Error(d.error||('Request failed ('+r.status+')'));e.data=d;e.status=r.status;throw e}
-  return d}
+  return d}}
 const post=(p,b,ms)=>api(p,{method:'POST',body:JSON.stringify(b||{}),timeoutMs:ms});
-async function apiBlob(path){const r=await fetchTimeout(API_BASE+path,{credentials:'include',headers:{...NGROK_HDR}},30000);
+async function apiBlob(path){
+  for(let attempt=0;;attempt++){
+  const r=await fetchTimeout(API_BASE+path,{credentials:'include',headers:{...NGROK_HDR}},30000);
   const ct=(r.headers.get('content-type')||'').toLowerCase();
-  if(!r.ok||ct.includes('text/html'))throw new Error('File request failed ('+r.status+')');return r.blob();}
+  if(r.ok&&!ct.includes('text/html'))return r.blob();
+  if(ct.includes('text/html')&&attempt<NONJSON_RETRY_DELAYS.length){await sleepMs(NONJSON_RETRY_DELAYS[attempt]);continue;}
+  throw new Error('File request failed ('+r.status+')');}}
 function useApiObjectUrl(path){const [url,setUrl]=useState(null),[err,setErr]=useState(''),[nonce,setNonce]=useState(0);
   useEffect(()=>{let live=true,obj=null;setErr('');
     apiBlob(path).then(b=>{obj=URL.createObjectURL(b);if(live)setUrl(obj);})

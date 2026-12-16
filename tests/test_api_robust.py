@@ -15,8 +15,10 @@ if(start<0||end<0)throw new Error('api block not found');
 let code=html.slice(start,end);
 // Skip the huge HERO line is before API_BASE, so this slice is small.
 let mode='html';
+let calls=0;
 global.window={};
-global.fetch=async(url,opts)=>{
+global.fetch=async(url,opts)=>{calls++;
+  if(mode==='flaky')return calls<=2?{ok:true,status:200,headers:{get:()=>'text/html'},text:async()=>'ngrok offline'}:{ok:true,status:200,headers:{get:()=>'application/json'},text:async()=>JSON.stringify({user:null,unlock:null})};
   if(mode==='html')return {ok:true,status:200,headers:{get:()=>'text/html; charset=utf-8'},
     text:async()=>'<!doctype html><title>ngrok warning</title>'};
   if(mode==='badjson')return {ok:true,status:200,headers:{get:()=>'application/json'},
@@ -34,14 +36,15 @@ global.fetch=async(url,opts)=>{
 };
 // Fire the 8s timeout immediately in hang mode only.
 const realSetTimeout=setTimeout;
-global.setTimeout=(fn,ms,...a)=>realSetTimeout(fn,mode==='hang'?5:ms,...a);
+global.setTimeout=(fn,ms,...a)=>realSetTimeout(fn,mode==='hang'?5:(ms>=2500&&ms<=10000?1:ms),...a);
 eval(code);
 (async()=>{
   const out={};
-  for(const m of ['html','badjson','array','hang','ok','err']){
+  for(const m of ['html','flaky','badjson','array','hang','ok','err']){calls=0;
     mode=m;
     try{out[m]={resolved:await api('/api/me')};}
     catch(e){out[m]={rejected:String(e.message||e),nonJson:!!e.nonJson,status:e.status||null};}
+    out[m].calls=calls;
   }
   console.log(JSON.stringify(out));
 })().catch(e=>{console.error(e);process.exit(1);});
@@ -67,6 +70,11 @@ def main():
         assert "vicx-version" in t and "no-store" in t, rel
         out = run(p)
         assert "non-JSON" in out["html"]["rejected"] and out["html"]["nonJson"], out
+        # non-JSON auto-retries 3x (4 attempts total) before erroring;
+        # a tunnel flap that recovers within retries never errors.
+        assert out["html"]["calls"] == 4, out
+        assert out["flaky"]["resolved"] == {"user": None, "unlock": None} and out["flaky"]["calls"] == 3, out
+        assert "NONJSON_RETRY_DELAYS=[2500,5000,10000]" in t, rel
         assert "invalid JSON" in out["badjson"]["rejected"], out
         assert "unexpected response" in out["array"]["rejected"], out
         assert "too long" in out["hang"]["rejected"], out
