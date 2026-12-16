@@ -188,6 +188,24 @@ is used for preview-video frames when present.
 - **Characters:** imported Roblox avatars in their own grid; import by
   username/link inside the Hub, tap to add/remove from the cast (up to 6),
   delete. **My Videos:** finished videos with Download / Save to Pictures.
+- **Customization library (create once, save, reuse):** when a script
+  needs a set/character/creature/prop that is not in the user's library,
+  the AI declares it (`needs` in the `vicx-action` block, or a
+  `vicx-needs` block at script stage; a deterministic script scan is the
+  safety net), VicX AI-creates a Vic Engine customization JSON spec
+  (Kilo, deterministic fallback builder), and saves it per-account:
+  sets in `custom_sets` (+`slug`/`spec_json`), characters/creatures/props
+  in `custom_characters`/`custom_creatures`/`custom_props`
+  (`UNIQUE(user_id,slug)`, `use_count` bumps on reuse — never recreated).
+  Hub gains 🐉 Creatures + 📦 Props tabs and AI-made characters;
+  `GET /api/hub` returns them + `library` names (also injected into the
+  AI system prompt so it reuses exact saved names).
+  `POST /api/library/ai` creates/reuses directly;
+  `POST /api/library/<kind>/<id>/delete` deletes. Jobs carry
+  `customization_json`; the Colab notebook installs specs into
+  `customization/library/<kind>/<slug>.json` in the cloned Vic Engine,
+  validates (`customization.py validate`, asserted) and builds them
+  before rendering. Direct chat: "make a dragon creature" creates+saves.
 - **Selection chips** (🎬 set, 🧍 cast) sit above the chat bar, persist
   server-side per account (`hub_prefs`), and are passed into render jobs:
   script gets Set/props/layout + cast, notebook gets `VICX_SCENE_SET` /

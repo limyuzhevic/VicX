@@ -86,7 +86,7 @@ except Exception as e:
 
 
 
-def build_notebook(job_id, engine, title, script, prompt, jdir, character=None, scene_set=None, cast=None):
+def build_notebook(job_id, engine, title, script, prompt, jdir, character=None, scene_set=None, cast=None, customization=None):
     """Write vicx-job-<id>.ipynb + .py into jdir; return notebook Path."""
     jdir = Path(jdir); jdir.mkdir(parents=True, exist_ok=True)
     engine = "vic"  # VicX always renders with Vic Engine (Blender)
@@ -119,6 +119,42 @@ def build_notebook(job_id, engine, title, script, prompt, jdir, character=None, 
             code = header + code.replace(marker_vic, marker_vic + "_vicx_install_character()\n", 1)
         else:
             code = header + "_vicx_install_character()\n" + code
+    if customization:
+        # Saved library customization (AI-created set/character/creature/
+        # prop specs): install into the cloned engine's customization
+        # library, validate with the engine validator, build .blend.
+        cust = [{"kind": x.get("kind"), "name": x.get("name"),
+                 "slug": x.get("slug"), "spec": x.get("spec")}
+                for x in customization if isinstance(x, dict)
+                and isinstance(x.get("spec"), dict)][:6]
+        header = (
+            "# Saved customization library for this render (created once, reused)\n"
+            f"VICX_CUSTOMIZATION = {cust!r}\n"
+            "import json as _cjson, os as _cos, subprocess as _csp, sys as _csys\n"
+            "def _vicx_install_customization():\n"
+            "    for _item in VICX_CUSTOMIZATION:\n"
+            "        _kind = _item.get('kind') or 'prop'\n"
+            "        _slug = _item.get('slug') or 'custom'\n"
+            "        _dir = f'/content/Vic-engine/customization/library/{_kind}'\n"
+            "        _cos.makedirs(_dir, exist_ok=True)\n"
+            "        _path = f'{_dir}/{_slug}.json'\n"
+            "        open(_path, 'w').write(_cjson.dumps(_item['spec'], indent=2))\n"
+            "        print('VICX_CUSTOMIZATION_INSTALLED', _kind, _item.get('name'), _path)\n"
+            "        if _cos.path.exists('/content/Vic-engine/customization.py'):\n"
+            "            _v = _csp.run([_csys.executable, 'customization.py', 'validate', _path],\n"
+            "                          cwd='/content/Vic-engine', capture_output=True, text=True)\n"
+            "            print('VICX_CUSTOMIZATION_VALIDATE', _slug, _v.returncode, (_v.stdout or _v.stderr)[-300:])\n"
+            "            assert _v.returncode == 0, f'customization {_slug} invalid'\n"
+            "            _b = _csp.run([_csys.executable, 'customization.py', 'build', _path],\n"
+            "                          cwd='/content/Vic-engine', capture_output=True, text=True)\n"
+            "            print('VICX_CUSTOMIZATION_BUILD', _slug, _b.returncode, (_b.stdout or _b.stderr)[-300:])\n"
+            "    print('VICX_CUSTOMIZATION ready:', [(i.get('kind'), i.get('name')) for i in VICX_CUSTOMIZATION])\n"
+        )
+        marker_vic = 'assert os.path.exists("make_video.py"), "Vic Engine install incomplete"\n'
+        if marker_vic in code:
+            code = header + code.replace(marker_vic, marker_vic + "_vicx_install_customization()\n", 1)
+        else:
+            code = header + "_vicx_install_customization()\n" + code
     if scene_set or cast:
         hub_header = (
             f"# Hub selection: set + cast for this render\n"

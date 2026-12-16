@@ -108,6 +108,9 @@ def set_public(row):
             "colors": json.loads(row["colors_json"] or "[]"),
             "props": json.loads(row["props_json"] or "[]"),
             "layout": row["layout"] or "", "source": row["source"] or "ai",
+            "slug": _row_get(row, "slug") or features.slugify(row["name"]),
+            "use_count": _row_get(row, "use_count") or 0,
+            "has_spec": bool(_row_get(row, "spec_json")),
             "created_at": row["created_at"]}
 def all_sets(c, user_id):
     try:
@@ -186,6 +189,186 @@ def update_custom_set(c, user_id, set_id, st):
     if not cur.rowcount: return None
     row = c.execute("SELECT * FROM custom_sets WHERE id=?", (set_id,)).fetchone()
     return set_public(row)
+# ---------- Customization library (create once, save, reuse) ----------
+_LIBRARY_TABLES = {"character": "custom_characters",
+                   "creature": "custom_creatures", "prop": "custom_props"}
+_LIBRARY_EMOJI = {"set": "🎬", "character": "🧍", "creature": "🐉", "prop": "📦"}
+_LIBRARY_CAP = 100
+
+def _row_get(row, key, default=None):
+    try:
+        return row[key]
+    except Exception:
+        return default
+
+def library_public(row, kind):
+    spec = {}
+    try:
+        spec = json.loads(_row_get(row, "spec_json") or "{}")
+    except Exception:
+        spec = {}
+    return {"id": row["id"], "kind": kind, "custom": True,
+            "name": row["name"], "slug": _row_get(row, "slug") or features.slugify(row["name"]),
+            "description": row["description"] or "",
+            "emoji": row["emoji"] or _LIBRARY_EMOJI[kind],
+            "source": _row_get(row, "source") or "ai",
+            "use_count": _row_get(row, "use_count") or 0,
+            "parts": len(spec.get("parts") or []) if isinstance(spec, dict) else 0,
+            "spec": spec if isinstance(spec, dict) else {},
+            "created_at": row["created_at"]}
+
+def library_items(c, user_id, kind):
+    if kind == "set":
+        return [dict(set_public(r), kind="set") for r in c.execute(
+            "SELECT * FROM custom_sets WHERE user_id=? ORDER BY id DESC", (user_id,))]
+    tbl = _LIBRARY_TABLES[kind]
+    return [library_public(r, kind) for r in c.execute(
+        f"SELECT * FROM {tbl} WHERE user_id=? ORDER BY id DESC", (user_id,))]
+
+def library_names(c, user_id):
+    """{kind: [names]} for AI context + detection (incl. built-ins/imports)."""
+    out = {"set": [b["name"] for b in BUILTIN_SETS], "character": [],
+           "creature": [], "prop": []}
+    try:
+        out["set"] += [r["name"] for r in c.execute(
+            "SELECT name FROM custom_sets WHERE user_id=?", (user_id,))]
+        out["character"] += [r["username"] for r in c.execute(
+            "SELECT username FROM imported_characters WHERE user_id=?", (user_id,))]
+        for kind, tbl in _LIBRARY_TABLES.items():
+            out[kind] += [r["name"] for r in c.execute(
+                f"SELECT name FROM {tbl} WHERE user_id=?", (user_id,))]
+    except Exception:
+        pass
+    return out
+
+def _find_library_item(c, user_id, kind, slug, name):
+    """Existing saved item for (kind, slug/name) or None. Sets also match
+    built-ins (reuse, no copy); characters also match imported avatars."""
+    if kind == "set":
+        for b in BUILTIN_SETS:
+            if features.slugify(b["name"]) == slug:
+                return {"id": None, "kind": "set", "custom": False,
+                        "key": b["key"], "name": b["name"], "slug": slug,
+                        "description": b["description"], "emoji": b["emoji"],
+                        "source": "builtin", "use_count": 0, "parts": 0,
+                        "spec": None, "set": dict(b, custom=False)}
+        row = c.execute(
+            "SELECT * FROM custom_sets WHERE user_id=? AND "
+            "(slug=? OR lower(name)=lower(?)) ORDER BY id LIMIT 1",
+            (user_id, slug, name)).fetchone()
+        if row:
+            item = dict(set_public(row), kind="set")
+            try:
+                item["spec"] = json.loads(_row_get(row, "spec_json") or "null")
+            except Exception:
+                item["spec"] = None
+            item["parts"] = len((item["spec"] or {}).get("parts") or [])
+            return item
+        return None
+    if kind == "character":
+        row = c.execute(
+            "SELECT * FROM imported_characters WHERE user_id=? AND "
+            "lower(username)=lower(?) LIMIT 1", (user_id, name)).fetchone()
+        if row:
+            return {"id": row["id"], "kind": "character", "custom": False,
+                    "name": row["username"], "slug": slug,
+                    "description": "Imported Roblox avatar", "emoji": "🧍",
+                    "source": "import", "use_count": 0, "parts": 0, "spec": None}
+    tbl = _LIBRARY_TABLES[kind]
+    row = c.execute(f"SELECT * FROM {tbl} WHERE user_id=? AND slug=?",
+                    (user_id, slug)).fetchone()
+    return library_public(row, kind) if row else None
+
+def _save_library_item(c, user_id, need, spec, source, script=""):
+    kind, name, slug = need["kind"], need["name"], need["slug"]
+    now = time.time()
+    if kind == "set":
+        theme = features.fallback_set(name)  # Hub card; spec is the 3D build
+        theme["name"] = name
+        theme["description"] = need["description"]
+        saved = save_custom_set(c, user_id, theme, source)
+        c.execute("UPDATE custom_sets SET slug=?,spec_json=?,use_count=1 WHERE id=?",
+                  (slug, json.dumps(spec), saved["id"])); c.commit()
+        row = c.execute("SELECT * FROM custom_sets WHERE id=?", (saved["id"],)).fetchone()
+        item = dict(set_public(row), kind="set", spec=spec,
+                    parts=len(spec.get("parts") or []), use_count=1)
+        return item
+    tbl = _LIBRARY_TABLES[kind]
+    emoji = _LIBRARY_EMOJI[kind]
+    low = name.lower()
+    for kw, em in (("dragon", "🐉"), ("unicorn", "🦄"), ("dinosaur", "🦖"),
+                   ("robot", "🤖"), ("alien", "👽"), ("ghost", "👻"),
+                   ("wizard", "🧙"), ("mermaid", "🧜"), ("pirate", "🏴‍☠️"),
+                   ("chest", "💰"), ("rocket", "🚀"), ("portal", "🌀"),
+                   ("cake", "🎂"), ("wand", "🪄"), ("crystal", "🔮")):
+        if kw in low:
+            emoji = em; break
+    cur = c.execute(
+        f"INSERT INTO {tbl}(user_id,name,slug,description,emoji,spec_json,"
+        "source,use_count,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (user_id, name, slug, need["description"], emoji, json.dumps(spec),
+         source, 1, now, now))
+    c.commit()
+    row = c.execute(f"SELECT * FROM {tbl} WHERE id=?", (cur.lastrowid,)).fetchone()
+    return library_public(row, kind)
+
+def ensure_library_items(c, user_id, needs, script="", on_event=None):
+    """Create+save missing customization, reuse saved. Returns
+    (items, created, reused): items=[{kind,name,slug,spec,set?,...}]
+    ready to install into a job notebook. Never recreates an existing
+    slug; use_count bumps on reuse. Caps: 6 needs, 100/kind library."""
+    items, created, reused = [], [], []
+    for need in features.clean_needs(needs):
+        kind, slug = need["kind"], need["slug"]
+        existing = _find_library_item(c, user_id, kind, slug, need["name"])
+        if existing:
+            if existing.get("custom") and existing.get("id"):
+                tbl = "custom_sets" if kind == "set" else _LIBRARY_TABLES[kind]
+                c.execute(f"UPDATE {tbl} SET use_count=COALESCE(use_count,0)+1 "
+                          "WHERE id=? AND user_id=?", (existing["id"], user_id))
+                c.commit()
+                existing["use_count"] = (existing.get("use_count") or 0) + 1
+            # legacy custom set without a spec yet: backfill once, then reuse
+            if kind == "set" and existing.get("custom") and not existing.get("spec"):
+                spec = features.fallback_custom_spec("set", existing["name"],
+                                                     existing.get("description") or "")
+                c.execute("UPDATE custom_sets SET slug=?,spec_json=? WHERE id=?",
+                          (slug, json.dumps(spec), existing["id"])); c.commit()
+                existing["spec"] = spec
+                existing["parts"] = len(spec.get("parts") or [])
+            existing["created"] = False
+            items.append(existing); reused.append(existing)
+            if on_event:
+                on_event("command", f"Reusing saved {kind}: {existing['name']}",
+                         "already in your library — not recreating", "done")
+            continue
+        tbl = "custom_sets" if kind == "set" else _LIBRARY_TABLES[kind]
+        if c.execute(f"SELECT COUNT(*) n FROM {tbl} WHERE user_id=?",
+                     (user_id,)).fetchone()["n"] >= _LIBRARY_CAP:
+            if on_event:
+                on_event("command", f"{kind.title()} library full",
+                         f"skipped creating {need['name']}", "error")
+            continue
+        spec, source = features.generate_customization(
+            kind, need["name"], need["description"], script, on_event=on_event)
+        item = _save_library_item(c, user_id, need, spec, source, script)
+        item["created"] = True
+        items.append(item); created.append(item)
+        if on_event:
+            on_event("command", f"Saved {kind} to library: {item['name']}",
+                     f"{item.get('parts', 0)} parts · reuse it in future videos",
+                     "done")
+    return items, created, reused
+
+def customization_for_job(items):
+    """Compact job payload: specs to install in the notebook."""
+    out = []
+    for it in items or []:
+        if isinstance(it, dict) and isinstance(it.get("spec"), dict) and it["spec"].get("parts"):
+            out.append({"kind": it["kind"], "name": it["name"],
+                        "slug": it["slug"], "spec": it["spec"]})
+    return out
+
 def edit_set_key(c, user_id, set_key, prompt, on_event=None):
     """AI-edit a set. Custom sets update in place; builtins are copied to a
     personal custom set first (builtins themselves never change).
@@ -237,6 +420,24 @@ def wants_set(text):
     if re.search(r"\b(don'?t|do not|not yet|no)\b[^.!?]{0,20}\b(make|create|design|build)\b", t, re.I):
         return False
     return bool(_SET_INTENT.search(t))
+
+_CUSTOM_INTENT = re.compile(
+    r"\b(make|create|design|build|generate)\b[^.!?]{0,50}?"
+    r"\b(creature|character|prop)\b", re.I)
+def wants_customization(text):
+    """'make a dragon creature' -> (kind, name) or None. Sets handled by
+    wants_set; videos by wants_video (checked by caller)."""
+    t = (text or "").strip()
+    m = _CUSTOM_INTENT.search(t)
+    if not m:
+        return None
+    if re.search(r"\b(don'?t|do not|not yet)\b[^.!?]{0,20}\b(make|create|design|build)\b", t, re.I):
+        return None
+    kind = m.group(2).lower()
+    name = re.sub(r"^.*?\b(?:make|create|design|build|generate)\b\s*(?:me\s+)?(?:a|an|the)?\s*",
+                  "", t, flags=re.I)
+    name = re.sub(r"\b(creature|character|prop)\b.*$", "", name, flags=re.I).strip(" .!")
+    return kind, (name.title()[:60] or kind.title())
 
 # ---------- storage ----------
 _MIGRATED = set(); _MIGRATE_LOCK = threading.Lock()
@@ -408,9 +609,21 @@ def _migrate(c):
       PRIMARY KEY(user_id,set_key))''')
     c.execute('''CREATE TABLE IF NOT EXISTS hub_prefs(user_id INTEGER PRIMARY KEY,
       set_key TEXT, character_ids_json TEXT, updated_at REAL)''')
+    # --- Customization library: AI-created set/character/creature/prop
+    # specs saved per-account and reused (never recreated) ---
+    for tbl in ("custom_characters", "custom_creatures", "custom_props"):
+        c.execute(f'''CREATE TABLE IF NOT EXISTS {tbl}(id INTEGER PRIMARY KEY,
+          user_id INTEGER, name TEXT, slug TEXT, description TEXT, emoji TEXT,
+          spec_json TEXT, source TEXT DEFAULT 'ai', use_count INTEGER DEFAULT 0,
+          created_at REAL, updated_at REAL, UNIQUE(user_id, slug))''')
+    scols = [r[1] for r in c.execute("PRAGMA table_info(custom_sets)")]
+    for col, typ in (("slug", "TEXT"), ("spec_json", "TEXT"),
+                     ("use_count", "INTEGER DEFAULT 0")):
+        if col not in scols:
+            c.execute(f"ALTER TABLE custom_sets ADD COLUMN {col} {typ}")
     jcols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
     for col in ("set_key","set_name","set_json","cast_json",
-                "interim_video_path","gpu_final_path"):
+                "interim_video_path","gpu_final_path","customization_json"):
         if col not in jcols: c.execute(f"ALTER TABLE render_jobs ADD COLUMN {col} TEXT")
     c.commit()
 
@@ -1134,11 +1347,29 @@ def run_job(job_id):
         extra_cast = [x.get("username") for x in cast[1:] if isinstance(x, dict)]
         if extra_cast:
             script = script + f" Also featuring imported characters: {', '.join(extra_cast)}."
+        customization = []
+        try: customization = json.loads(job["customization_json"]) if _row_get(job, "customization_json") else []
+        except Exception: customization = []
+        if not isinstance(customization, list): customization = []
+        customization = [x for x in customization if isinstance(x, dict)
+                         and isinstance(x.get("spec"), dict)][:6]
+        if customization:
+            cdir = jdir / "customization"; cdir.mkdir(parents=True, exist_ok=True)
+            for x in customization:
+                (cdir / f"{x.get('kind','prop')}-{features.slugify(x.get('name'))}.json").write_text(
+                    json.dumps(x["spec"], indent=2))
+            script = script + (" Custom library installed for this render: " +
+                ", ".join(f"{x.get('name')} ({x.get('kind')})" for x in customization) + ".")
+            vicbots.bot_log(log_activity, job, "render",
+                            "installing saved customization",
+                            ", ".join(f"{x.get('name')} ({x.get('kind')})"
+                                      for x in customization), "running")
         (jdir / "script.txt").write_text(script + "\n")
         (jdir / "story.json").write_text(json.dumps({"title": title, "rule": job["rule"],
             "prompt": job["prompt"], "engine": job["engine"], "script": script,
             "scene_set": scene_set,
-            "cast": [x.get("username") for x in cast if isinstance(x, dict)]}, indent=2))
+            "cast": [x.get("username") for x in cast if isinstance(x, dict)],
+            "customization": [{"kind": x.get("kind"), "name": x.get("name")} for x in customization]}, indent=2))
         log = f"Script written ({len(script.split())} words): {title}\n"
         vicbots.bot_log(log_activity, job, "script", "script ready",
                         f"{len(script.split())} words: {title}", "done")
@@ -1153,7 +1384,7 @@ def run_job(job_id):
                             f"installing {_eng['name']} first",
                             "notebook step 1: " + "; ".join(_eng["install_steps"])
                             + " — then render", "running")
-            nb = colab_render.build_notebook(job_id, job["engine"], title, script, job["prompt"], jdir, character=character, scene_set=scene_set, cast=cast)
+            nb = colab_render.build_notebook(job_id, job["engine"], title, script, job["prompt"], jdir, character=character, scene_set=scene_set, cast=cast, customization=customization)
             vicbots.bot_log(log_activity, job, "render",
                             "Colab notebook generated",
                             f"job #{job_id} · {_eng['label']} · install step "
@@ -1493,7 +1724,7 @@ def video_quota(c, usr):
             "window": "rolling_24h", "reset_at": reset_at}
 
 def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
-                      character=None, scene_set=None, cast=None):
+                      character=None, scene_set=None, cast=None, customization=None):
     """Atomically reserve quota + insert job (queued_local until the
     worker has built the notebook). Returns job_id or None if quota out."""
     engine = "vic"  # VicX always uses Vic Engine (Blender, Cycles GPU)
@@ -1510,17 +1741,18 @@ def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
         cur = c.execute(
             "INSERT INTO render_jobs(id,user_id,chat_id,engine,rule,prompt,status,stage,"
             "backend,backend_message,log,character_id,character_name,character_json,"
-            "set_key,set_name,set_json,cast_json,created_at,updated_at) "
+            "set_key,set_name,set_json,cast_json,customization_json,created_at,updated_at) "
             "VALUES(?,?,?,?,?,?,'queued_local',"
             "'Queued — waiting for the render worker','colab_gpu',"
-            "'Queued for Colab GPU','',?,?,?,?,?,?,?,?,?)",
+            "'Queued for Colab GPU','',?,?,?,?,?,?,?,?,?,?)",
             (next_id, usr["id"], chat_id, engine, rule, prompt, character_id,
              character["name"] if character else None,
              json.dumps(character) if character else None,
              scene_set["key"] if scene_set else None,
              scene_set["name"] if scene_set else None,
              json.dumps(scene_set) if scene_set else None,
-             json.dumps(cast) if cast else None, now, now))
+             json.dumps(cast) if cast else None,
+             json.dumps(customization) if customization else None, now, now))
         c.execute("INSERT INTO quota_ledger(user_id,job_id,state,created_at) "
                   "VALUES(?,?,'counted',?)", (usr["id"], cur.lastrowid, now))
         c.commit(); return cur.lastrowid
@@ -1542,6 +1774,10 @@ def job_public(row):
     try: cast = json.loads(d.pop("cast_json", None) or "[]")
     except Exception: cast = []
     d["cast_names"] = [x.get("username") for x in cast if isinstance(x, dict)]
+    try: _cust = json.loads(d.pop("customization_json", None) or "[]")
+    except Exception: _cust = []
+    d["customization"] = [{"kind": x.get("kind"), "name": x.get("name")}
+                          for x in _cust if isinstance(x, dict)]
     for k in ("output_path", "colab_notebook_path", "log", "character_json",
               "set_json", "kaggle_slug", "kaggle_status", "user_id"):
         d.pop(k, None)
@@ -1929,8 +2165,15 @@ class H(BaseHTTPRequestHandler):
                 chars.append(dict(r))
             videos = [job_public(r) for r in c.execute(
                 "SELECT * FROM render_jobs WHERE user_id=? ORDER BY id DESC LIMIT 60", (usr["id"],))]
+            def _lib(kind):
+                return [{k: v for k, v in it.items() if k != "spec"}
+                        for it in library_items(c, usr["id"], kind)]
             return self.send_json({"sets": all_sets(c, usr["id"]),
                                    "characters": chars, "videos": videos,
+                                   "custom_characters": _lib("character"),
+                                   "creatures": _lib("creature"),
+                                   "props": _lib("prop"),
+                                   "library": library_names(c, usr["id"]),
                                    "selection": hub_selection(c, usr["id"]),
                                    "video_quota": video_quota(c, usr)})
         if p == "/api/admin/users":
@@ -2707,6 +2950,37 @@ class H(BaseHTTPRequestHandler):
             if not cur.rowcount: return self.send_json({"error": "no such character"}, 404)
             _delete_data_file(DATA / "imports" / str(usr["id"]) / str(m.group(1)))
             return self.send_json({"ok": True})
+        m = re.match(r"/api/library/(character|creature|prop)/(\d+)/delete", p)
+        if m:
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            tbl = _LIBRARY_TABLES[m.group(1)]
+            cur = c.execute(f"DELETE FROM {tbl} WHERE id=? AND user_id=?",
+                            (m.group(2), usr["id"])); c.commit()
+            if not cur.rowcount: return self.send_json({"error": "no such item"}, 404)
+            return self.send_json({"ok": True})
+        if p == "/api/library/ai":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            kind = sfield(d, "kind", "") or ""
+            prompt_in = sfield(d, "prompt", "") or ""
+            if kind not in features.CUSTOM_KINDS or not prompt_in.strip():
+                return self.send_json({"error": "kind + prompt required"}, 400)
+            if not rate_ok(f"u{usr['id']}", "make-custom", 20, 3600):
+                return self.send_json({"error": "custom-making limit, wait a bit"}, 429)
+            name = re.sub(r"^(make|create|design|build)\s+(me\s+)?(a|an|the)?\s*",
+                          "", prompt_in.strip(), flags=re.I)[:60].strip(" .!") or kind
+            items, created, reused = ensure_library_items(
+                c, usr["id"], [{"kind": kind, "name": name.title(),
+                                "description": prompt_in.strip()[:240]}])
+            if not items:
+                return self.send_json({"error": "library full — delete some first"}, 429)
+            it = items[0]
+            return self.send_json({"ok": True, "item": {k: v for k, v in it.items() if k != "spec"},
+                "created": bool(created),
+                "message": (f"Created + saved {it['emoji']} {it['name']} to your library ✨"
+                            if created else
+                            f"Already in your library: {it['emoji']} {it['name']} — reusing it ♻️")})
         if p == "/api/settings/change-password":
             if not usr: return self.send_json({"error": "login required"}, 401)
             if user_blocked(usr) or (not usr["is_owner"] and usr["status"] != "approved"):
@@ -2928,6 +3202,44 @@ class H(BaseHTTPRequestHandler):
                     "selection": {"set_key": scene_set["key"] if scene_set else None,
                                   "character_ids": [x["id"] for x in cast]},
                     "video_quota": video_quota(c, usr), "run_id": run_id})
+            _custom_want = wants_customization(text)
+            if _custom_want and not wants_video(text, history) and not wants_set(text):
+                _kind, _name = _custom_want
+                if not rate_ok(f"u{usr['id']}", "make-custom", 20, 3600):
+                    reply = "Custom-making limit for this hour — wait a bit, then ask again."
+                    _items, _created = [], []
+                else:
+                    _items, _created, _reused = ensure_library_items(
+                        c, usr["id"],
+                        [{"kind": _kind, "name": _name,
+                          "description": text[:240]}],
+                        on_event=lambda kind, title_, detail, status:
+                            log_activity(chat["id"], usr["id"], run_id, kind,
+                                         title_, detail, status))
+                    if _items:
+                        _it = _items[0]
+                        reply = (f"Made your {_kind}! {_it['emoji']} **{_it['name']}**\n"
+                                 f"{_it['description']}\n"
+                                 + ("Created + saved to your Hub library — I'll reuse it "
+                                    "in future videos instead of recreating it ✨"
+                                    if _created else
+                                    "Already in your library — reusing it, no recreate ♻️"))
+                    else:
+                        reply = "Your library for that kind is full (100) — delete some in the Hub first."
+                c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
+                          (chat["id"], "assistant", reply, time.time()))
+                c.execute("UPDATE chats SET updated_at=? WHERE id=?", (time.time(), chat["id"])); c.commit()
+                log_activity(chat["id"], usr["id"], run_id, "thought", "Thought / plan",
+                             "Customization request — created/saved or reused library item", "done")
+                log_activity(chat["id"], usr["id"], run_id, "thinking", "Done thinking",
+                             "library item ready", "done")
+                return self.send_json({"ok": True, "reply": reply, "ai": bool(_created),
+                    "ai_model": None, "engine": engine, "job_id": None,
+                    "created_set": None,
+                    "created_items": [{k: v for k, v in i.items() if k != "spec"} for i in _created],
+                    "selection": {"set_key": scene_set["key"] if scene_set else None,
+                                  "character_ids": [x["id"] for x in cast]},
+                    "video_quota": video_quota(c, usr), "run_id": run_id})
             if wants_set(text) and not wants_video(text, history):
                 if not rate_ok(f"u{usr['id']}", "make-set", 20, 3600):
                     reply = "Set-making limit for this hour — wait a bit, then ask again."
@@ -2972,6 +3284,7 @@ class H(BaseHTTPRequestHandler):
                 try:
                     raw, info = features.kilo_chat(
                         history, engine=engine,
+                        library=library_names(c, usr["id"]),
                         on_event=lambda kind, title, detail, status:
                             log_activity(chat["id"], usr["id"], run_id, kind, title, detail, status))
                     ai, ai_model, ai_info = True, info.get("model"), info
@@ -2989,6 +3302,59 @@ class H(BaseHTTPRequestHandler):
             # block, rule script, or last AI script in this chat).
             job_id, quota = None, video_quota(c, usr)
             want = wants_video(text, history)
+            # --- Customization library: story needs something missing?
+            # AI creates it + saves per-account; saved stuff is reused.
+            library_items_for_job, created_items, reused_items = [], [], []
+            _needs = []
+            _script_for_needs = ""
+            if action and action.get("action") == "make_video":
+                _needs = list(action.get("needs") or [])
+                _script_for_needs = action.get("script") or ""
+            elif action and action.get("action") == "needs":
+                _needs = list(action.get("needs") or [])
+                _found = last_ai_script([], reply)
+                _script_for_needs = _found[1] if _found else ""
+                action = None  # needs-only is not a render request
+            else:
+                _found = last_ai_script([], reply)
+                if _found:
+                    _script_for_needs = _found[1]
+            if _script_for_needs:
+                # detect ALL exotic needs; ensure_library_items reuses
+                # saved ones (and attaches them to the job) instead of
+                # recreating — filtering here would drop reuse.
+                _needs = features.clean_needs(
+                    _needs + features.detect_needs(title, _script_for_needs))
+            if _needs and (_script_for_needs or want):
+                try:
+                    (library_items_for_job, created_items,
+                     reused_items) = ensure_library_items(
+                        c, usr["id"], _needs, _script_for_needs,
+                        on_event=lambda kind, title_, detail, status:
+                            log_activity(chat["id"], usr["id"], run_id, kind,
+                                         title_, detail, status))
+                except Exception as e:
+                    log_activity(chat["id"], usr["id"], run_id, "command",
+                                 "Customization library check failed",
+                                 type(e).__name__, "error")
+                for _it in library_items_for_job:
+                    if _it.get("kind") == "set" and not scene_set:
+                        scene_set = _it.get("set") or {
+                            k: _it.get(k) for k in
+                            ("key", "id", "custom", "name", "description",
+                             "emoji", "mood", "colors", "props", "layout")}
+                        if scene_set.get("key"):
+                            save_hub_selection(c, usr["id"], scene_set["key"],
+                                               [x["id"] for x in cast])
+                if created_items:
+                    reply += ("\n\n✨ Created + saved to your library for reuse: " +
+                              ", ".join(f"{i['emoji']} {i['name']} ({i['kind']})"
+                                        for i in created_items) +
+                              " — find them in the Hub.")
+                if reused_items:
+                    reply += ("\n♻️ Reusing from your library: " +
+                              ", ".join(f"{i['emoji']} {i['name']}"
+                                        for i in reused_items) + ".")
             thought = (ai_info.get("reasoning") or
                        plan_summary(text, reply, action, want))
             log_activity(chat["id"], usr["id"], run_id, "thought",
@@ -3020,7 +3386,8 @@ class H(BaseHTTPRequestHandler):
                     prompt = f"TITLE: {title or 'My town story'}\nSCRIPT: {script}"[:2200]
                     job_id = create_job_atomic(c, usr, chat["id"], engine, rule_in,
                                                prompt, character_id, character,
-                                               scene_set=scene_set, cast=cast)
+                                               scene_set=scene_set, cast=cast,
+                                               customization=customization_for_job(library_items_for_job))
                     if job_id is None:
                         reply += (f"\n\nDaily limit reached: {DAILY_VIDEO_LIMIT} videos per day — "
                                   "your next slot opens within 24h of your oldest video today.")
@@ -3048,6 +3415,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "reply": reply, "ai": ai, "ai_model": ai_model,
                                    "engine": engine, "job_id": job_id, "video_quota": quota,
                                    "created_set": created_set,
+                                   "created_items": [{k: v for k, v in i.items() if k != "spec"} for i in created_items],
+                                   "reused_items": [{k: v for k, v in i.items() if k != "spec"} for i in reused_items],
                                    "selection": {"set_key": scene_set["key"] if scene_set else None,
                                                  "character_ids": [x["id"] for x in cast]},
                                    "run_id": run_id})
@@ -3066,10 +3435,13 @@ class H(BaseHTTPRequestHandler):
             except Exception: old_set = None
             try: old_cast = json.loads(old["cast_json"]) if old["cast_json"] else []
             except Exception: old_cast = []
+            try: old_cust = json.loads(_row_get(old, "customization_json") or "[]")
+            except Exception: old_cust = []
             job_id = create_job_atomic(c, usr, old["chat_id"], "vic",
                                        old["rule"] or "", old["prompt"] or "",
                                        old["character_id"], character,
-                                       scene_set=old_set, cast=old_cast)
+                                       scene_set=old_set, cast=old_cast,
+                                       customization=old_cust if isinstance(old_cust, list) else None)
             if job_id is None:
                 return self.send_json({"error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day.",
                                        "video_quota": video_quota(c, usr)}, 429)
@@ -3110,9 +3482,14 @@ class H(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.send_json({"error": str(e)},
                     404 if "not in your account" in str(e) else 400)
+            _needs = features.detect_needs("", prompt_in)  # ensure() reuses saved
+            _items = []
+            if _needs:
+                _items, _c, _r = ensure_library_items(c, usr["id"], _needs, prompt_in)
             job_id = create_job_atomic(c, usr, chat["id"], engine, rule_in,
                                        prompt_in[:2000], character_id, character,
-                                       scene_set=scene_set, cast=cast)
+                                       scene_set=scene_set, cast=cast,
+                                       customization=customization_for_job(_items))
             if job_id is None:
                 return self.send_json({"error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day.",
                                        "video_quota": video_quota(c, usr)}, 429)

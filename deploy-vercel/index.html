@@ -741,7 +741,7 @@ function ChatApp({me,unlock}){
   const suggestSeq=useRef(0);
   const [folders,setFolders]=useState([]),[profile,setProfile]=useState(me),[panel,setPanel]=useState(null),[showProfile,setShowProfile]=useState(false),[usage,setUsage]=useState(null),[dragChat,setDragChat]=useState(null);
   const [chars,setChars]=useState([]),[charId,setCharId]=useState(null),[importLink,setImportLink]=useState(''),[showImport,setShowImport]=useState(false),[importMsg,setImportMsg]=useState('');
-  const [view,setView]=useState('chat'),[hubTab,setHubTab]=useState('sets'),[hubSets,setHubSets]=useState([]),
+  const [view,setView]=useState('chat'),[hubTab,setHubTab]=useState('sets'),[hubSets,setHubSets]=useState([]),[hubCreatures,setHubCreatures]=useState([]),[hubProps,setHubProps]=useState([]),[hubCustomChars,setHubCustomChars]=useState([]),
         [hubVideos,setHubVideos]=useState([]),[setKey,setSetKey]=useState(null),[castIds,setCastIds]=useState([]),
         [hubSearch,setHubSearch]=useState(''),[hubMsg,setHubMsg]=useState(''),[viewerSet,setViewerSet]=useState(null);
   const msgsRef=useRef(null);
@@ -789,6 +789,7 @@ function ChatApp({me,unlock}){
   async function loadChars(){try{const d=await api('/api/characters');setChars(d.characters);}catch(e){}}
   async function loadHub(){try{const d=await api('/api/hub');setHubSets(d.sets||[]);
     setChars(d.characters||[]);setHubVideos(d.videos||[]);
+    setHubCreatures(d.creatures||[]);setHubProps(d.props||[]);setHubCustomChars(d.custom_characters||[]);
     if(d.selection){setSetKey(d.selection.set_key||null);
       setCastIds(d.selection.character_ids||[]);
       setCharId((d.selection.character_ids||[])[0]||null);}
@@ -830,6 +831,7 @@ function ChatApp({me,unlock}){
       poll=setInterval(()=>loadActivity(id),700);loadActivity(id);
       const d=await post(`/api/chats/${id}/message`,{text,engine,rule:ruleArg||'',character_id:castIds[0]||null,character_ids:castIds,set_key:setKey,run_id:runId});
       if(d.video_quota)setQuota(d.video_quota);
+      if(d.created_set||(d.created_items&&d.created_items.length))loadHub();
       await openChat(id);loadJobs(id);loadChats();
     }catch(e){alert(e.message);
       if(textArg===undefined)setPrompt(prev=>prev||text);  // restore draft
@@ -919,6 +921,10 @@ function ChatApp({me,unlock}){
             <span className="hic">🎬</span><b>Sets</b><small>Scenes for your videos. Ask AI below to make new ones.</small></button>
           <button className={'hubcard'+(hubTab==='characters'?' on':'')} onClick={()=>setHubTab('characters')}>
             <span className="hic">🧍</span><b>Characters</b><small>Imported Roblox avatars. Tap to add to cast.</small></button>
+          <button className={'hubcard'+(hubTab==='creatures'?' on':'')} onClick={()=>setHubTab('creatures')}>
+            <span className="hic">🐉</span><b>Creatures</b><small>AI-created + saved for reuse in videos.</small></button>
+          <button className={'hubcard'+(hubTab==='props'?' on':'')} onClick={()=>setHubTab('props')}>
+            <span className="hic">🧰</span><b>Props</b><small>AI-created stuff, saved for reuse.</small></button>
           <button className={'hubcard'+(hubTab==='videos'?' on':'')} onClick={()=>{setHubTab('videos');loadHub();}}>
             <span className="hic">📦</span><b>My Videos</b><small>Finished videos, ready to download.</small></button>
         </div>
@@ -972,6 +978,25 @@ function ChatApp({me,unlock}){
               </div>)}
             </div>
             {chars.length===0&&<p className="hubhint">No characters yet — import your Roblox avatar above 🧍</p>}
+            {hubCustomChars.length>0&&<div><p className="hubhint">✨ AI-created characters — saved in your library, reused automatically:</p>
+            <div className="hubgrid">{hubCustomChars.map(x=><div key={'cc'+x.id} className="setcard">
+              <button className="del" aria-label={'Delete '+x.name} onClick={async e=>{e.stopPropagation();
+                if(confirm('Delete '+x.name+' from your library?')){await post('/api/library/character/'+x.id+'/delete');loadHub();}}}>🗑</button>
+              <span className="semoji">{x.emoji||'🧍'}</span><b>{x.name}</b><small>{x.description}</small>
+              <span className="props">✨ AI-made · {x.parts} parts · used {x.use_count||0}×</span></div>)}</div></div>}
+          </div>}
+          {(hubTab==='creatures'||hubTab==='props')&&<div>
+            <p className="hubhint">{hubTab==='creatures'?'🐉 Creatures the AI created for your stories — saved here and reused in future videos, never recreated. Ask below: “make a baby dragon creature”':'🧰 Props the AI created for your stories — saved here and reused in future videos. Ask below: “make a treasure chest prop”'}</p>
+            <div className="hubgrid">
+              {(hubTab==='creatures'?hubCreatures:hubProps).map(x=><div key={x.kind+x.id} className="setcard">
+                <button className="del" aria-label={'Delete '+x.name} onClick={async e=>{e.stopPropagation();
+                  if(confirm('Delete '+x.name+' from your library?')){await post('/api/library/'+x.kind+'/'+x.id+'/delete');loadHub();}}}>🗑</button>
+                <span className="semoji">{x.emoji||'✨'}</span><b>{x.name}</b>
+                <small>{x.description}</small>
+                <span className="props">✨ AI-made · {x.parts} parts · used {x.use_count||0}× · saved for reuse</span>
+              </div>)}
+            </div>
+            {(hubTab==='creatures'?hubCreatures:hubProps).length===0&&<p className="hubhint">Nothing here yet — when a story needs one, the AI creates + saves it automatically ✨</p>}
           </div>}
           {hubTab==='videos'&&<div>
             {hubVideos.filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).length===0&&

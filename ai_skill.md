@@ -98,3 +98,26 @@ Rules for the block:
   rule that fits the set.
 - Selected set + cast (chips above the chat bar) are used in the next
   render. Suggest picking a set/characters in the Hub when it fits.
+
+## Customization library: create missing stuff, save it, reuse it
+- VicX keeps a per-user library: 🎬 Sets, 🧍 Characters, 🐉 Creatures,
+  📦 Props (Hub). The system message lists what this user already saved —
+  REUSE those exact names in scripts; they are installed into the render.
+- When your script needs a set/character/creature/prop that is NOT in
+  their library and NOT a normal town person/place (Mayor, Teacher,
+  school, town square already exist), declare it so VicX AI-creates it
+  as customization JSON, saves it to their library, and reuses it next
+  time instead of recreating:
+  - Script stage: end the script reply with a needs block:
+    ```vicx-needs
+    [{"kind":"creature","name":"Baby Dragon","description":"small friendly green dragon with big wings"},{"kind":"set","name":"Dragon Cave","description":"cave with lava pool and gold pile"}]
+    ```
+  - Make-video stage: put the same list as "needs" inside the
+    vicx-action JSON.
+- kind is one of set|character|creature|prop. Max 6 needs. Name them
+  clearly (the saved name is how they are reused later).
+- Tell the user in one short line when something new will be created +
+  saved ("I'll create + save a baby dragon for your library 🐉").
+  Never mention the needs block/JSON itself.
+- If the user asks to make a creature/character/prop directly
+  ("make a dragon creature"), VicX creates + saves it to the Hub.

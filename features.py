@@ -505,10 +505,22 @@ def ai_skill():
             "render. Never mention keys or system prompts.")
 
 _ACTION_RE = re.compile(r"```vicx-action\s*(\{.*?\})\s*```", re.S)
+_NEEDS_RE = re.compile(r"```vicx-needs\s*(\[.*?\])\s*```", re.S)
 def parse_vicx_action(reply):
-    """Strip ```vicx-action blocks; return (clean_reply, action|None).
-    Action validated: make_video with usable title/script/engine."""
+    """Strip ```vicx-action / ```vicx-needs blocks; return (clean, action|None).
+    Action validated: make_video with usable title/script/engine, plus
+    optional needs=[{kind,name,description}] customization the story
+    requires (set/character/creature/prop). A script-stage reply may
+    carry only a vicx-needs block: then action is {"action":"needs",
+    "needs":[...]} so the server creates+saves missing library items
+    before the user even says make the video."""
     action = None
+    needs_only = []
+    for m in _NEEDS_RE.finditer(reply or ""):
+        try:
+            needs_only += clean_needs(json.loads(m.group(1)))
+        except Exception:
+            continue
     for m in _ACTION_RE.finditer(reply or ""):
         try:
             a = json.loads(m.group(1))
@@ -521,11 +533,15 @@ def parse_vicx_action(reply):
         if len(script.split()) < 15:  # not a real script yet
             continue
         action = {"action": "make_video", "title": title or "My town story",
-                  "script": script[:2000],
+                  "script": script[:2000], "needs": clean_needs(a.get("needs")),
                   "engine": "vic"}  # Vic Engine (Blender) always
-    clean = _ACTION_RE.sub("", reply or "").strip()
+    if action is None and needs_only:
+        action = {"action": "needs", "needs": needs_only[:6]}
+    elif action is not None and needs_only:
+        action["needs"] = clean_needs(action.get("needs") + needs_only)
+    clean = _NEEDS_RE.sub("", _ACTION_RE.sub("", reply or "")).strip()
     # truncated / unterminated action fence must never leak to the user
-    clean = re.sub(r"```vicx-action.*$", "", clean, flags=re.S).strip()
+    clean = re.sub(r"```vicx-(action|needs).*$", "", clean, flags=re.S).strip()
     clean = re.sub(r"```\s*$", "", clean).strip()
     clean = re.sub(r"\n{3,}", "\n\n", clean)
     return clean, action
@@ -722,14 +738,20 @@ def _kilo_call(msgs, **kw):
             _KILO_INFLIGHT.pop(key, None)
         entry["event"].set()
 
-def kilo_chat(history, engine="vic", on_event=None):
+def kilo_chat(history, engine="vic", on_event=None, library=None):
     """history: [{role:user|assistant, text}] oldest first. Returns (reply, info).
     Raises RuntimeError with a user-safe message on failure."""
     if os.environ.get("VICX_AI", "1") == "0":
         raise RuntimeError("AI is turned off on this server")
     cfg = load_secrets()
+    lib = ""
+    if library:
+        lib = ("\n\nThis user's saved library (REUSE these exact names in "
+               "scripts; do NOT declare them as needs — they already exist "
+               "and will be installed into the render):\n" +
+               json.dumps(library)[:1500])
     msgs = [{"role": "system", "content": ai_skill() +
-             "\n\nEngine: Vic Engine (Blender, Cycles GPU) for every video (vic)."}]
+             "\n\nEngine: Vic Engine (Blender, Cycles GPU) for every video (vic)." + lib}]
     for m in history[-20:]:
         role = "assistant" if m.get("role") == "assistant" else "user"
         text = str(m.get("text") or "")[:2000].strip()
@@ -930,6 +952,351 @@ def edit_set(current, prompt, on_event=None):
     except Exception as e:
         emit("command", "AI set edit fell back to keyword editor", type(e).__name__, "error")
         return fallback_edit_set(current, prompt), "fallback"
+
+# ---------- Customization library: AI creates + saves missing stuff ----------
+# When a story needs a set/character/creature/prop that is not in the
+# user's library, VicX creates it as a Vic Engine customization JSON spec
+# (kind/parts, see vic-engine/customization/schema.json), saves it
+# per-account, installs it into the render notebook, and REUSES it next
+# time instead of recreating. Detection: AI declares needs in the
+# vicx-action / vicx-needs protocol; a deterministic script scan is the
+# safety net when the model forgets.
+CUSTOM_KINDS = ("set", "character", "creature", "prop")
+_KIND_EMOJI = {"set": "🎬", "character": "🧍", "creature": "🐉", "prop": "📦"}
+_SHAPES = ("box", "sphere", "cylinder", "cone", "torus")
+
+def slugify(name):
+    s = re.sub(r"[^a-z0-9]+", "_", str(name or "").lower()).strip("_")
+    return s[:48] or "custom_thing"
+
+def clean_needs(raw):
+    """Validate AI-declared needs -> [{kind,name,slug,description}] max 6."""
+    out, seen = [], set()
+    if not isinstance(raw, list):
+        return out
+    for item in raw[:12]:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "").strip().lower()
+        if kind in ("scene", "location", "place"):
+            kind = "set"
+        if kind in ("person", "avatar", "cast"):
+            kind = "character"
+        if kind in ("monster", "animal", "pet"):
+            kind = "creature"
+        if kind in ("item", "object", "thing"):
+            kind = "prop"
+        if kind not in CUSTOM_KINDS:
+            continue
+        name = re.sub(r"\s+", " ", str(item.get("name") or "")).strip()[:60]
+        if len(name) < 2:
+            continue
+        slug = slugify(name)
+        if (kind, slug) in seen:
+            continue
+        seen.add((kind, slug))
+        desc = re.sub(r"\s+", " ", str(item.get("description") or "")).strip()[:240]
+        out.append({"kind": kind, "name": name.title(), "slug": slug,
+                    "description": desc or f"A {name.lower()} for town-story videos."})
+        if len(out) >= 6:
+            break
+    return out
+
+# Exotic things a normal town cast/set does not already cover. Ordinary
+# people (Mayor, Teacher...) and built-in sets are deliberately absent:
+# they already exist in Vic Engine.
+_NEED_LEXICON = [
+    ("creature", r"\b(baby dragon|dragon)\b", "Dragon", "🐉"),
+    ("creature", r"\bunicorn\b", "Unicorn", "🦄"),
+    ("creature", r"\b(dinosaur|t-?rex|triceratops)\b", "Dinosaur", "🦖"),
+    ("creature", r"\b(robot|android)\b", "Robot", "🤖"),
+    ("creature", r"\balien\b", "Alien", "👽"),
+    ("creature", r"\b(monster|ogre|troll|goblin)\b", "Monster", "👹"),
+    ("creature", r"\bghost\b", "Ghost", "👻"),
+    ("creature", r"\b(wizard|witch)\b", "Wizard", "🧙"),
+    ("creature", r"\bmermaid\b", "Mermaid", "🧜"),
+    ("creature", r"\b(pirate captain|pirate)\b", "Pirate", "🏴‍☠️"),
+    ("creature", r"\b(knight|princess|prince)\b", "Knight", "⚔️"),
+    ("creature", r"\b(superhero|super hero)\b", "Superhero", "🦸"),
+    ("creature", r"\b(zombie|vampire|werewolf|skeleton)\b", "Zombie", "🧟"),
+    ("creature", r"\b(santa|reindeer|elf)\b", "Santa", "🎅"),
+    ("creature", r"\b(phoenix|griffin|kraken|yeti|bigfoot)\b", "Phoenix", "🔥"),
+    ("prop", r"\b(treasure chest|treasure)\b", "Treasure Chest", "💰"),
+    ("prop", r"\b(magic wand|wand)\b", "Magic Wand", "🪄"),
+    ("prop", r"\b(time machine)\b", "Time Machine", "⏰"),
+    ("prop", r"\b(rocket ship|spaceship|ufo|flying saucer)\b", "Rocket Ship", "🚀"),
+    ("prop", r"\b(hot air balloon)\b", "Hot Air Balloon", "🎈"),
+    ("prop", r"\b(submarine)\b", "Submarine", "🚢"),
+    ("prop", r"\b(portal|magic door)\b", "Magic Portal", "🌀"),
+    ("prop", r"\b(giant (cake|pizza|burger|donut|cookie))\b", "Giant Cake", "🎂"),
+    ("prop", r"\b(flying carpet)\b", "Flying Carpet", "🧞"),
+    ("prop", r"\b(crystal ball|magic crystal|glowing crystal)\b", "Magic Crystal", "🔮"),
+    ("set", r"\b(dragon cave|cave)\b", "Dragon Cave", "🏔️"),
+    ("set", r"\b(haunted house|haunted mansion)\b", "Haunted House", "🏚️"),
+    ("set", r"\b(underwater (city|kingdom|world)|ocean floor)\b", "Underwater City", "🐠"),
+    ("set", r"\b(candy (land|world|kingdom))\b", "Candy Land", "🍭"),
+    ("set", r"\b(volcano|lava (land|world|island))\b", "Volcano", "🌋"),
+    ("set", r"\b(space station|moon base|another planet|alien planet)\b", "Space Base", "🚀"),
+    ("set", r"\b(castle|kingdom)\b", "Castle", "🏰"),
+    ("set", r"\b(pirate ship|treasure island)\b", "Pirate Ship", "🏴‍☠️"),
+    ("set", r"\b(treehouse|tree house)\b", "Treehouse", "🌳"),
+    ("set", r"\b(snow (town|village|world)|winter wonderland)\b", "Snow Town", "❄️"),
+]
+
+def detect_needs(title, script, existing=None):
+    """Scan a ready script for exotic set/creature/prop needs that are
+    not already in the user's library / built-ins. existing: iterable
+    of names or slugs already saved (any kind). Returns clean needs."""
+    have = {slugify(x) for x in (existing or [])}
+    text = f"{title or ''}. {script or ''}".lower()
+    out = []
+    for kind, pat, name, _emoji in _NEED_LEXICON:
+        if slugify(name) in have:
+            continue
+        if re.search(pat, text):
+            out.append({"kind": kind, "name": name,
+                        "description": f"The {name.lower()} from the story \"{str(title or 'town story')[:60]}\"."})
+    return clean_needs(out)
+
+def _clamp(v, lo, hi, default):
+    try:
+        v = float(v)
+    except Exception:
+        return default
+    if v != v or v in (float("inf"), float("-inf")):
+        return default
+    return max(lo, min(hi, v))
+
+def clean_custom_spec(raw, kind, name, description=""):
+    """Strictly clean an AI customization spec to the Vic Engine schema:
+    kind/name/description/parts[{name,shape,pos,size,color,rot?,pivot?,
+    emit?}]. Returns spec or None if unusable (<3 valid parts)."""
+    if not isinstance(raw, dict) or kind not in CUSTOM_KINDS:
+        return None
+    parts, seen = [], set()
+    for p in (raw.get("parts") or [])[:60]:
+        if not isinstance(p, dict):
+            continue
+        shape = str(p.get("shape") or "box").lower()
+        if shape not in _SHAPES:
+            shape = "box"
+        pname = slugify(p.get("name") or f"part_{len(parts)}")
+        while pname in seen:
+            pname += "_x"
+        seen.add(pname)
+        def vec(key, default, lo, hi):
+            v = p.get(key)
+            if not (isinstance(v, list) and len(v) == 3):
+                v = default
+            return [round(_clamp(v[i], lo, hi, default[i]), 3) for i in range(3)]
+        color = str(p.get("color") or "#38bdf8").strip().lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", color):
+            color = "#38bdf8"
+        part = {"name": pname, "shape": shape,
+                "pos": vec("pos", [0, 0, 1], -30, 30),
+                "size": vec("size", [1, 1, 1], 0.05, 40),
+                "color": color}
+        if isinstance(p.get("rot"), list) and len(p["rot"]) == 3:
+            part["rot"] = vec("rot", [0, 0, 0], -360, 360)
+        if isinstance(p.get("pivot"), list) and len(p["pivot"]) == 3:
+            part["pivot"] = vec("pivot", [0, 0, 1], -30, 30)
+        emit = _clamp(p.get("emit", 0), 0, 4, 0)
+        if emit > 0:
+            part["emit"] = round(emit, 2)
+        parts.append(part)
+    if len(parts) < 3:
+        return None
+    spec = {"kind": kind, "name": slugify(name),
+            "description": (re.sub(r"\s+", " ", str(raw.get("description") or description or "")).strip()[:240]
+                            or f"A {str(name).lower()} for town-story videos."),
+            "parts": parts}
+    anim = raw.get("animation")
+    if isinstance(anim, dict) and isinstance(anim.get("tracks"), list):
+        tracks = []
+        for t in anim["tracks"][:12]:
+            if not isinstance(t, dict) or slugify(t.get("target") or "") not in seen:
+                continue
+            keys = []
+            for k in (t.get("keys") or [])[:12]:
+                if (isinstance(k, list) and len(k) == 2
+                        and isinstance(k[1], list) and len(k[1]) == 3):
+                    keys.append([int(_clamp(k[0], 1, 240, 1)),
+                                 [round(_clamp(x, -360, 360, 0), 2) for x in k[1]]])
+            if keys:
+                tracks.append({"target": slugify(t["target"]),
+                               "property": t.get("property") if t.get("property") in
+                               ("location", "rotation_euler", "scale") else "rotation_euler",
+                               "keys": keys})
+        if tracks:
+            spec["animation"] = {"fps": 24, "loop": True, "tracks": tracks}
+    if kind == "set":
+        spec["sun"] = {"energy": 2.5, "rot": [55, 0, -30]}
+    return spec
+
+def _part(name, shape, pos, size, color, **kw):
+    d = {"name": name, "shape": shape, "pos": pos, "size": size, "color": color}
+    d.update(kw)
+    return d
+
+def fallback_custom_spec(kind, name, description=""):
+    """Deterministic chunky builder when Kilo is off/busy: keyword-aware
+    (dragon/robot/ghost/...), always schema-valid, never fake-empty."""
+    low = f"{name} {description}".lower()
+    slug = slugify(name)
+    if kind == "character":
+        main = "#f59e0b" if "pirate" in low else "#7c3aed" if "wizard" in low else "#38bdf8"
+        parts = [
+            _part("torso", "box", [0, 0, 2.6], [1.8, 0.9, 2.0], main),
+            _part("head", "box", [0, 0, 4.3], [1.3, 1.2, 1.3], "#f5cdb0"),
+            _part("arm_l", "box", [-1.3, 0, 2.7], [0.7, 0.7, 1.9], "#f5cdb0"),
+            _part("arm_r", "box", [1.3, 0, 2.7], [0.7, 0.7, 1.9], "#f5cdb0"),
+            _part("leg_l", "box", [-0.45, 0, 0.8], [0.8, 0.8, 1.6], "#1e3a8a"),
+            _part("leg_r", "box", [0.45, 0, 0.8], [0.8, 0.8, 1.6], "#1e3a8a"),
+            _part("eye_l", "sphere", [-0.3, 0.62, 4.45], [0.22, 0.1, 0.22], "#111111"),
+            _part("eye_r", "sphere", [0.3, 0.62, 4.45], [0.22, 0.1, 0.22], "#111111"),
+            _part("hat", "cone", [0, 0, 5.5], [1.5, 1.5, 1.4], main),
+        ]
+    elif kind == "set":
+        theme = fallback_set(name)
+        c = theme["colors"] + ["#38bdf8", "#22c55e", "#fbbf24"]
+        parts = [
+            _part("ground", "box", [0, 0, -0.25], [34, 34, 0.5], c[0]),
+            _part("stage", "cylinder", [0, 0, 0.15], [10, 10, 0.3], c[1]),
+            _part("back_left", "box", [-9, -8, 3], [7, 5, 6], c[1]),
+            _part("back_right", "box", [9, -8, 3.5], [7, 5, 7], c[2]),
+            _part("roof_left", "cone", [-9, -8, 7.2], [8, 6, 2.6], c[2]),
+            _part("roof_right", "cone", [9, -8, 8.2], [8, 6, 2.6], c[0]),
+            _part("tree_l", "cone", [-13, 2, 3.4], [3.4, 3.4, 6], "#16a34a"),
+            _part("tree_r", "cone", [13, 2, 3.4], [3.4, 3.4, 6], "#16a34a"),
+            _part("lamp_l", "sphere", [-5, 4, 3.4], [0.7, 0.7, 0.7], "#fde047", emit=1.6),
+            _part("lamp_r", "sphere", [5, 4, 3.4], [0.7, 0.7, 0.7], "#fde047", emit=1.6),
+            _part("sign", "box", [0, -9, 5.6], [7, 0.4, 1.6], c[2], emit=0.4),
+        ]
+    elif kind == "prop":
+        if "chest" in low or "treasure" in low:
+            parts = [_part("base", "box", [0, 0, 0.55], [2.2, 1.4, 1.1], "#92400e"),
+                     _part("lid", "box", [0, -0.1, 1.35], [2.2, 1.4, 0.55], "#b45309"),
+                     _part("trim", "box", [0, 0.72, 0.85], [2.3, 0.1, 0.3], "#facc15", emit=0.4),
+                     _part("lock", "box", [0, 0.78, 0.95], [0.45, 0.12, 0.55], "#fde047", emit=0.8),
+                     _part("gem", "sphere", [0, 0.86, 0.95], [0.28, 0.15, 0.28], "#ef4444", emit=2.0)]
+        elif "rocket" in low or "spaceship" in low or "ufo" in low:
+            parts = [_part("body", "cylinder", [0, 0, 3], [2.2, 2.2, 5], "#e2e8f0"),
+                     _part("nose", "cone", [0, 0, 6.4], [2.2, 2.2, 1.8], "#ef4444"),
+                     _part("window", "sphere", [0, 1.0, 4.2], [0.9, 0.5, 0.9], "#38bdf8", emit=0.8),
+                     _part("fin_l", "box", [-1.5, 0, 1.1], [0.25, 1.6, 2.0], "#ef4444"),
+                     _part("fin_r", "box", [1.5, 0, 1.1], [0.25, 1.6, 2.0], "#ef4444"),
+                     _part("flame", "cone", [0, 0, 0.3], [1.4, 1.4, 1.2], "#f97316", emit=2.5, rot=[180, 0, 0])]
+        elif "portal" in low or "door" in low:
+            parts = [_part("ring", "torus", [0, 0, 2.6], [4.8, 4.8, 1.0], "#a855f7", emit=2.0, rot=[90, 0, 0]),
+                     _part("core", "sphere", [0, 0, 2.6], [3.2, 0.4, 3.2], "#f0abfc", emit=1.4),
+                     _part("base", "box", [0, 0, 0.25], [4.4, 1.6, 0.5], "#334155"),
+                     _part("gem_l", "sphere", [-2.4, 0.4, 4.6], [0.5, 0.5, 0.5], "#22d3ee", emit=2.0),
+                     _part("gem_r", "sphere", [2.4, 0.4, 4.6], [0.5, 0.5, 0.5], "#22d3ee", emit=2.0)]
+        elif "cake" in low or "pizza" in low or "donut" in low or "burger" in low:
+            parts = [_part("base", "cylinder", [0, 0, 0.8], [4.6, 4.6, 1.6], "#fbbf24"),
+                     _part("icing", "cylinder", [0, 0, 1.85], [4.8, 4.8, 0.5], "#ec4899"),
+                     _part("top", "cylinder", [0, 0, 2.9], [3.0, 3.0, 1.4], "#fde68a"),
+                     _part("cherry", "sphere", [0, 0, 3.95], [0.8, 0.8, 0.8], "#ef4444", emit=0.5),
+                     _part("candle", "cylinder", [0.9, 0, 4.1], [0.25, 0.25, 1.1], "#38bdf8"),
+                     _part("flame", "sphere", [0.9, 0, 4.85], [0.35, 0.35, 0.5], "#f97316", emit=2.5)]
+        else:
+            parts = [_part("body", "box", [0, 0, 1.1], [2.2, 1.6, 2.2], "#f59e0b"),
+                     _part("top", "sphere", [0, 0, 2.6], [1.6, 1.6, 1.2], "#38bdf8", emit=0.5),
+                     _part("gem", "sphere", [0, 0.85, 1.5], [0.6, 0.3, 0.6], "#ef4444", emit=1.8),
+                     _part("foot_l", "box", [-0.8, 0, 0.15], [0.7, 1.2, 0.3], "#92400e"),
+                     _part("foot_r", "box", [0.8, 0, 0.15], [0.7, 1.2, 0.3], "#92400e")]
+    else:  # creature
+        if "dragon" in low:
+            body, belly, wing = "#22c55e", "#fef3c7", "#86efac"
+        elif "unicorn" in low:
+            body, belly, wing = "#f9a8d4", "#ffffff", "#f0abfc"
+        elif "robot" in low:
+            body, belly, wing = "#94a3b8", "#e2e8f0", "#38bdf8"
+        elif "ghost" in low or "zombie" in low or "skeleton" in low:
+            body, belly, wing = "#e2e8f0", "#ffffff", "#cbd5e1"
+        elif "alien" in low:
+            body, belly, wing = "#4ade80", "#bbf7d0", "#22d3ee"
+        elif "dinosaur" in low or "rex" in low:
+            body, belly, wing = "#65a30d", "#fef9c3", "#84cc16"
+        else:
+            body, belly, wing = "#a855f7", "#f5d0fe", "#c084fc"
+        parts = [
+            _part("body", "sphere", [0, 0, 2.2], [2.6, 4.0, 2.4], body),
+            _part("belly", "sphere", [0, 0.55, 1.9], [1.9, 3.0, 1.9], belly),
+            _part("head", "box", [0, 2.9, 3.8], [1.7, 1.9, 1.5], body),
+            _part("snout", "box", [0, 4.0, 3.55], [1.2, 0.9, 0.8], body),
+            _part("eye_l", "sphere", [-0.55, 3.8, 4.15], [0.42, 0.25, 0.42], "#111111"),
+            _part("eye_r", "sphere", [0.55, 3.8, 4.15], [0.42, 0.25, 0.42], "#111111"),
+            _part("horn_l", "cone", [-0.6, 2.4, 4.9], [0.45, 0.45, 1.2], belly, rot=[-25, 0, 15]),
+            _part("horn_r", "cone", [0.6, 2.4, 4.9], [0.45, 0.45, 1.2], belly, rot=[-25, 0, -15]),
+            _part("wing_l", "box", [-3.0, -0.4, 3.8], [4.4, 2.1, 0.16], wing,
+                  rot=[0, -18, 12], pivot=[-1.0, -0.2, 3.4], emit=0.15),
+            _part("wing_r", "box", [3.0, -0.4, 3.8], [4.4, 2.1, 0.16], wing,
+                  rot=[0, 18, -12], pivot=[1.0, -0.2, 3.4], emit=0.15),
+            _part("leg_l", "cylinder", [-1.0, 1.2, 0.85], [0.75, 0.75, 1.7], body),
+            _part("leg_r", "cylinder", [1.0, 1.2, 0.85], [0.75, 0.75, 1.7], body),
+            _part("tail", "cone", [0, -2.9, 1.6], [1.1, 1.1, 3.2], body, rot=[65, 0, 0]),
+        ]
+    spec = {"kind": kind, "name": slug,
+            "description": (description or f"A chunky {str(name).lower()} for town-story videos.")[:240],
+            "parts": parts}
+    if kind == "creature":
+        spec["animation"] = {"fps": 24, "loop": True, "tracks": [
+            {"target": "wing_l", "property": "rotation_euler",
+             "keys": [[1, [0, -25, 0]], [12, [0, 35, 0]], [24, [0, -25, 0]]]},
+            {"target": "wing_r", "property": "rotation_euler",
+             "keys": [[1, [0, 25, 0]], [12, [0, -35, 0]], [24, [0, 25, 0]]]},
+            {"target": "body", "property": "location",
+             "keys": [[1, [0, 0, 2.2]], [12, [0, 0, 2.45]], [24, [0, 0, 2.2]]]}]}
+    if kind == "set":
+        spec["sun"] = {"energy": 2.5, "rot": [55, 0, -30]}
+    return spec
+
+def generate_customization(kind, name, description="", script="", on_event=None):
+    """AI-design a customization spec via Kilo; deterministic fallback.
+    Returns (spec, source) source ai|fallback. Spec always schema-valid."""
+    def emit(k, title, detail="", status="done"):
+        if on_event:
+            try: on_event(k, title, detail, status)
+            except Exception: pass
+    if os.environ.get("VICX_AI", "1") == "0":
+        return fallback_custom_spec(kind, name, description), "fallback"
+    msgs = [{"role": "system", "content":
+             "You design chunky Roblox-style 3D customization JSON for Vic Engine "
+             "(Blender). Reply ONLY one JSON object, no markdown: "
+             '{"kind":"' + kind + '","name":"' + slugify(name) + '","description":"...",'
+             '"parts":[{"name":"body","shape":"box|sphere|cylinder|cone|torus",'
+             '"pos":[x,y,z],"size":[x,y,z],"color":"#rrggbb","rot":[0,0,0],'
+             '"pivot":[x,y,z],"emit":0.5}],'
+             '"animation":{"fps":24,"loop":true,"tracks":[{"target":"wing_l",'
+             '"property":"rotation_euler","keys":[[1,[0,-25,0]],[12,[0,35,0]],[24,[0,-25,0]]]}]}} '
+             "Rules: front faces +y, base at z=0, studs, 10-28 parts, unique part "
+             "names, pivots on hinged parts (wings/arms/doors), bright colours, "
+             "reads clearly at phone size. Sets: ground ~34x34 + stage + backdrop. "
+             "Characters: R6 blocky (torso/head/arms/legs/eyes)."},
+            {"role": "user", "content":
+             f"Make a {kind} called {name}. {description} "
+             f"Story context: {str(script or '')[:400]}"}]
+    emit("command", f"AI creating missing {kind}: {name}",
+         "customization JSON — saved to your library for reuse", "running")
+    try:
+        data, _model = _kilo_call(msgs, max_tokens=1600, temperature=0.8,
+                                  deadline_sec=55, per_attempt_timeout=35,
+                                  emit=emit, purpose="customization",
+                                  require_content=True)
+        reply = _kilo_content(data)
+        m = re.search(r"\{.*\}", reply, re.S)
+        spec = clean_custom_spec(json.loads(m.group(0)) if m else None,
+                                 kind, name, description)
+        if not spec:
+            raise ValueError("unparseable customization")
+        emit("command", f"AI created {kind}: {name}",
+             f"{len(spec['parts'])} parts — saving to library", "done")
+        return spec, "ai"
+    except Exception as e:
+        emit("command", f"{kind.title()} builder fallback: {name}",
+             type(e).__name__, "error")
+        return fallback_custom_spec(kind, name, description), "fallback"
 
 # ---------- AI suggestion chips ("Try:" above the chat bar) ----------
 # Short tappable next messages, generated by Kilo (kilo-auto/free) from the
