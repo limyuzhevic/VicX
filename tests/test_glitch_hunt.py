@@ -31,8 +31,9 @@ assert "Your prompt is back in the box" in a
 # no mount-time all-jobs race; jobs loads are sequence-guarded
 assert "loadJobs(null)" not in a
 assert "jobsSeq" in a
-# command log: backend 'error' status shows as failed, not completed
-assert "['failed','stopped','error'].includes(e.status)?'failed'" in a
+# worked-for rows: non-done statuses (error/failed/stopped/running) pill-shown
+assert "!['done','completed'].includes(it.status)" in a
+assert "WorkedFor" in a and "fmtWorked" in a and "setRuns(d.runs)" in a
 # Hub: dismiss wired, refresh button, filtered empty states, confirms
 assert "onDismissJob" in a and "Refresh Hub" in a
 assert "No characters match your search." in a

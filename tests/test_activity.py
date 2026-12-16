@@ -84,6 +84,24 @@ try:
     blob = json.dumps(ev)
     assert "test-secret-key" not in blob and "Bearer" not in blob
     print("thinking/thought/commands sequence OK, no secrets")
+    # Worked-for runs: real duration/grouping/counts, no invented steps
+    runs = d["runs"]; assert len(runs) == 1, runs
+    run = runs[0]
+    assert run["run_id"] == "run-test1" and not run["running"], run
+    assert run["started_at"] > 0 and run["finished_at"] >= run["started_at"]
+    assert run["duration_seconds"] is not None and run["duration_seconds"] >= 0
+    assert abs(run["duration_seconds"] -
+               (run["finished_at"] - run["started_at"])) < 0.2, run
+    assert "Three different rules" in run["summary"], run["summary"]
+    g = {x["key"]: x for x in run["groups"]}
+    assert g["explored"]["count"] >= 2, g  # received + loading context
+    assert g["ran"]["count"] >= 3, g       # POST + replied + parsing
+    assert g["thought"]["count"] == 1, g
+    assert "edited" not in g, g             # nothing edited -> no fake row
+    assert run["event_count"] == sum(x["count"] for x in run["groups"])
+    assert all(i["title"] in titles for x in run["groups"] for i in x["items"])
+    assert d["server_now"] > 0
+    print("worked-for run grouping/duration/no-fake OK", run["duration_seconds"])
     # after= polling returns only newer
     s, d2 = call(vic, f"/api/chats/{chat}/activity?after={d['latest_id']}")
     assert d2["events"] == [], d2
@@ -103,13 +121,34 @@ try:
                 "🎙️ KokoroBot: voice queued",
                 "🎬 RenderBot: installing Vic Engine first"):
         assert any(t.startswith(bot) for t in titles), (bot, titles)
+    runs = d["runs"]
+    job_runs = [r for r in runs if r["job_id"]]
+    assert job_runs and job_runs[0]["run_id"] == "run-test2", runs
+    jr = job_runs[0]
+    assert jr["running"] or jr["job_status"] in ("done", "failed"), jr
+    assert "job #" in jr["summary"], jr["summary"]
+    jt = [i["title"] for x in jr["groups"] for i in x["items"]]
+    assert any("Queueing render job" in t for t in jt), jt
+    assert any("RenderBot: installing" in t for t in jt), jt
+    print("job events merged into chat run OK", jr["summary"])
+    # Hub action logs a real edited run into the open chat
+    s, d = call(vic, "/api/sets", {"name": "Worked Test Set", "emoji": "🧪",
+                "description": "activity test", "props": ["box"], "chat_id": chat})
+    assert s == 200, d
+    s, d = call(vic, f"/api/chats/{chat}/activity")
+    hub_runs = [r for r in d["runs"] if str(r["run_id"]).startswith("hub-")]
+    assert hub_runs and "Worked Test Set" in hub_runs[0]["summary"], d["runs"]
+    hg = {x["key"]: x for x in hub_runs[0]["groups"]}
+    assert hg["edited"]["count"] == 1, hg
+    print("hub edited run OK", hub_runs[0]["summary"])
     # anonymous cannot read
     anon = opener()
     s, d = call(anon, f"/api/chats/{chat}/activity")
     assert s == 401, (s, d)
     # UI contains panel
     html = (ROOT / "public/index.html").read_text()
-    for want in ("Reply", "Build summary","Command log","Preparing a response", "/activity", "summary", "commands"):
+    for want in ("Reply", "Worked", "Working", "fmtWorked", "worked-group",
+                 "Preparing a response", "/activity", "runs", "serverOffset"):
         assert want in html, want
     for banned in ("Admin approval page", "VicX owner admin", "Owner?"):
         assert banned not in html, banned

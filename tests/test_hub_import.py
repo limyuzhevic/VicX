@@ -34,7 +34,7 @@ assert hub.count("post('/api/import'") == 1
 # multi-import parsing + progress + partial failure + cast handling
 assert r"split(/[\n,;]+/)" in hub
 assert "'Importing '+(i+1)+'/'+entries.length+'…'" in hub
-assert "successes.push(await post('/api/import',{link:entries[i]}))" in hub
+assert "successes.push(await post('/api/import',{link:entries[i],chat_id:chatId}))" in hub
 assert "failures.push({entry:entries[i]" in hub
 assert "Could not import: " in hub
 assert "nextCast.length<6" in hub and "Cast is full (6)" in hub

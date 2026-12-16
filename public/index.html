@@ -5,7 +5,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-17-figma-full-workspace-hub-import-modern-verify">
+<meta name="vicx-version" content="2026-12-17-figma-full-workspace-hub-import-modern-verify-worked">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <title>vicX — Your AI-powered Roblox maker</title>
 <meta name="description" content="A workspace for building Roblox experiences, from your first prompt to your next playtest.">
@@ -284,6 +284,32 @@ dialog.modal.wide{max-width:920px;border-radius:20px}
 .admin-user .vrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .admin-user .secondary{min-height:38px;font-size:13px;padding:4px 12px}
 .admin-user img.proof{max-width:320px;width:100%;border-radius:12px;display:block;margin-top:12px}
+.worked{border-radius:12px;border:1px solid #332740;background:#18131f;padding:6px 16px 10px}
+.worked-head{display:flex;width:100%;min-height:44px;align-items:center;gap:8px;padding:0;text-align:left;font-size:15px;font-weight:600;color:#e9e2f2}
+.worked-head .chev{margin-left:auto;flex:none;color:#a99bbd;transition:transform .15s}
+.worked-head[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.worked-live{width:8px;height:8px;flex:none;border-radius:99px;background:#a486ff;animation:workedpulse 1.2s ease-in-out infinite}
+@keyframes workedpulse{50%{opacity:.35}}
+.worked-summary{margin:2px 0 10px;font-size:15px;line-height:1.6;color:#d8cde4;overflow-wrap:anywhere}
+.worked-combined{display:flex;align-items:center;gap:10px;min-height:40px;font-size:14.5px;font-weight:600;color:#e9e2f2}
+.worked-combined svg{flex:none;color:#a98de3}
+.worked-group{border-top:1px solid #2c2338}
+.worked-group-head{display:flex;width:100%;min-height:44px;align-items:center;gap:10px;padding:0;text-align:left;font-size:14.5px;font-weight:600;color:#e9e2f2}
+.worked-group-head svg:first-child{flex:none;color:#a98de3}
+.worked-group-head .chev{margin-left:auto;flex:none;color:#a99bbd;transition:transform .15s}
+.worked-group-head[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.worked-items{margin:0 0 10px 34px;padding:0;list-style:none;display:grid;gap:7px;border-left:1px solid #3a2e49;padding-left:16px}
+.worked-items li{font-size:14px;line-height:1.5;color:#cbbfd9;overflow-wrap:anywhere}
+.worked-items .wd{color:#8f81a3}
+.worked-items code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:#e5d2ff}
+.worked-items .wt{color:#8f81a3;font-size:12.5px;white-space:nowrap}
+body.light .worked{background:#fff;border-color:#ddd2f2}
+body.light .worked-head,body.light .worked-combined,body.light .worked-group-head{color:#241837}
+body.light .worked-summary,body.light .worked-items li{color:#4c3f63}
+body.light .worked-group{border-color:#e3d8f5}
+body.light .worked-items{border-color:#ddd2f2}
+body.light .worked-items .wd,body.light .worked-items .wt{color:#7a6a94}
+body.light .worked-items code{color:#5b4390}
 body.light{background:#f5f2ff;color:#241837}
 body.light .landing,body.light .workspace{background:#f5f2ff;color:#241837}
 body.light .reply,body.light .feat-card,body.light .panel-card,body.light .kv,body.light .admin-user,body.light .jobcard{background:#fff;border-color:#ddd2f2}
@@ -400,6 +426,9 @@ const icons={
   upload:'M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6',
   check:'m4 12 5 5L20 6',
   bolt:'m13 2-9 12h7l-1 8 10-12h-7l1-8Z',
+  search:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3',
+  tool:'M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7Z',
+  file:'M6 2h8l5 5v15H6V2Zm8 0v5h5',
 };
 function Icon({name,size=20}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name]}/></svg>;}
 const brandName='vicX';
@@ -606,11 +635,57 @@ function Locked({unlock,onUnlocked,onLogout,initialMsg}){
 function Reply({reply}){return <div className="reply">
   <p className="reply-name">{brandName}</p>
   <p className="reply-text">{reply.text}</p>
-  {reply.summary&&reply.summary.length>0&&<details open><summary>Build summary</summary>
-    <ul>{reply.summary.map((line,i)=><li key={i}>{line}</li>)}</ul></details>}
-  {reply.commands&&reply.commands.length>0&&<details><summary>Command log <span className="cnt">· {reply.commands.length}</span></summary>
-    <ul className="cmds">{reply.commands.map((c,i)=><li key={i}><code>{c.command}</code><span className="status-pill">{c.status}</span></li>)}</ul></details>}
 </div>;}
+function fmtWorked(sec){if(sec===null||sec===undefined||!isFinite(sec))return '';
+  sec=Math.max(0,Math.round(sec));
+  if(sec<60)return sec+'s';
+  const m=Math.floor(sec/60),r=sec%60;
+  if(m<60)return m+'m '+String(r).padStart(2,'0')+'s';
+  return Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m';}
+const workedIcons={explored:'search',ran:'command',edited:'edit',thought:'spark'};
+function WorkedFor({run,serverOffset}){
+  const [openOverride,setOpenOverride]=useState(null);
+  const [openGroups,setOpenGroups]=useState({});
+  const [,setTick]=useState(0);
+  const running=!!run.running;
+  useEffect(()=>{if(!running)return;const t=setInterval(()=>setTick(v=>v+1),500);
+    return ()=>clearInterval(t);},[running]);
+  const open=openOverride!==null?openOverride:running;
+  const elapsed=run.started_at?(running?(Date.now()/1000-(serverOffset||0)-run.started_at)
+    :run.duration_seconds):null;
+  const dur=fmtWorked(elapsed);
+  const head=(running?'Working':'Worked')+(dur?(' for '+dur):'');
+  const groups=(run.groups||[]).filter(g=>g.count>0);
+  const combined=groups.filter(g=>g.key!=='thought')
+    .map((g,i)=>i===0?g.label:g.label.charAt(0).toLowerCase()+g.label.slice(1)).join(', ');
+  return <section className="worked" aria-label={head}>
+    <button className="worked-head" aria-expanded={open}
+      onClick={()=>setOpenOverride(!open)}>
+      {running&&<span className="worked-live" aria-hidden="true"/>}
+      <span>{head}</span>
+      <span className="chev"><Icon name="down" size={17}/></span></button>
+    {open&&<div>
+      {run.summary&&<p className="worked-summary">{run.summary}</p>}
+      {combined&&<p className="worked-combined" style={{margin:0}}>
+        <Icon name="tool" size={18}/><span>{combined}</span></p>}
+      {groups.map(g=>{const gOpen=!!openGroups[g.key];return <div key={g.key} className="worked-group">
+        <button className="worked-group-head" aria-expanded={gOpen}
+          onClick={()=>setOpenGroups(prev=>({...prev,[g.key]:!prev[g.key]}))}>
+          <Icon name={workedIcons[g.key]||'tool'} size={18}/>
+          <span>{g.label}</span>
+          <span className="chev"><Icon name="down" size={16}/></span></button>
+        {gOpen&&<ul className="worked-items">{g.items.map((it,i)=><li key={it.id||i}>
+          {g.key==='ran'?<code>{it.title}</code>:<span>{it.title}</span>}
+          {it.detail&&<span className="wd"> — {it.detail}</span>}
+          {it.status&&!['done','completed'].includes(it.status)&&
+            <span className="status-pill" style={{marginLeft:8}}>{it.status}</span>}
+          {it.offset_seconds!==null&&it.offset_seconds!==undefined&&
+            <span className="wt"> · +{fmtWorked(it.offset_seconds)}</span>}
+          {it.duration_seconds>0&&<span className="wt"> · took {fmtWorked(it.duration_seconds)}</span>}
+        </li>)}</ul>}
+      </div>;})}
+    </div>}
+  </section>;}
 function VideoCard({job}){const [url,setUrl]=useState(null),[blob,setBlob]=useState(null),[state,setState]=useState('loading'),[err,setErr]=useState('');
   const busyRef=useRef(false),urlRef=useRef(null),wantVersion=useRef(null);
   async function load(){if(busyRef.current){wantVersion.current=job.video_version||job.updated_at;return blob;}busyRef.current=true;setState('loading');setErr('');
@@ -654,7 +729,7 @@ function loadVicx3d(){if(window.VicX3D)return Promise.resolve(window.VicX3D);
     const sc=document.createElement('script');sc.src='/public/vendor/vicx3d.js';
     sc.onload=()=>resolve(window.VicX3D);sc.onerror=(e)=>{window.__vicx3dLoading=null;reject(e);};document.head.appendChild(sc);});
   return window.__vicx3dLoading;}
-function SetViewer({set,onClose,onEdited,onDeleted}){
+function SetViewer({set,onClose,onEdited,onDeleted,chatId}){
   const canvasRef=useRef(null),engineRef=useRef(null),viewerRef=useRef(null);
   const [cur,setCur]=useState(set),[info,setInfo]=useState('Loading 3D…'),[prompt,setPrompt]=useState('');
   const [busy,setBusy]=useState(false),[say,setSay]=useState('');
@@ -664,12 +739,12 @@ function SetViewer({set,onClose,onEdited,onDeleted}){
     .catch(()=>setInfo('3D viewer failed to load.'));
     return ()=>{dead=true;try{engineRef.current&&engineRef.current.destroy&&engineRef.current.destroy();}catch(e){}};},[]);
   async function edit(){const clean=prompt.trim();if(!clean||busy)return;setBusy(true);setSay('');
-    try{const d=await post('/api/sets/edit',{set_key:cur.key,prompt:clean});
+    try{const d=await post('/api/sets/edit',{set_key:cur.key,prompt:clean,chat_id:chatId});
       setCur(d.set);if(engineRef.current&&engineRef.current.setSet)engineRef.current.setSet(d.set);
       setSay(d.message+' Props: '+((d.set.props||[]).join(', ')));setPrompt('');onEdited&&onEdited(d.set);}
     catch(e){setSay(e.message);}finally{setBusy(false);}}
   async function del(){if(busy||!confirm('Delete this set?'))return;setBusy(true);
-    try{const d=await post('/api/sets/delete',{set_key:cur.key});onDeleted&&onDeleted(cur,d.message);onClose();}
+    try{const d=await post('/api/sets/delete',{set_key:cur.key,chat_id:chatId});onDeleted&&onDeleted(cur,d.message);onClose();}
     catch(e){setSay(e.message);setBusy(false);}}
   return <div ref={viewerRef} className="viewer" role="dialog" aria-label={'3D viewer: '+cur.name}>
     <p className="reply-name" style={{fontFamily:"'Space Grotesk',ui-sans-serif,system-ui,sans-serif",fontSize:18}}>{cur.emoji||'🎬'} {cur.name}</p>
@@ -687,7 +762,7 @@ function SetViewer({set,onClose,onEdited,onDeleted}){
     {say&&<p className="okmsg" role="status">{say}</p>}
   </div>;}
 /* ===== Hub (source panel language) ===== */
-function HubPanel({hub,loading,err,selection,onSelect,onReload,close,onDismissJob}){
+function HubPanel({hub,loading,err,selection,onSelect,onReload,close,onDismissJob,chatId}){
   const [tab,setTab]=useState('sets'),[q,setQ]=useState(''),[msg,setMsg]=useState('');
   const [importLink,setImportLink]=useState(''),[importBusy,setImportBusy]=useState(false);
   const [importProgress,setImportProgress]=useState(''),[importMsg,setImportMsg]=useState('');
@@ -709,7 +784,7 @@ function HubPanel({hub,loading,err,selection,onSelect,onReload,close,onDismissJo
     const successes=[],failures=[];
     for(let i=0;i<entries.length;i++){
       setImportProgress(entries.length>1?('Importing '+(i+1)+'/'+entries.length+'…'):'Importing…');
-      try{successes.push(await post('/api/import',{link:entries[i]}));}
+      try{successes.push(await post('/api/import',{link:entries[i],chat_id:chatId}));}
       catch(err2){failures.push({entry:entries[i],message:err2.message||'import failed'});}
     }
     let added=0,already=0,castFull=0,castSaved=true;
@@ -766,7 +841,7 @@ function HubPanel({hub,loading,err,selection,onSelect,onReload,close,onDismissJo
     {loading&&<p className="ws-status">Loading Hub…</p>}
     {err&&<p className="err" role="alert">{err} <button className="secondary" onClick={onReload}>Retry</button></p>}
     {msg&&<p className="okmsg" role="status">{msg}</p>}
-    {viewer&&<SetViewer set={viewer} onClose={()=>setViewer(null)} onEdited={()=>onReload()}
+    {viewer&&<SetViewer set={viewer} chatId={chatId} onClose={()=>setViewer(null)} onEdited={()=>onReload()}
       onDeleted={(s,m)=>{setMsg(m||'Set removed.');if(setKey===s.key)onSelect(null,castIds);onReload();}}/>}
     {!viewer&&tab==='sets'&&<><div className="panel-grid">{sets.filter(match).map(x=>
       <div key={x.key} className={'panel-card'+(setKey===x.key?' on':'')}>
@@ -776,17 +851,17 @@ function HubPanel({hub,loading,err,selection,onSelect,onReload,close,onDismissJo
         <div className="vrow">
           <button className={setKey===x.key?'primary':'secondary'} onClick={()=>act(async()=>{await onSelect(setKey===x.key?null:x.key,castIds);setMsg(setKey===x.key?'Set cleared.':'Using set: '+x.name);})}>{setKey===x.key?'Selected ✓':'Use this set'}</button>
           <button className="secondary" onClick={()=>setViewer(x)}>Open in 3D</button>
-          {x.custom&&<button className="delbtn" aria-label={'Delete '+x.name} title={'Delete '+x.name} onClick={()=>{if(!confirm('Delete this set?'))return;act(async()=>{await post('/api/sets/'+x.id+'/delete');if(setKey===x.key)await onSelect(null,castIds);onReload();});}}><Icon name="trash" size={16}/></button>}
+          {x.custom&&<button className="delbtn" aria-label={'Delete '+x.name} title={'Delete '+x.name} onClick={()=>{if(!confirm('Delete this set?'))return;act(async()=>{await post('/api/sets/'+x.id+'/delete',{chat_id:chatId});if(setKey===x.key)await onSelect(null,castIds);onReload();});}}><Icon name="trash" size={16}/></button>}
         </div></div>)}
         {sets.filter(match).length===0&&<p className="hub-empty">No sets match your search.</p>}</div>
       <form className="make-row" onSubmit={e=>{e.preventDefault();if(!makePrompt.trim()||makeBusy)return;setMakeBusy(true);
-        post('/api/sets/ai',{prompt:makePrompt.trim()}).then(d=>{setMsg(d.message||('Set made: '+d.set.name));setMakePrompt('');onReload();})
+        post('/api/sets/ai',{prompt:makePrompt.trim(),chat_id:chatId}).then(d=>{setMsg(d.message||('Set made: '+d.set.name));setMakePrompt('');onReload();})
         .catch(err2=>setMsg(err2.message)).finally(()=>setMakeBusy(false));}}>
         <label className="field" htmlFor="make-set">Ask the AI to make a set</label>
         <div className="make-line"><input id="make-set" className="input" value={makePrompt} onChange={e=>setMakePrompt(e.target.value)} placeholder="a dragon cave with lava and gold…"/>
         <button className="primary" disabled={makeBusy||!makePrompt.trim()}>{makeBusy?'Making…':'Make set'} <Icon name="spark" size={17}/></button></div>
       </form>
-      <p style={{margin:'8px 0 0'}}><button className="quiet-link" onClick={()=>act(async()=>{const d=await post('/api/sets/unhide',{});setMsg(d.message);onReload();})}>Restore hidden built-in sets</button></p></>}
+      <p style={{margin:'8px 0 0'}}><button className="quiet-link" onClick={()=>act(async()=>{const d=await post('/api/sets/unhide',{chat_id:chatId});setMsg(d.message);onReload();})}>Restore hidden built-in sets</button></p></>}
     {!viewer&&tab==='characters'&&<><div className="panel-grid">{chars.filter(match).map(ch=>
         <div key={ch.id} className={'panel-card'+(castIds.includes(ch.id)?' on':'')}>
           {castIds.includes(ch.id)&&<span className="sel-badge">✓ In cast</span>}
@@ -798,23 +873,23 @@ function HubPanel({hub,loading,err,selection,onSelect,onReload,close,onDismissJo
               else{if(castIds.length>=6){setMsg('Cast is full (6) — remove someone first.');return;}await onSelect(setKey,[...castIds,ch.id]);}})}>
               {castIds.includes(ch.id)?'In cast ✓':'Add to cast'}</button>
             <button className="delbtn" aria-label={'Delete '+ch.username} title={'Delete '+ch.username} onClick={()=>{if(!confirm('Delete this character?'))return;act(async()=>{
-              await post('/api/characters/'+ch.id+'/delete');await onSelect(setKey,castIds.filter(x=>x!==ch.id));onReload();});}}><Icon name="trash" size={16}/></button>
+              await post('/api/characters/'+ch.id+'/delete',{chat_id:chatId});await onSelect(setKey,castIds.filter(x=>x!==ch.id));onReload();});}}><Icon name="trash" size={16}/></button>
           </div></div>)}
         {customChars.filter(match).map(x=><div key={'c'+x.id} className="panel-card">
           <span className="emoji">{x.emoji||'🧍'}</span><h3>{x.name}</h3><p>{x.description}</p>
           <p className="meta">AI-made · {x.parts} parts · used {x.use_count||0}×</p>
           <div className="vrow"><button className="delbtn" aria-label={'Delete '+x.name} title={'Delete '+x.name} onClick={()=>{if(!confirm('Delete this character?'))return;act(async()=>{
-            await post('/api/library/character/'+x.id+'/delete');onReload();});}}><Icon name="trash" size={16}/></button></div></div>)}
+            await post('/api/library/character/'+x.id+'/delete',{chat_id:chatId});onReload();});}}><Icon name="trash" size={16}/></button></div></div>)}
         {chars.filter(match).length+customChars.filter(match).length===0&&<p className="hub-empty">{chars.length+customChars.length===0?'No characters yet — import your Roblox avatar above.':'No characters match your search.'}</p>}</div></>}
     {!viewer&&(tab==='creatures'||tab==='props')&&<><div className="panel-grid">
       {(tab==='creatures'?creatures:props).filter(match).map(x=><div key={x.id} className="panel-card">
         <span className="emoji">{x.emoji||'✨'}</span><h3>{x.name}</h3><p>{x.description}</p>
         <p className="meta">AI-made · {x.parts} parts · used {x.use_count||0}×</p>
         <div className="vrow"><button className="delbtn" aria-label={'Delete '+x.name} title={'Delete '+x.name} onClick={()=>{if(!confirm('Delete this?'))return;act(async()=>{
-          await post('/api/library/'+x.kind+'/'+x.id+'/delete');onReload();});}}><Icon name="trash" size={16}/></button></div></div>)}
+          await post('/api/library/'+x.kind+'/'+x.id+'/delete',{chat_id:chatId});onReload();});}}><Icon name="trash" size={16}/></button></div></div>)}
       {(tab==='creatures'?creatures:props).filter(match).length===0&&<p className="hub-empty">Nothing here yet — ask the AI in chat to make one, or make it below.</p>}</div>
       <form className="make-row" onSubmit={e=>{e.preventDefault();if(!makePrompt.trim()||makeBusy)return;setMakeBusy(true);
-        post('/api/library/ai',{kind:tab==='creatures'?'creature':'prop',prompt:makePrompt.trim()})
+        post('/api/library/ai',{kind:tab==='creatures'?'creature':'prop',prompt:makePrompt.trim(),chat_id:chatId})
         .then(d=>{setMsg(d.message||('Made: '+d.item.name));setMakePrompt('');onReload();})
         .catch(err2=>setMsg(err2.message)).finally(()=>setMakeBusy(false));}}>
         <label className="field" htmlFor="make-item">{'Ask the AI to make a '+(tab==='creatures'?'creature':'prop')}</label>
@@ -1024,7 +1099,7 @@ function modeOf(engine){return engine==='lite'?'Lite':'Blender';}
 function Workspace({me,unlock,onLogout,refreshMe}){
   const [chats,setChats]=useState([]),[folders,setFolders]=useState([]);
   const [current,setCurrent]=useState(null),[msgs,setMsgs]=useState([]);
-  const [activity,setActivity]=useState([]),[jobs,setJobs]=useState([]),[quota,setQuota]=useState(null);
+  const [activity,setActivity]=useState([]),[runs,setRuns]=useState([]),[serverOffset,setServerOffset]=useState(0),[jobs,setJobs]=useState([]),[quota,setQuota]=useState(null);
   const [suggestions,setSuggestions]=useState([]);
   const [hub,setHub]=useState(null),[hubLoading,setHubLoading]=useState(false),[hubErr,setHubErr]=useState('');
   const [selection,setSelection]=useState({set_key:null,character_ids:[]});
@@ -1061,13 +1136,15 @@ function Workspace({me,unlock,onLogout,refreshMe}){
       else if(d.latest_id)activityCursor.current=Math.max(activityCursor.current,d.latest_id);
       if(reset||!after)setActivity(d.events||[]);
       else if(d.events&&d.events.length)setActivity(prev=>{const seen=new Set(prev.map(e=>e.id));
-        return [...prev,...d.events.filter(e=>!seen.has(e.id))];});}catch(e){}}
+        return [...prev,...d.events.filter(e=>!seen.has(e.id))];});
+      if(d.runs)setRuns(d.runs);
+      if(d.server_now)setServerOffset(Date.now()/1000-d.server_now);}catch(e){}}
   async function loadJobs(chatId){const seq=++jobsSeq.current;try{const id=chatId!==undefined?chatId:currentRef.current;
       const d=await api(id?'/api/jobs?chat_id='+id:'/api/jobs');
       if(seq!==jobsSeq.current)return;
       if(id&&id!==currentRef.current)return;
       setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);}catch(e){}}
-  async function openChat(id){const seq=++openSeq.current;setCurrent(id);currentRef.current=id;activityCursor.current=0;setActivity([]);setSuggestions([]);setError('');
+  async function openChat(id){const seq=++openSeq.current;setCurrent(id);currentRef.current=id;activityCursor.current=0;setActivity([]);setRuns([]);setSuggestions([]);setError('');
     if(window.innerWidth<768)setSidebar(false);
     const chat=chats.find(c=>c.id===id);if(chat&&chat.engine)setMode(modeOf(chat.engine));
     forceScrollRef.current=true;
@@ -1086,7 +1163,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
     if(!hub||!(hub.videos||[]).some(j=>!['done','failed'].includes(j.status)))return;
     const t=setTimeout(loadHub,5000);return ()=>clearTimeout(t);},[modal,hub]);
   useEffect(()=>{const el=feedRef.current;if(!el)return;
-    if(forceScrollRef.current||nearBottomRef.current){el.scrollTop=el.scrollHeight;forceScrollRef.current=false;}},[msgs,jobs,activity,busy]);
+    if(forceScrollRef.current||nearBottomRef.current){el.scrollTop=el.scrollHeight;forceScrollRef.current=false;}},[msgs,jobs,activity,runs,busy]);
   useEffect(()=>{if(!jobs.some(j=>['queued_local','queued','running','running_cpu','queued_colab_gpu','interim_ready_gpu_pending','rendering_colab_gpu'].includes(j.status)))return;
     const t=setTimeout(()=>{loadJobs(current);if(current){const id=current;
       api('/api/chats/'+id+'/messages').then(d=>{if(id===current)setMsgs(d.messages);}).catch(()=>{});
@@ -1094,7 +1171,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
     return ()=>clearTimeout(t);},[jobs]);
   async function newChat(folderId){if(newChatBusy.current)return;newChatBusy.current=true;
     try{const d=await post('/api/chats',{engine:engineOf(defaultMode),folder_id:folderId||null});
-      setMode(defaultMode);await loadChats();setMsgs([]);setActivity([]);setJobs([]);activityCursor.current=0;openChat(d.chat_id);}
+      setMode(defaultMode);await loadChats();setMsgs([]);setActivity([]);setRuns([]);setJobs([]);activityCursor.current=0;openChat(d.chat_id);}
     catch(e){setError(e.message);}finally{newChatBusy.current=false;}}
   async function send(textArg){const text=(textArg!==undefined?textArg:draft).trim();
     if(!text||busy||busyRef.current)return;
@@ -1102,7 +1179,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
     let id=current;
     try{
       if(!id){const d=await post('/api/chats',{engine:engineOf(mode)});id=d.chat_id;setCurrent(id);currentRef.current=id;activityCursor.current=0;loadChats();}
-      setMsgs(m=>[...m,{role:'user',text}]);forceScrollRef.current=true;
+      setMsgs(m=>[...m,{role:'user',text,created_at:Date.now()/1000-serverOffset}]);forceScrollRef.current=true;
       const runId='run-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
       const poll=setInterval(()=>loadActivity(id),700);loadActivity(id);
       try{const d=await post('/api/chats/'+id+'/message',{text,engine:engineOf(mode),rule:'',
@@ -1130,9 +1207,9 @@ function Workspace({me,unlock,onLogout,refreshMe}){
   const loose=chats.filter(c=>!c.folder_id);
   const visibleJobs=jobs.filter(j=>!dismissed.includes(j.id));
   const onlyGreeting=msgs.length===1&&msgs[0].role==='assistant'&&/Hey! I'm the VicX AI/.test(msgs[0].text||'');
-  const summary=activity.slice(-6).map(e=>e.title+(e.detail?(' — '+e.detail):''));
-  const commands=activity.slice(-12).map(e=>({command:e.title,
-    status:e.status==='running'?'running':['failed','stopped','error'].includes(e.status)?'failed':'completed'}));
+  const feedItems=[...msgs.map((m,i)=>({kind:'msg',m,i,t:m.created_at||0})),
+    ...runs.filter(r=>r.event_count>0).map(r=>({kind:'run',r,t:r.started_at||0}))]
+    .sort((a,b)=>(a.t-b.t)||((a.kind==='run'?0:1)-(b.kind==='run'?0:1)));
   const remaining=quota?(quota.exempt?'Unlimited videos (owner)':quota.remaining+' of '+quota.limit+' videos left in 24h'):'';
   const unlockNote=unlock&&unlock.owner_bypass?'owner bypass':unlockLeft>0?
     ('unlocked '+Math.floor(unlockLeft/3600)+'h '+Math.floor(unlockLeft%3600/60)+'m left'):'';
@@ -1191,7 +1268,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
       <div ref={feedRef} className="ws-feed" onScroll={e=>{const el=e.currentTarget;
           nearBottomRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<160;}}>
         <div className="ws-feed-in">
-          {(msgs.length===0||onlyGreeting)&&visibleJobs.length===0?<section className="ws-empty">
+          {(msgs.length===0||onlyGreeting)&&visibleJobs.length===0&&runs.length===0?<section className="ws-empty">
             <span className="ws-empty-ic"><Icon name="spark"/></span>
             <h2>What are we building?</h2>
             <p>Pick a mode and describe what you want to make.</p>
@@ -1208,14 +1285,13 @@ function Workspace({me,unlock,onLogout,refreshMe}){
               <button key={p} className="secondary" disabled={busy} onClick={()=>send(p)}>{p}</button>)}</div>
           </section>
           :<div role="log" aria-label="Chat messages" className="msgs">
-            {msgs.map((m,i)=>m.role==='user'
-              ?<div key={m.id||i} className="msg-user">{m.text}</div>
-              :<Reply key={m.id||i} reply={{text:m.text,summary:[],commands:[]}}/>)}
-            {(busy||activity.length>0)&&<Reply reply={{
-              text:busy?'Preparing a response…':'What happened',
-              summary:summary.length?summary:['Working on it…'],commands}}/>}
+            {feedItems.map(it=>it.kind==='run'
+              ?<WorkedFor key={'run-'+it.r.run_id} run={it.r} serverOffset={serverOffset}/>
+              :it.m.role==='user'
+              ?<div key={it.m.id||it.i} className="msg-user">{it.m.text}</div>
+              :<Reply key={it.m.id||it.i} reply={{text:it.m.text}}/>)}
             {visibleJobs.map(j=><JobCard key={j.id} job={j}
-              onRetry={async job=>{try{await post('/api/jobs/'+job.id+'/retry');loadJobs(current);}catch(e){setError(e.message);}}}
+              onRetry={async job=>{try{await post('/api/jobs/'+job.id+'/retry');loadJobs(current);if(current)loadActivity(current);}catch(e){setError(e.message);}}}
               onDismiss={job=>{const next=[...dismissed,job.id];setDismissed(next);
                 try{localStorage.setItem('vicx-dismissed-jobs',JSON.stringify(next));}catch(e){}}}/>)}
           </div>}
@@ -1253,7 +1329,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
         <button autoFocus className="secondary" onClick={()=>setModal(null)}>Cancel</button>
         <button className="secondary danger" onClick={async()=>{
           try{await post('/api/chats/'+modal.id+'/delete');
-            if(current===modal.id){setCurrent(null);currentRef.current=null;setMsgs([]);setActivity([]);setJobs([]);setSuggestions([]);activityCursor.current=0;}
+            if(current===modal.id){setCurrent(null);currentRef.current=null;setMsgs([]);setActivity([]);setRuns([]);setJobs([]);setSuggestions([]);activityCursor.current=0;}
             loadChats();setModal(null);}
           catch(e){setError(e.message);setModal(null);}}}>Delete chat</button>
       </div></Modal>}
@@ -1275,7 +1351,7 @@ function Workspace({me,unlock,onLogout,refreshMe}){
       defaultMode={defaultMode} setDefaultMode={setDefaultMode} close={()=>setModal(null)}
       onSaved={(p,u)=>{setProfile(p);setUsage(u);document.body.classList.toggle('light',p.theme==='white');if(p.default_mode){setDefaultMode(p.default_mode);if(msgs.length===0||onlyGreeting)setMode(p.default_mode);}refreshMe&&refreshMe();}}
       onLogout={onLogout} isOwner={me.is_owner} onAdmin={()=>setModal({kind:'admin'})}/>}
-    {modal&&modal.kind==='hub'&&<HubPanel hub={hub} loading={hubLoading} err={hubErr}
+    {modal&&modal.kind==='hub'&&<HubPanel hub={hub} chatId={current} loading={hubLoading} err={hubErr}
       selection={selection} onSelect={saveSelection} onReload={loadHub} close={()=>setModal(null)}
       onDismissJob={(job)=>{const next=[...new Set([...dismissed,job.id])];setDismissed(next);
         try{localStorage.setItem('vicx-dismissed-jobs',JSON.stringify(next));}catch(e){}loadHub();}}/>}

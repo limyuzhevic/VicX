@@ -1170,6 +1170,212 @@ def log_activity(chat_id, user_id, run_id, kind, title, detail="", status="done"
     except Exception:
         return None
 
+
+# ---------- Worked-for activity runs (real events only, grouped) ----------
+def _activity_category(e):
+    kind = str(e.get("kind") or "").lower()
+    title = str(e.get("title") or "")
+    low = title.lower()
+    if kind == "thought":
+        return "thought"
+    if kind in ("edited", "created", "imported", "deleted"):
+        return "edited"
+    if kind == "explored":
+        return "explored"
+    if re.match(r"(saved|created|ai created|edited|ai set edited|deleted|hid|"
+                r"imported|refreshed|restored|made your)\b", low) or \
+            "saved to library" in low or "saved to your" in low:
+        return "edited"
+    if re.match(r"(loading|checking|reusing|looked up|explored|received|"
+                r"generated try|customization library check)\b", low):
+        return "explored"
+    return "ran"
+
+def _activity_summary(events, job):
+    """One honest sentence from real events — never invented work."""
+    titles = [str(e.get("title") or "") for e in events]
+    details = [str(e.get("detail") or "") for e in events]
+    joined = " | ".join(titles)
+    if job:
+        eng = vicbots.engine_info(job.get("engine"))["label"]
+        if job.get("status") == "done":
+            return (f"Rendered your video on {eng} and verified it — "
+                    f"job #{job['id']} is done.")
+        if job.get("status") in ("failed", "cancelled"):
+            return f"Render job #{job['id']} on {eng} {job['status']}."
+        latest = titles[-1] if titles else "queued"
+        return (f"Working on render job #{job['id']} ({eng}) — "
+                f"latest step: {latest}.")
+    for t, d in zip(reversed(titles), reversed(details)):
+        m = re.search(r"(?:Imported|Refreshed) character[: ]+(.+)", t)
+        if m: return f"Imported character {m.group(1).strip()} into your Hub."
+        m = re.search(r"(?:Saved \w+ to library|AI created \w+)[: ]+(.+)", t)
+        if m: return f"Created {m.group(1).strip()} and saved it to your Hub library."
+        m = re.match(r"(?:Edited|Created) set:\s*(.+)", t)
+        if m:
+            verb = "Edited" if t.startswith("Edited") else "Created"
+            return f"{verb} set {m.group(1).strip()} and saved it in your Hub."
+        if t.lower().startswith(("ai set edited", "edited set")):
+            return "Edited your set and saved it in the Hub."
+        if t.lower().startswith(("created set", "made your set")):
+            return "Created your set and saved it in the Hub."
+        if t.lower().startswith(("deleted", "hid")):
+            return f"{t}."
+    thought = next((d for t, d in zip(reversed(titles), reversed(details))
+                    if t.startswith("Thought / plan") and d), "")
+    if thought:
+        return thought[:300]
+    if "AI replied" in joined:
+        return "Read your message, asked the AI, and sent its reply."
+    last = next((t for t in reversed(titles)
+                 if t not in ("Thinking…", "Done thinking")), "")
+    return (last + ".") if last else "Worked on your request."
+
+def group_activity_runs(events, jobs, now=None):
+    """Group persisted ai_activity rows into screenshot-style runs.
+
+    Render-job events (run_id job-<id>) merge into the chat run that
+    queued that job, so one Worked-for block covers message -> video.
+    Duration/summary/counts derive only from real rows + job status.
+    """
+    now = now or time.time()
+    jobs = {int(j["id"]): dict(j) for j in (jobs or []) if j.get("id") is not None}
+    origin = {}
+    for e in events:
+        rid, jid = e.get("run_id"), e.get("job_id")
+        if jid and rid and not str(rid).startswith("job-"):
+            origin[int(jid)] = rid
+    runs, order = {}, []
+    for e in sorted(events, key=lambda x: (x.get("created_at") or 0, x.get("id") or 0)):
+        rid = e.get("run_id") or "run"
+        jid = e.get("job_id")
+        if jid and int(jid) in origin:
+            rid = origin[int(jid)]
+        if rid not in runs:
+            runs[rid] = {"run_id": rid, "events": [], "job_id": None}
+            order.append(rid)
+        runs[rid]["events"].append(e)
+        if jid:
+            runs[rid]["job_id"] = int(jid)
+        elif str(rid).startswith("job-"):
+            try: runs[rid]["job_id"] = int(str(rid)[4:])
+            except Exception: pass
+    out = []
+    for rid in order:
+        r = runs[rid]; evs = r["events"]
+        job = jobs.get(r["job_id"]) if r["job_id"] else None
+        times = [e["created_at"] for e in evs if e.get("created_at")]
+        started = min(times) if times else None
+        done_thinking = [e["created_at"] for e in evs
+                         if e.get("title") == "Done thinking" and e.get("created_at")]
+        job_active = bool(job and job.get("status") not in
+                          ("done", "failed", "cancelled"))
+        last_t = max(times) if times else None
+        recent_running = any(e.get("status") == "running" and
+                             now - (e.get("created_at") or now) <= 180
+                             for e in evs)
+        running = bool(job_active or
+                       (not done_thinking and recent_running) or
+                       (not done_thinking and not job and last_t and
+                        now - last_t <= 180 and
+                        any(e.get("title") == "Thinking…" for e in evs)))
+        if job and not job_active:
+            ju = job.get("updated_at")
+            finished = ju if ju and started and ju >= started else last_t
+        elif done_thinking and not job_active:
+            finished = max(done_thinking)
+        elif not running:
+            finished = last_t
+        else:
+            finished = None
+        groups = {}
+        for i, e in enumerate(evs):
+            if e.get("kind") == "thinking":
+                continue  # boundary rows: header/duration, not a step
+            cat = _activity_category(e)
+            nxt = evs[i + 1].get("created_at") if i + 1 < len(evs) else None
+            dur = (round(nxt - e["created_at"], 1)
+                   if nxt and e.get("created_at") and nxt >= e["created_at"]
+                   else None)
+            status = e.get("status")
+            if status == "running" and not running:
+                status = "done" if finished and (e.get("created_at") or 0) <= finished else "stopped"
+            groups.setdefault(cat, []).append({
+                "id": e.get("id"), "kind": e.get("kind"),
+                "status": status, "title": e.get("title"),
+                "detail": e.get("detail") or "",
+                "created_at": e.get("created_at"),
+                "offset_seconds": (round(e["created_at"] - started, 1)
+                                   if started and e.get("created_at") else None),
+                "duration_seconds": dur})
+        labels = {"explored": ("Explored", "thing", "things"),
+                  "ran": ("Ran", "command", "commands"),
+                  "edited": ("Edited", "item", "items"),
+                  "thought": ("Thought", "", "")}
+        glist = []
+        for cat in ("explored", "ran", "edited", "thought"):
+            items = groups.get(cat) or []
+            if not items: continue
+            verb, one, many = labels[cat]
+            label = verb if cat == "thought" else \
+                f"{verb} {len(items)} {one if len(items) == 1 else many}"
+            glist.append({"key": cat, "label": label,
+                          "count": len(items), "items": items})
+        out.append({
+            "run_id": rid, "job_id": r["job_id"],
+            "job_status": job.get("status") if job else None,
+            "engine": job.get("engine") if job else None,
+            "started_at": started, "finished_at": finished,
+            "running": running,
+            "duration_seconds": (round((finished or now) - started, 1)
+                                 if started else None),
+            "summary": _activity_summary(evs, job),
+            "groups": glist,
+            "event_count": sum(g["count"] for g in glist)})
+    return out
+
+def hub_activity(c, usr, d, title, detail="", kind="edited", run_id=None):
+    """Log a real Hub action into the open chat's activity (if given)."""
+    try:
+        chat_id = ifield(d, "chat_id") if isinstance(d, dict) else None
+        if not chat_id:
+            return None
+        if not c.execute("SELECT 1 FROM chats WHERE id=? AND user_id=?",
+                         (chat_id, usr["id"])).fetchone():
+            return None
+        rid = run_id or f"hub-{int(time.time() * 1000)}"
+        log_activity(chat_id, usr["id"], rid, "thinking", "Thinking…",
+                     "Hub action", "running")
+        log_activity(chat_id, usr["id"], rid, kind, title, detail, "done")
+        log_activity(chat_id, usr["id"], rid, "thinking", "Done thinking",
+                     title, "done")
+        return rid
+    except Exception:
+        return None
+
+def hub_run(c, usr, d):
+    """(chat_id, run_id, on_event) for Hub AI work, or (None,None,None)."""
+    try:
+        chat_id = ifield(d, "chat_id") if isinstance(d, dict) else None
+        if not chat_id or not c.execute(
+                "SELECT 1 FROM chats WHERE id=? AND user_id=?",
+                (chat_id, usr["id"])).fetchone():
+            return None, None, None
+        rid = f"hub-{int(time.time() * 1000)}"
+        log_activity(chat_id, usr["id"], rid, "thinking", "Thinking…",
+                     "Hub action", "running")
+        return chat_id, rid, (lambda kind, title, detail, status:
+            log_activity(chat_id, usr["id"], rid, kind, title, detail, status))
+    except Exception:
+        return None, None, None
+
+def hub_finish(chat_id, usr, rid, title, detail="", kind="edited"):
+    if not chat_id or not rid:
+        return
+    log_activity(chat_id, usr["id"], rid, kind, title, detail, "done")
+    log_activity(chat_id, usr["id"], rid, "thinking", "Done thinking",
+                 title, "done")
+
 def plan_summary(text, reply, action, want):
     """Honest visible plan when the model exposes no reasoning."""
     low = (text or "").lower()
@@ -2639,15 +2845,22 @@ class H(BaseHTTPRequestHandler):
             try: after = int(q.get("after", ["0"])[0] or 0)
             except Exception: return self.send_json({"error": "after must be a number"}, 400)
             if after < 0: return self.send_json({"error": "after must be a number"}, 400)
-            rows = c.execute("SELECT id,run_id,job_id,kind,status,title,detail,created_at FROM ai_activity WHERE chat_id=? AND id>? ORDER BY id DESC LIMIT 200",
-                             (chat["id"], after)).fetchall()
-            events = [dict(r) for r in rows][::-1]
+            rows = c.execute("SELECT id,run_id,job_id,kind,status,title,detail,created_at FROM ai_activity WHERE chat_id=? ORDER BY id DESC LIMIT 2000",
+                             (chat["id"],)).fetchall()
+            all_events = [dict(r) for r in rows][::-1]
             _now = time.time()
-            for e in events:  # stale running with no finish = stopped
+            for e in all_events:  # stale running with no finish = stopped
                 if e["status"] == "running" and _now - (e["created_at"] or _now) > 180:
                     e["status"] = "stopped"
+            events = [e for e in all_events if e["id"] > after]
+            job_rows = [dict(r) for r in c.execute(
+                "SELECT id,status,engine,backend,created_at,updated_at "
+                "FROM render_jobs WHERE chat_id=? AND user_id=?",
+                (chat["id"], usr["id"])).fetchall()]
             return self.send_json({"events": events,
-                                   "latest_id": events[-1]["id"] if events else after})
+                                   "runs": group_activity_runs(all_events, job_rows, _now),
+                                   "server_now": _now,
+                                   "latest_id": all_events[-1]["id"] if all_events else after})
         if p == "/api/suggestions" or re.match(r"/api/chats/\d+/suggestions", p):
             usr = self.user()
             if not usr: return self.send_json({"error": "login required"}, 401)
@@ -2680,6 +2893,13 @@ class H(BaseHTTPRequestHandler):
             else:
                 suggestions, source = features._clean_suggestions("", history,
                                                                   can_render=can_render), "fallback"
+            if m2:
+                _last = c.execute("SELECT run_id,created_at FROM ai_activity WHERE chat_id=? "
+                                  "ORDER BY id DESC LIMIT 1", (m2.group(1),)).fetchone()
+                if _last and time.time() - (_last["created_at"] or 0) <= 120:
+                    log_activity(int(m2.group(1)), usr["id"], _last["run_id"],
+                                 "explored", "Generated Try suggestions",
+                                 f"{len(suggestions)} chips · source={source}", "done")
             return self.send_json({"suggestions": suggestions, "source": source})
         if p == "/api/jobs":
             usr = self.user()
@@ -3305,8 +3525,11 @@ class H(BaseHTTPRequestHandler):
             if c.execute("SELECT COUNT(*) n FROM custom_sets WHERE user_id=?",
                          (usr["id"],)).fetchone()["n"] >= 100:
                 return self.send_json({"error": "set library full (100) — delete some first"}, 429)
-            st, source = features.generate_set(prompt_in.strip()[:300])
+            _hc, _hr, _he = hub_run(c, usr, d)
+            st, source = features.generate_set(prompt_in.strip()[:300], on_event=_he)
             saved = save_custom_set(c, usr["id"], st, source)
+            hub_finish(_hc, usr, _hr, f"Created set: {saved['name']}",
+                       f"{saved['emoji']} · source={source} · saved to Hub")
             sel = hub_selection(c, usr["id"])
             save_hub_selection(c, usr["id"], saved["key"], sel["character_ids"])
             return self.send_json({"ok": True, "set": saved, "source": source,
@@ -3319,14 +3542,20 @@ class H(BaseHTTPRequestHandler):
                          (usr["id"],)).fetchone()["n"] >= 100:
                 return self.send_json({"error": "set library full (100) — delete some first"}, 429)
             saved = save_custom_set(c, usr["id"], st, "manual")
+            hub_activity(c, usr, d, f"Created set: {saved['name']}",
+                         f"{saved['emoji']} · saved to Hub")
             return self.send_json({"ok": True, "set": saved})
         m = re.match(r"/api/sets/(\d+)/delete", p)
         if m:
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
+            _gone = c.execute("SELECT name FROM custom_sets WHERE id=? AND user_id=?",
+                              (m.group(1), usr["id"])).fetchone()
             cur = c.execute("DELETE FROM custom_sets WHERE id=? AND user_id=?",
                             (m.group(1), usr["id"])); c.commit()
             if not cur.rowcount: return self.send_json({"error": "no such set"}, 404)
+            hub_activity(c, usr, d, f"Deleted set: {_gone['name'] if _gone else m.group(1)}",
+                         "removed from your Hub", kind="deleted")
             sel = hub_selection(c, usr["id"])
             if sel["set_key"] == f"custom:{m.group(1)}":
                 save_hub_selection(c, usr["id"], None, sel["character_ids"])
@@ -3339,11 +3568,16 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "tell the AI how to edit it"}, 400)
             if not rate_ok(f"u{usr['id']}", "edit-set", 30, 3600):
                 return self.send_json({"error": "set-editing limit, wait a bit"}, 429)
+            _hc, _hr, _he = hub_run(c, usr, d)
             try:
                 saved, source, copied = edit_set_key(
-                    c, usr["id"], d.get("set_key"), prompt_in.strip()[:300])
+                    c, usr["id"], d.get("set_key"), prompt_in.strip()[:300],
+                    on_event=_he)
             except ValueError as e:
                 return self.send_json({"error": str(e)}, 400)
+            hub_finish(_hc, usr, _hr, f"Edited set: {saved['name']}",
+                       f"{saved['emoji']} · source={source}" +
+                       (" · saved as your own copy" if copied else ""))
             sel = hub_selection(c, usr["id"])
             save_hub_selection(c, usr["id"], saved["key"], sel["character_ids"])
             return self.send_json({"ok": True, "set": saved, "source": source,
@@ -3358,6 +3592,10 @@ class H(BaseHTTPRequestHandler):
                 scene, hidden = delete_set_key(c, usr["id"], d.get("set_key"))
             except ValueError as e:
                 return self.send_json({"error": str(e)}, 400)
+            hub_activity(c, usr, d,
+                         f"{'Hid' if hidden else 'Deleted'} set: {scene['name']}",
+                         "built-in hidden for your account" if hidden else "removed from your Hub",
+                         kind="deleted")
             return self.send_json({"ok": True, "hidden": hidden,
                 "message": (f"Hid {scene['name']} from your Hub (built-in sets "
                             "can't be deleted for everyone)." if hidden
@@ -3372,6 +3610,7 @@ class H(BaseHTTPRequestHandler):
             else:
                 c.execute("DELETE FROM hidden_builtin_sets WHERE user_id=?", (usr["id"],))
             c.commit()
+            hub_activity(c, usr, d, "Restored built-in sets", "back in your Hub")
             return self.send_json({"ok": True, "message": "Built-in sets restored 🎬"})
         if p == "/api/import":
             if not usr: return self.send_json({"error": "login required"}, 401)
@@ -3400,6 +3639,9 @@ class H(BaseHTTPRequestHandler):
                           (char["username"], char["display_name"], char["thumbnail"],
                            json.dumps(char["assets"]), json.dumps(char["set"]),
                            downloaded, pending, note, existing["id"])); c.commit()
+                hub_activity(c, usr, d, f"Refreshed character: {char['username']}",
+                             f"{downloaded} items downloaded · {pending} pending",
+                             kind="imported")
                 return self.send_json({"ok": True, "character_id": existing["id"],
                     "already": True, "refreshed": True, "username": char["username"],
                     "thumbnail": char["thumbnail"], "items_downloaded": downloaded,
@@ -3415,6 +3657,9 @@ class H(BaseHTTPRequestHandler):
             (dest / "set.json").write_text(json.dumps(char["set"], indent=2))
             c.execute("UPDATE imported_characters SET set_json=?,items_downloaded=?,items_pending=?,import_note=? WHERE id=?",
                       (json.dumps(char["set"]), downloaded, pending, note, cur.lastrowid)); c.commit()
+            hub_activity(c, usr, d, f"Imported character: {char['username']}",
+                         f"{downloaded} items downloaded · {pending} pending",
+                         kind="imported")
             return self.send_json({"ok": True, "character_id": cur.lastrowid, "username": char["username"],
                 "thumbnail": char["thumbnail"], "items_downloaded": downloaded, "items_pending": pending,
                 "message": f"Imported {char['username']} to your account" +
@@ -3428,8 +3673,12 @@ class H(BaseHTTPRequestHandler):
         if m:
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
+            _gone = c.execute("SELECT username FROM imported_characters WHERE id=? AND user_id=?",
+                              (m.group(1), usr["id"])).fetchone()
             cur = c.execute("DELETE FROM imported_characters WHERE id=? AND user_id=?", (m.group(1), usr["id"])); c.commit()
             if not cur.rowcount: return self.send_json({"error": "no such character"}, 404)
+            hub_activity(c, usr, d, f"Deleted character: {_gone['username'] if _gone else m.group(1)}",
+                         "removed from your Hub", kind="deleted")
             _delete_data_file(DATA / "imports" / str(usr["id"]) / str(m.group(1)))
             sel = hub_selection(c, usr["id"])  # no stale cast id left behind
             if int(m.group(1)) in sel["character_ids"]:
@@ -3441,9 +3690,13 @@ class H(BaseHTTPRequestHandler):
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
             tbl = _LIBRARY_TABLES[m.group(1)]
+            _gone = c.execute(f"SELECT name FROM {tbl} WHERE id=? AND user_id=?",
+                              (m.group(2), usr["id"])).fetchone()
             cur = c.execute(f"DELETE FROM {tbl} WHERE id=? AND user_id=?",
                             (m.group(2), usr["id"])); c.commit()
             if not cur.rowcount: return self.send_json({"error": "no such item"}, 404)
+            hub_activity(c, usr, d, f"Deleted {m.group(1)}: {_gone['name'] if _gone else m.group(2)}",
+                         "removed from your Hub library", kind="deleted")
             return self.send_json({"ok": True})
         if p == "/api/library/ai":
             if not usr: return self.send_json({"error": "login required"}, 401)
@@ -3456,9 +3709,16 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "custom-making limit, wait a bit"}, 429)
             name = re.sub(r"^(make|create|design|build)\s+(me\s+)?(a|an|the)?\s*",
                           "", prompt_in.strip(), flags=re.I)[:60].strip(" .!") or kind
+            _hc, _hr, _he = hub_run(c, usr, d)
             items, created, reused = ensure_library_items(
                 c, usr["id"], [{"kind": kind, "name": name.title(),
-                                "description": prompt_in.strip()[:240]}])
+                                "description": prompt_in.strip()[:240]}],
+                on_event=_he)
+            if items:
+                hub_finish(_hc, usr, _hr,
+                           f"{'Created' if created else 'Reused'} {kind}: {items[0]['name']}",
+                           f"{items[0]['emoji']} · saved in your Hub library" if created
+                           else "already in your library — not recreating")
             if not items:
                 return self.send_json({"error": "library full — delete some first"}, 429)
             it = items[0]
@@ -3932,6 +4192,10 @@ class H(BaseHTTPRequestHandler):
             if job_id is None:
                 return self.send_json({"error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day.",
                                        "video_quota": video_quota(c, usr)}, 429)
+            log_activity(old["chat_id"], usr["id"], f"job-{job_id}", "command",
+                         f"Queueing render job #{job_id} (retry of #{old['id']})",
+                         vicbots.engine_info(old["engine"])["label"], "done",
+                         job_id=job_id)
             enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
             return self.send_json({"ok": True, "job_id": job_id, "status": "queued_local",
                                    "video_quota": video_quota(c, usr)})

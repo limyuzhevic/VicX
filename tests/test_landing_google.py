@@ -14,7 +14,7 @@ for rel in ("public/index.html","deploy-vercel/index.html"):
               "d.status==='code_required'","ref={codeRef}",
               "Build with a conversation","Two ways to create","See what happened",
               "From prompt to play.","An independent creator workspace. Not affiliated with Roblox.",
-              "What are we building?","Chat history","maker-mode","Build summary","Command log"):
+              "What are we building?","Chat history","maker-mode","Worked","Working","worked-group"):
         assert m in h,(rel,m)
     assert h.index("Automated VicGuard") < h.index("function Onboarding")
     assert h.index("Join our Discord") < h.index("function Onboarding")
