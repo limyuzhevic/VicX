@@ -5,7 +5,8 @@ work.ink 24-hour key gate, Kilo Code AI chat (kilo-auto/free default).
 Secrets live only in data/secrets.json (chmod 600, gitignored) or env vars.
 Nothing here ever returns or logs a secret value.
 """
-import ipaddress, json, os, re, socket, time, urllib.error, urllib.parse, urllib.request
+import hashlib, ipaddress, json, os, random, re, socket, threading, time, urllib.error, urllib.parse, urllib.request
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -558,13 +559,175 @@ def _kilo_reasoning(data):
             return re.sub(r"\s+", " ", s)[:900]
     return ""
 
+
+# Free text models on the Kilo gateway (verified from GET /api/gateway/models
+# 2026-12-16: prompt/completion price 0). kilo-auto/free is itself a router
+# over free models, but it still 429s/times out under load -- auto/free is
+# NOT unlimited -- so on failure we walk these other free routers/models.
+KILO_FALLBACK_MODELS = ("openrouter/free", "z-ai/glm-5.3:free",
+                        "nvidia/nemotron-3.5-lightning:free",
+                        "upstage/solar-mini-4-5-free")
+_KILO_INFLIGHT = {}
+_KILO_INFLIGHT_LOCK = threading.Lock()
+
+def _kilo_models(cfg):
+    primary = cfg.get("kilo_model") or "kilo-auto/free"
+    env = os.environ.get("VICX_KILO_FALLBACK_MODELS", "")
+    fallbacks = [m.strip() for m in env.split(",") if m.strip()] or list(KILO_FALLBACK_MODELS)
+    out = []
+    for m in [primary] + fallbacks:
+        if m and m not in out: out.append(m)
+    return out
+
+def _retry_after(e, cap=15.0):
+    try:
+        v = e.headers.get("Retry-After") if getattr(e, "headers", None) else None
+    except Exception:
+        v = None
+    if not v: return None
+    try: return max(0.0, min(cap, float(v)))
+    except Exception:
+        try:
+            dt = parsedate_to_datetime(v)
+            if dt is not None:
+                return max(0.0, min(cap, dt.timestamp() - time.time()))
+        except Exception: pass
+    return None
+
+def _kilo_call_once(msgs, *, max_tokens, temperature, deadline_sec,
+                    per_attempt_timeout, emit=None, purpose="chat",
+                    require_content=True):
+    """One logical Kilo request with retries + free-model fallback.
+    Returns (data, model_used). Raises RuntimeError (user-safe) only after
+    every retry/model is exhausted or the deadline passes."""
+    cfg = load_secrets()
+    models = _kilo_models(cfg)
+    headers = {"User-Agent": "vicx", "Content-Type": "application/json",
+               "Accept": "application/json"}
+    if cfg.get("kilo_api_key"):
+        headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
+    deadline = time.time() + deadline_sec
+    last = "AI is busy right now — try again in a minute"
+    attempt = 0
+    # plan: primary model up to 3 tries, each fallback up to 2 tries
+    plan = []
+    for i, m in enumerate(models):
+        plan += [m] * (3 if i == 0 else 2)
+    tried_no_key = False
+    idx = 0
+    streak = 0; prev_model = None
+    while idx < len(plan):
+        remaining = deadline - time.time()
+        if remaining <= 1:
+            break
+        model = plan[idx]; idx += 1; attempt += 1
+        streak = streak + 1 if model == prev_model else 1
+        prev_model = model
+        tokens = max_tokens
+        cur_msgs = msgs
+        if attempt > 1 and require_content:
+            # reasoning models sometimes burn the budget thinking and emit
+            # no content: nudge + a bit more room on retries
+            tokens = min(3000, int(max_tokens * 1.5))
+            cur_msgs = msgs + [{"role": "user",
+                                "content": "Reply now with the final answer text only."}]
+        payload = {"model": model, "messages": cur_msgs,
+                   "max_tokens": tokens, "temperature": temperature}
+        req = urllib.request.Request(
+            kilo_base() + "/api/gateway/chat/completions",
+            data=json.dumps(payload).encode(), headers=headers)
+        if emit:
+            emit("command", "POST api.kilo.ai/api/gateway/chat/completions",
+                 f"model={model} · {len(cur_msgs)} messages · max_tokens={tokens}"
+                 + (f" · retry {attempt}" if attempt > 1 else ""), "running")
+        wait = None
+        try:
+            with _open(req, timeout=max(5, min(per_attempt_timeout, remaining))) as r:
+                data = json.loads(_read_bounded(r).decode("utf8", "replace"))
+            print(f"[kilo] {purpose} model={model} status=200 attempt={attempt}", flush=True)
+            if require_content and not _kilo_content(data):
+                last = "AI sent an empty reply — try again"
+                print(f"[kilo] {purpose} model={model} empty-content attempt={attempt}", flush=True)
+                if emit: emit("command", "AI sent an empty reply — retrying", model, "error")
+                wait = min(2.0, max(0.0, deadline - time.time()))
+            else:
+                return data, model
+        except urllib.error.HTTPError as e:
+            print(f"[kilo] {purpose} model={model} status={e.code} attempt={attempt}", flush=True)
+            if emit: emit("command", "Kilo request failed", f"HTTP {e.code} · {model}", "error")
+            if e.code in (401, 403) and "Authorization" in headers and not tried_no_key:
+                # saved key rejected/exhausted: free anonymous tier may work
+                headers.pop("Authorization", None); tried_no_key = True
+                plan.insert(idx, model); wait = 0.5
+                last = "AI is busy right now — try again in a minute"
+            elif e.code == 429 or e.code >= 500:
+                last = "AI is busy right now (rate limit) — try again in a minute"
+                ra = _retry_after(e)
+                # long Retry-After on this model: jump to next model instead
+                if ra is not None and ra > 6 and idx < len(plan):
+                    while idx < len(plan) and plan[idx] == model: idx += 1
+                    wait = 0.5
+                else:
+                    wait = ra if ra is not None else min(5.0, 0.7 * 2 ** (streak - 1))
+            elif e.code in (400, 404, 422):
+                # model unknown/unavailable: skip its remaining tries
+                last = "AI is busy right now — try again in a minute"
+                while idx < len(plan) and plan[idx] == model: idx += 1
+                wait = 0.3
+            else:
+                last = f"AI service refused the request (HTTP {e.code})"
+                break
+        except Exception as e:
+            print(f"[kilo] {purpose} model={model} error={type(e).__name__} attempt={attempt}", flush=True)
+            if emit: emit("command", "Kilo request failed", f"{type(e).__name__} · {model}", "error")
+            last = "AI is busy right now — try again in a minute"
+            wait = min(5.0, 0.7 * 2 ** (streak - 1))
+        if idx >= len(plan):
+            break
+        remaining = deadline - time.time()
+        if remaining <= 1:
+            break
+        time.sleep(max(0.0, min(wait if wait is not None else 1.0,
+                                remaining - 1) + random.uniform(0, 0.4)))
+    raise RuntimeError(last)
+
+def _kilo_call(msgs, **kw):
+    """Dedupe identical concurrent calls (double-tap / duplicate chips):
+    followers share the leader's result instead of burning rate limit."""
+    key_src = json.dumps([msgs, kw.get("max_tokens"), kw.get("temperature"),
+                          kw.get("purpose")], sort_keys=True, default=str)
+    key = hashlib.sha256(key_src.encode()).hexdigest()
+    with _KILO_INFLIGHT_LOCK:
+        entry = _KILO_INFLIGHT.get(key)
+        if entry is None:
+            entry = {"event": threading.Event(), "result": None, "error": None}
+            _KILO_INFLIGHT[key] = entry
+            leader = True
+        else:
+            leader = False
+    if not leader:
+        entry["event"].wait(timeout=kw.get("deadline_sec", 60) + 10)
+        if entry["error"] is not None: raise entry["error"]
+        if entry["result"] is not None: return entry["result"]
+        # leader vanished: fall through and make our own call
+        return _kilo_call_once(msgs, **kw)
+    try:
+        entry["result"] = _kilo_call_once(msgs, **kw)
+        return entry["result"]
+    except BaseException as e:
+        entry["error"] = e
+        raise
+    finally:
+        with _KILO_INFLIGHT_LOCK:
+            _KILO_INFLIGHT.pop(key, None)
+        entry["event"].set()
+
 def kilo_chat(history, engine="vic", on_event=None):
     """history: [{role:user|assistant, text}] oldest first. Returns (reply, info).
     Raises RuntimeError with a user-safe message on failure."""
     if os.environ.get("VICX_AI", "1") == "0":
         raise RuntimeError("AI is turned off on this server")
     cfg = load_secrets()
-    model = cfg.get("kilo_model") or "kilo-auto/free"
     eng = "Vic Engine (Blender)" if engine != "light" else "Vic Engine Light"
     msgs = [{"role": "system", "content": ai_skill() +
              f"\n\nCurrent engine selected in the UI: {eng} "
@@ -573,61 +736,26 @@ def kilo_chat(history, engine="vic", on_event=None):
         role = "assistant" if m.get("role") == "assistant" else "user"
         text = str(m.get("text") or "")[:2000].strip()
         if text: msgs.append({"role": role, "content": text})
-    headers = {"User-Agent": "vicx", "Content-Type": "application/json",
-               "Accept": "application/json"}
-    if cfg.get("kilo_api_key"):
-        headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
-    last = "AI did not answer"
     started = time.time()
     def emit(kind, title, detail="", status="done"):
         if on_event:
             try: on_event(kind, title, detail, status)
             except Exception: pass
-    for attempt in range(2):
-        payload = {"model": model, "messages": msgs,
-                   "max_tokens": 2000 if attempt == 0 else 3000,
-                   "temperature": 0.8}
-        if attempt:  # nudge reasoning models to actually emit content
-            payload["messages"] = msgs + [{"role": "user",
-                "content": "Reply now with the final answer text only."}]
-        req = urllib.request.Request(
-            kilo_base() + "/api/gateway/chat/completions",
-            data=json.dumps(payload).encode(), headers=headers)
-        emit("command", f"POST api.kilo.ai/api/gateway/chat/completions",
-             f"model={model} · {len(msgs)} messages · max_tokens={payload['max_tokens']}"
-             + (" · retry" if attempt else ""), "running")
-        try:
-            with _open(req, timeout=75) as r:
-                data = json.loads(_read_bounded(r).decode("utf8", "replace"))
-        except urllib.error.HTTPError as e:
-            last = ("AI is busy right now (rate limit) — try again in a minute"
-                    if e.code == 429 else f"AI service refused the request (HTTP {e.code})")
-            emit("command", "Kilo request failed", last, "error")
-            if e.code == 429 and attempt == 0:
-                time.sleep(2); continue
-            raise RuntimeError(last)
-        except Exception as e:
-            last = f"Could not reach the AI ({type(e).__name__}) — try again"
-            emit("command", "Kilo request failed", last, "error")
-            if attempt == 0: continue
-            raise RuntimeError(last)
-        reply = _kilo_content(data)
-        elapsed = round(time.time() - started, 1)
-        if reply:
-            usage = data.get("usage") or {}
-            toks = usage.get("total_tokens") or usage.get("completion_tokens")
-            emit("command", "AI replied",
-                 f"model={data.get('model') or model} · {elapsed}s"
-                 + (f" · {toks} tokens" if toks else ""), "done")
-            return reply[:6000], {"model": data.get("model") or model,
-                                   "key_configured": bool(cfg.get("kilo_api_key")),
-                                   "reasoning": _kilo_reasoning(data),
-                                   "usage": usage, "elapsed_sec": elapsed}
-        emit("command", "AI sent an empty reply — retrying with more room",
-             f"{elapsed}s", "error")
-        last = "AI sent an empty reply — try again"
-    raise RuntimeError(last)
-
+    # frontend gives /message 90s: keep total budget under it, per-try 45s
+    data, model = _kilo_call(msgs, max_tokens=2000, temperature=0.8,
+                             deadline_sec=80, per_attempt_timeout=45,
+                             emit=emit, purpose="chat", require_content=True)
+    reply = _kilo_content(data)
+    elapsed = round(time.time() - started, 1)
+    usage = data.get("usage") or {}
+    toks = usage.get("total_tokens") or usage.get("completion_tokens")
+    emit("command", "AI replied",
+         f"model={data.get('model') or model} · {elapsed}s"
+         + (f" · {toks} tokens" if toks else ""), "done")
+    return reply[:6000], {"model": data.get("model") or model,
+                           "key_configured": bool(cfg.get("kilo_api_key")),
+                           "reasoning": _kilo_reasoning(data),
+                           "usage": usage, "elapsed_sec": elapsed}
 
 # ---------- Hub: AI scene-set generation ----------
 _SET_THEMES = [
@@ -692,22 +820,17 @@ def generate_set(prompt, on_event=None):
             except Exception: pass
     if os.environ.get("VICX_AI", "1") == "0":
         return fallback_set(prompt), "fallback"
-    cfg = load_secrets(); model = cfg.get("kilo_model") or "kilo-auto/free"
     msgs = [{"role": "system", "content":
              "You design Roblox-style scene sets for vertical town-story videos. "
              "Reply with ONLY one JSON object, no markdown: "
              '{"name":"...","description":"...","emoji":"one emoji","colors":["#rrggbb","#rrggbb","#rrggbb"],'
              '"props":["...","...","...","..."],"layout":"...","mood":"..."}'},
             {"role": "user", "content": f"Make this set: {prompt}"}]
-    headers = {"User-Agent": "vicx", "Content-Type": "application/json", "Accept": "application/json"}
-    if cfg.get("kilo_api_key"): headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
     emit("command", "Asking AI to design your set", prompt[:80], "running")
     try:
-        req = urllib.request.Request(kilo_base() + "/api/gateway/chat/completions",
-            data=json.dumps({"model": model, "messages": msgs, "max_tokens": 700,
-                             "temperature": 0.8}).encode(), headers=headers)
-        with _open(req, timeout=60) as r:
-            data = json.loads(_read_bounded(r).decode("utf8", "replace"))
+        data, _model = _kilo_call(msgs, max_tokens=600, temperature=0.8,
+                                  deadline_sec=50, per_attempt_timeout=30,
+                                  emit=emit, purpose="set", require_content=True)
         reply = _kilo_content(data)
         m = re.search(r"\{.*\}", reply, re.S)
         parsed = json.loads(m.group(0)) if m else None
@@ -779,7 +902,6 @@ def edit_set(current, prompt, on_event=None):
             except Exception: pass
     if os.environ.get("VICX_AI", "1") == "0":
         return fallback_edit_set(current, prompt), "fallback"
-    cfg = load_secrets(); model = cfg.get("kilo_model") or "kilo-auto/free"
     base = {k: current.get(k) for k in
             ("name", "description", "emoji", "colors", "props", "layout", "mood")}
     msgs = [{"role": "system", "content":
@@ -791,15 +913,11 @@ def edit_set(current, prompt, on_event=None):
              "blocky 3D things (houses, trees, lava volcano, lamps, desks...)."},
             {"role": "user", "content":
              f"Current set: {json.dumps(base)}\nEdit it: {prompt}"}]
-    headers = {"User-Agent": "vicx", "Content-Type": "application/json", "Accept": "application/json"}
-    if cfg.get("kilo_api_key"): headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
     emit("command", "Asking AI to edit your set", prompt[:80], "running")
     try:
-        req = urllib.request.Request(kilo_base() + "/api/gateway/chat/completions",
-            data=json.dumps({"model": model, "messages": msgs, "max_tokens": 700,
-                             "temperature": 0.7}).encode(), headers=headers)
-        with _open(req, timeout=60) as r:
-            data = json.loads(_read_bounded(r).decode("utf8", "replace"))
+        data, _model = _kilo_call(msgs, max_tokens=600, temperature=0.7,
+                                  deadline_sec=50, per_attempt_timeout=30,
+                                  emit=emit, purpose="set-edit", require_content=True)
         reply = _kilo_content(data)
         m = re.search(r"\{.*\}", reply, re.S)
         parsed = json.loads(m.group(0)) if m else None
@@ -820,7 +938,7 @@ def edit_set(current, prompt, on_event=None):
 # chat context, cached briefly per chat state, with context-aware fallbacks
 # so the chips always show even if Kilo is busy/429/unreachable.
 _SUGGEST_CACHE = {}  # key -> (expires_at, suggestions, source)
-_SUGGEST_TTL = 120
+_SUGGEST_TTL = 600  # AI chips; fallback cached 60s below
 
 def _suggest_stage(history):
     msgs = [m for m in (history or []) if str(m.get("text") or "").strip()]
@@ -926,8 +1044,6 @@ def kilo_suggestions(history, engine="vic", can_render=True):
     result, source = fallback_suggestions(history), "fallback"
     if os.environ.get("VICX_AI", "1") != "0":
         try:
-            cfg = load_secrets()
-            model = cfg.get("kilo_model") or "kilo-auto/free"
             stage_hint = {
                 "empty": "The chat just started. Suggest fun starter prompts "
                          "asking for town-story video ideas or a town rule. "
@@ -961,23 +1077,16 @@ def kilo_suggestions(history, engine="vic", can_render=True):
                  (ctx or "(empty chat)") +
                  "\n\nGive the 4 suggestion chips as a JSON array only."},
             ]
-            headers = {"User-Agent": "vicx", "Content-Type": "application/json",
-                       "Accept": "application/json"}
-            if cfg.get("kilo_api_key"):
-                headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
-            payload = {"model": model, "messages": msgs,
-                       "max_tokens": 1200, "temperature": 0.9}
-            req = urllib.request.Request(
-                kilo_base() + "/api/gateway/chat/completions",
-                data=json.dumps(payload).encode(), headers=headers)
-            with _open(req, timeout=30) as r:
-                data = json.loads(_read_bounded(r).decode("utf8", "replace"))
+            data, _model = _kilo_call(msgs, max_tokens=500, temperature=0.9,
+                                      deadline_sec=25, per_attempt_timeout=15,
+                                      purpose="suggestions", require_content=True)
             cleaned = _clean_suggestions(_kilo_content(data), history, can_render=can_render)
             if len(cleaned) >= 3:
                 result, source = cleaned, "ai"
         except Exception:
             result, source = fallback_suggestions(history), "fallback"
-    _SUGGEST_CACHE[cache_key] = (now + _SUGGEST_TTL, list(result), source)
+    ttl = _SUGGEST_TTL if source == "ai" else 60
+    _SUGGEST_CACHE[cache_key] = (time.time() + ttl, list(result), source)
     return list(result), source
 
 def test_kilo():
