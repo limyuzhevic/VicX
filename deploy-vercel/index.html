@@ -549,11 +549,12 @@ function VideoCard({job}){
   const busyRef=useRef(false);
   async function load(){if(busyRef.current)return blob;busyRef.current=true;
     setState('loading');setErr('');
-    try{const b=await apiBlob(`/api/jobs/${job.id}/video`);
+    try{const b=await apiBlob(`/api/jobs/${job.id}/video?v=${encodeURIComponent(job.video_version||job.updated_at||Date.now())}`);
       setBlob(b);setUrl(URL.createObjectURL(b));setState('ready');return b;}
     catch(e){setState('error');setErr(e.message||'Video failed to load');return null;}
     finally{busyRef.current=false;}}
   useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
+  const verRef=useRef(job.video_version);useEffect(()=>{if(verRef.current!==job.video_version){verRef.current=job.video_version;setBlob(null);setUrl(null);setState('idle');}},[job.video_version]);
   async function download(){const b=blob||await load();if(!b)return;
     const u=url||URL.createObjectURL(b);const a=document.createElement('a');
     a.href=u;a.download=name;a.click();}
@@ -1001,7 +1002,7 @@ function ChatApp({me,unlock}){
           {hubTab==='videos'&&<div>
             {hubVideos.filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).length===0&&
               <p className="hubhint">No finished videos yet — make one in the chat below 🎬</p>}
-            {hubVideos.filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
+            {[...hubVideos].sort((a,b)=>b.id-a.id).filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).map(j=><VideoCard key={j.id+'-'+(j.video_version||'')} job={j}/>)}
             {hubVideos.filter(j=>j.status!=='done'&&!j.interim_ready).slice(0,8).map(j=>
               <div key={j.id} className="jobline">🎬 Job #{j.id} · {j.set_name||'no set'} · <b>{j.status}</b> — {j.stage}</div>)}
           </div>}
@@ -1017,7 +1018,7 @@ function ChatApp({me,unlock}){
           <button className="alt" onClick={()=>{const next=[...dismissed,j.id];setDismissed(next);
             try{localStorage.setItem('vicx-dismissed-jobs',JSON.stringify(next));}catch(e){}}}>Dismiss</button></span>}
         </div>)}
-        {chatJobs.filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
+        {[...chatJobs].sort((a,b)=>b.id-a.id).filter(j=>(j.status==='done'||j.interim_ready)&&j.has_video).map(j=><VideoCard key={j.id+'-'+(j.video_version||'')} job={j}/>)}
       </div>
       <div className="composer"><div className="inner">
         {suggestions.length>0&&<div className="tryrow"><span className="trylabel">Try:</span>{suggestions.map((s,i)=><button key={i} disabled={busy} onClick={()=>send(s)}>{s}</button>)}</div>}

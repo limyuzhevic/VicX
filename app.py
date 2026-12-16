@@ -1016,7 +1016,7 @@ def engines():
     ]
 
 # ---------- preview video (real playable MP4) + C++ probe ----------
-def make_preview_video(jdir, title, script, engine):
+def make_preview_video(jdir, title, script, engine, set_name='', cast_names=None):
     """Render a real 540x960 preview MP4 (hero + script captions, black VicX style)
     with PIL frames piped to ffmpeg. Honest label: preview, not the full engine render."""
     from PIL import Image, ImageDraw, ImageFont
@@ -1027,7 +1027,12 @@ def make_preview_video(jdir, title, script, engine):
         hero=Image.open(PUBLIC/"hero.png").convert("RGB")
     except Exception:
         hero=Image.new("RGB",(420,420),(14,165,233))  # fresh clone: hero.png binary not in repo (embedded in UI)
-    hero.thumbnail((420,420))
+    hero.thumbnail((300,300))
+    import hashlib as _hl
+    _seed=int(_hl.sha256((title+script).encode()).hexdigest()[:8],16)
+    _pals=[((14,165,233),(34,197,94)),((244,114,182),(168,85,247)),((251,191,36),(239,68,68)),((45,212,191),(59,130,246)),((249,115,22),(236,72,153)),((132,204,22),(20,184,166))]
+    _accent,_accent2=_pals[_seed%len(_pals)]
+    _cast=[c for c in (cast_names or []) if c][:4]
     def font(sz,bold=True):
         try: return ImageFont.truetype(f"/usr/share/fonts/truetype/dejavu/DejaVuSans{'-Bold' if bold else ''}.ttf",sz)
         except Exception: return ImageFont.load_default()
@@ -1047,9 +1052,21 @@ def make_preview_video(jdir, title, script, engine):
     frames=int(total*FPS)
     for i in range(frames):
         t=i/FPS; idx=min(len(sentences)-1,int(t/per))
-        img=Image.new("RGB",(W,H),(0,0,0)); dr=ImageDraw.Draw(img)
-        img.paste(hero,((W-hero.width)//2,60))
-        dr.text((W//2,505),"VicX beta",font=font(30),fill=(56,189,248),anchor="ma")
+        img=Image.new("RGB",(W,H),(8,10,18)); dr=ImageDraw.Draw(img)
+        for _y in range(0,H,4):
+            _f=_y/H; dr.rectangle([0,_y,W,_y+4],fill=(int(8+_accent[0]*.25*(1-_f)),int(10+_accent[1]*.25*(1-_f)),int(18+_accent[2]*.3*(1-_f))))
+        dr.ellipse([-120,-80,220,260],fill=_accent); dr.ellipse([W-200,H-320,W+120,H-40],fill=_accent2)
+        # animated blocky cast (positions/colours from THIS script)
+        for _j,_nm in enumerate(_cast or ["milo","mia","mayor"]):
+            _bx=70+_j*130; _bob=int(14*abs(__import__('math').sin(t*3+_j)))
+            _col=_pals[(_seed+_j)%len(_pals)][0]
+            dr.rectangle([_bx,300-_bob,_bx+72,392-_bob],fill=_col)
+            dr.rectangle([_bx+10,238-_bob,_bx+62,300-_bob],fill=(245,205,48))
+            dr.ellipse([_bx+24,262-_bob,_bx+34,274-_bob],fill=(0,0,0)); dr.ellipse([_bx+42,262-_bob,_bx+52,274-_bob],fill=(0,0,0))
+            dr.arc([_bx+24,268-_bob,_bx+52,292-_bob],0,180,fill=(0,0,0),width=3)
+            dr.text((_bx+36,402-_bob),str(_nm)[:10],font=font(19),fill=(255,255,255),anchor="ma")
+        img.paste(hero,((W-hero.width)//2,28))
+        dr.text((W//2,505),(set_name or "VicX")+" · CPU interim",font=font(26),fill=_accent,anchor="ma")
         lines=wrap(dr,title,font(34),480)[:2]
         for j,l in enumerate(lines): dr.text((W//2,548+j*40),l,font=font(34),fill=(255,255,255),anchor="ma")
         cap=wrap(dr,sentences[idx],font(30),470)[:5]
@@ -1280,7 +1297,13 @@ def render_cpu_preview(c, job, jdir, title, script, log, upd,
         upd(status,
             "GPU on queue — using CPU cores first: rendering playable "
             "video (all CPU cores) while the GPU render continues", log2)
-        video = make_preview_video(jdir, title, script, job["engine"])
+        _sn=''; _cn=[]
+        try:
+            _sj=json.loads(job["set_json"]) if job["set_json"] else None; _sn=(_sj or {}).get("name","")
+        except Exception: pass
+        # cast names mentioned in script
+        _cn=[n for n in ("milo","mia","mayor","holly","pip","santa","teacher","principal","doctor","mom","dad","jax","kai","lily","zoe","ben") if n in script.lower()]
+        video = make_preview_video(jdir, title, script, job["engine"], _sn, _cn)
         probe = probe_video(video)
         log2 += (f"\npreview video: {video} "
                  f"probe(C++ media_probe)={json.dumps(probe)}\n")
@@ -1333,7 +1356,7 @@ def run_job(job_id):
         except Exception: character = None
         if character:
             (jdir / "character.json").write_text(json.dumps(character, indent=2))
-            script = script + f" Featuring {character.get('description') or character.get('name')} (imported Roblox character {character.get('name')})."
+            pass  # character is staging metadata, NOT spoken script
         scene_set = None; cast = []
         try: scene_set = json.loads(job["set_json"]) if job["set_json"] else None
         except Exception: scene_set = None
@@ -1341,12 +1364,10 @@ def run_job(job_id):
         except Exception: cast = []
         if scene_set:
             (jdir / "scene_set.json").write_text(json.dumps(scene_set, indent=2))
-            script = script + (f" Set: {scene_set.get('name')} — {scene_set.get('description','')} "
-                               f"Props: {', '.join(scene_set.get('props') or [])}. "
-                               f"Layout: {scene_set.get('layout','')}")
+            pass  # set is staging metadata, NOT spoken script
         extra_cast = [x.get("username") for x in cast[1:] if isinstance(x, dict)]
         if extra_cast:
-            script = script + f" Also featuring imported characters: {', '.join(extra_cast)}."
+            pass
         customization = []
         try: customization = json.loads(job["customization_json"]) if _row_get(job, "customization_json") else []
         except Exception: customization = []
@@ -1358,8 +1379,7 @@ def run_job(job_id):
             for x in customization:
                 (cdir / f"{x.get('kind','prop')}-{features.slugify(x.get('name'))}.json").write_text(
                     json.dumps(x["spec"], indent=2))
-            script = script + (" Custom library installed for this render: " +
-                ", ".join(f"{x.get('name')} ({x.get('kind')})" for x in customization) + ".")
+            pass
             vicbots.bot_log(log_activity, job, "render",
                             "installing saved customization",
                             ", ".join(f"{x.get('name')} ({x.get('kind')})"
@@ -1763,7 +1783,12 @@ def job_public(row):
     """Job dict safe for clients: no server paths, no log, no character JSON."""
     d = dict(row)
     d["engine"] = "vic"  # legacy jobs display as Vic Engine too
-    d["has_video"] = bool(d.pop("video_path", None))
+    _vp=d.pop("video_path", None); d["has_video"]=bool(_vp)
+    d["video_version"]=""
+    if _vp:
+        try:
+            _st=Path(_vp).stat(); d["video_version"]=f"{int(_st.st_mtime)}-{_st.st_size}-{d.get('backend','')}-{d.get('status','')}"
+        except Exception: d["video_version"]=str(d.get("updated_at",""))
     d["interim_ready"] = bool(d.pop("interim_video_path", None)) and \
         d.get("status") in ("interim_ready_gpu_pending", "rendering_colab_gpu")
     d["gpu_pending"] = d.get("status") in ("queued_colab_gpu",
@@ -2340,6 +2365,8 @@ class H(BaseHTTPRequestHandler):
             length = end - start + 1
             self._sent = True
             self.send_response(code); self.send_header("Content-Type", "video/mp4"); self.extra_headers()
+            self.send_header("Cache-Control", "no-store, must-revalidate")
+            self.send_header("ETag", f'"{job["id"]}-{int(vpath.stat().st_mtime)}-{size}"')
             self.send_header("Accept-Ranges", "bytes")
             if code == 206:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")

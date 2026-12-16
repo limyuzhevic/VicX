@@ -55,12 +55,21 @@ assert os.path.exists("make_video.py"), "Vic Engine install incomplete"
 vicbot("RenderBot", "install verified",
        "VICBOT_INSTALL_DONE engine=vic blender+assets+deps ok")
 name = "vicx_job_{job_id}"
+import shutil as _sh
+_sh.rmtree(f"/content/Vic-engine/bounce/clips/{{name}}", ignore_errors=True)  # fresh, never reuse old clip
 script = {script!r}
+import hashlib as _hl
+print("VICX_SCRIPT_SHA", _hl.sha256(script.encode()).hexdigest()[:16], "title", {title!r})
 vicbot("ScriptBot", "script ready", f"{{len(script.split())}} words: {title!r}")
-run([sys.executable, "make_video.py", "new", name, "--text", script])
+run([sys.executable, "make_video.py", "new", name, "--text", script, "--set", VICX_SET_HINT, "--cast", VICX_CAST_HINT])
+_plan = json.load(open(f"/content/Vic-engine/bounce/clips/{{name}}/plan.json"))
+print("VICX_PLAN cast", list(_plan.get("cast",{{}})), "sets", sorted({{b.get("set") for b in _plan.get("beats",[])}}), "beats", len(_plan.get("beats",[])))
+assert _plan.get("cast"), "plan has no cast — staging failed"
+assert any(b.get("set") not in (None,"baseplate") for b in _plan.get("beats",[])), "plan is empty baseplate — staging failed"
+assert any(b.get("do") for b in _plan.get("beats",[])), "plan has no actions"
 vicbot("KokoroBot", "voice", "verify Kokoro + generate narration (af_heart)")
 run([sys.executable, "setup_check.py", "--kokoro"])
-run([sys.executable, "make_video.py", "voice", name, "--target", "15"])
+run([sys.executable, "make_video.py", "voice", name, "--target", "15", "--redo"])
 vicbot("RenderBot", "rendering", "Cycles GPU preview")
 run([sys.executable, "-u", "make_video.py", "preview", name, "--renderer", "cycles-gpu"])
 out = f"/content/Vic-engine/bounce/clips/{{name}}/out.mp4"
@@ -90,8 +99,11 @@ def build_notebook(job_id, engine, title, script, prompt, jdir, character=None, 
     """Write vicx-job-<id>.ipynb + .py into jdir; return notebook Path."""
     jdir = Path(jdir); jdir.mkdir(parents=True, exist_ok=True)
     engine = "vic"  # VicX always renders with Vic Engine (Blender)
+    _set_name = (scene_set or {}).get("name","") if isinstance(scene_set,dict) else ""
+    _cast_names = ",".join([str(x.get("username")) for x in (cast or []) if isinstance(x,dict) and x.get("username")])
     code = vicbots.notebook_header(engine) + _vic_code(
         job_id, title, script, prompt)
+    code = code.replace("VICX_SET_HINT", repr(_set_name)).replace("VICX_CAST_HINT", repr(_cast_names))
     if character:
         # Write the imported character into the cloned engine as a real
         # set (sets/<name>.json) so the cast can use it, and

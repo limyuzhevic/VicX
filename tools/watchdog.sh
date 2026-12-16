@@ -25,7 +25,21 @@ log(){
 backend_ok(){ curl -s -m 4 -H "$NGROK_HDR" http://127.0.0.1:8765/api/health | grep -q '"ok": true'; }
 tunnel_ok(){
   local url; url=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
-  [ -n "$url" ] && curl -s -m 8 -H "$NGROK_HDR" "$url/api/health" | grep -q '"ok": true'
+  [ -z "$url" ] && return 1
+  # retry: single curl through egress proxy false-negatives often and
+  # killing a healthy tunnel caused the flapping downtime
+  local i; for i in 1 2 3; do
+    curl -s -m 8 -H "$NGROK_HDR" "$url/api/health" | grep -q '"ok": true' && return 0
+    sleep 2
+  done
+  # ngrok session heartbeat fresh (<45s) = session alive, public check
+  # is lying (proxy); do not kill a healthy tunnel
+  local hb; hb=$(cat "$DATA/ngrok-heartbeat.txt" 2>/dev/null)
+  if [ -n "$hb" ] && [ $(( $(date +%s%3N) - hb )) -lt 45000 ]; then
+    log "tunnel public check failed but ngrok heartbeat fresh, keeping tunnel"
+    return 0
+  fi
+  return 1
 }
 live_ok(){ curl -s -m 8 -H "$NGROK_HDR" "${VICX_LIVE_URL:-https://vicx-pi.vercel.app}/api/health" | grep -q '"ok": true'; }
 tunnel_running(){ pgrep -f "run_tunnel.sh|run_ngrok.sh|tunnelmole|vicx-ngrok.js" >/dev/null 2>&1; }
@@ -37,7 +51,13 @@ except Exception: sys.exit(1)" 2>/dev/null \
   && [ -d "$HOME/workspace/tools/ngrok-sdk/node_modules/@ngrok" ]
 }
 start_tunnel(){
-  if ngrok_ready; then
+  if [ "$NGROK_RESTARTS" -ge 3 ] && [ "$FALLBACK_USED" -eq 0 ]; then
+    FALLBACK_USED=1
+    log "ngrok restarted 3x, falling back to tunnelmole (vercel.json updated locally, redeploy needed)"
+    echo "ngrok unstable, tunnelmole fallback started $(date -Is). Push deploy-vercel/vercel.json to redeploy." > "$DATA/NEEDS_REDEPLOY.txt"
+    (cd "$APP" && nohup tools/run_tunnel.sh >> "$DATA/tunnel.log" 2>&1 9>&- &)
+  elif ngrok_ready; then
+    NGROK_RESTARTS=$((NGROK_RESTARTS+1))
     log "starting ngrok stable tunnel"
     (cd "$APP" && nohup tools/run_ngrok.sh >> "$DATA/tunnel.log" 2>&1 9>&- &)
   else
@@ -45,6 +65,7 @@ start_tunnel(){
   fi
 }
 LAST_URL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
+NGROK_RESTARTS=0; FALLBACK_USED=0
 BACKEND_FAILS=0; TUNNEL_FAILS=0; LAST_TUNNEL_START=0
 # mini-bot: local error-seeing/fixing watchdog (tools/minibot.py).
 # It also restarts this watchdog if it dies — mutual supervision.
@@ -65,9 +86,24 @@ ensure_vicguard(){
   fi
 }
 ensure_vicguard
+# VicMod Discord bot: keep it alive from this long-lived watchdog tree.
+# (Cron/agent-started copies died when their session ended; minibot also
+# checks this, but its old "bot.py" pgrep matched minibot.py itself.)
+# Pattern must not match minibot.py — anchor to the bot's exact argv.
+DISCORD_DIR="$HOME/workspace/vicx-discord-bot"
+ensure_discord(){
+  [ -d "$DISCORD_DIR" ] || return 0
+  if ! pgrep -f "python.* -u bot\.py$" >/dev/null 2>&1 \
+     && ! pgrep -f "bash run_bot\.sh$" >/dev/null 2>&1; then
+    log "starting VicMod discord bot"
+    (cd "$DISCORD_DIR" && nohup bash run_bot.sh >> bot.log 2>&1 9>&- < /dev/null &)
+  fi
+}
+ensure_discord
 while true; do
   ensure_minibot
   ensure_vicguard
+  ensure_discord
   if backend_ok; then BACKEND_FAILS=0; else
     BACKEND_FAILS=$((BACKEND_FAILS+1))
     log "backend check failed ($BACKEND_FAILS/2)"
@@ -82,8 +118,8 @@ while true; do
   if backend_ok && tunnel_ok; then TUNNEL_FAILS=0; fi
   if backend_ok && ! tunnel_ok; then
     TUNNEL_FAILS=$((TUNNEL_FAILS+1))
-    if [ "$TUNNEL_FAILS" -lt 2 ]; then
-      log "tunnel check failed ($TUNNEL_FAILS/2), waiting"
+    if [ "$TUNNEL_FAILS" -lt 3 ]; then
+      log "tunnel check failed ($TUNNEL_FAILS/3), waiting"
       sleep 20; continue
     fi
     # give a fresh tunnel a grace period before killing it
@@ -92,7 +128,7 @@ while true; do
       pkill -f run_tunnel.sh 2>/dev/null; pkill -f run_ngrok.sh 2>/dev/null
       pkill -f tunnelmole 2>/dev/null; pkill -f vicx-ngrok.js 2>/dev/null; sleep 2
       start_tunnel; sleep 12
-      tunnel_ok && log "tunnel recovered: $(cat $DATA/tunnel-url.txt)" || log "tunnel still down"
+      if tunnel_ok; then log "tunnel recovered: $(cat $DATA/tunnel-url.txt)"; NGROK_RESTARTS=0; TUNNEL_FAILS=0; else log "tunnel still down"; fi
     elif [ ! -f "$DATA/tunnel-url.txt" ]; then
       # never spawn a duplicate tunnel: one may already be starting
       if tunnel_running; then

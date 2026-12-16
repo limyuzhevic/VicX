@@ -16,7 +16,12 @@ while true; do
     url=$(echo "$line" | grep -oE 'https://[a-z0-9-]+\.tunnelmole\.net' | head -1)
     if [ -n "$url" ]; then
       echo "$url" > "$APP/data/tunnel-url.txt"
-      sed -i -E "s#https://[a-z0-9-]+\.tunnelmole\.net#$url#g" "$APP/deploy-vercel/vercel.json"
+      python3 -c "
+import json,sys
+p='$APP/deploy-vercel/vercel.json'; vj=json.load(open(p))
+for r in vj.get('rewrites',[]):
+    if r.get('source','').startswith('/api'): r['destination']='$url'+'/api/:path*'
+json.dump(vj,open(p,'w'),indent=2)"
       echo "tunnel URL saved + vercel.json updated: $url (redeploy frontend)"
     fi
   done

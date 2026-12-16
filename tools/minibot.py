@@ -58,12 +58,13 @@ BACKEND_URL = os.environ.get("VICX_BACKEND_URL", "http://127.0.0.1:8765")
 LIVE_URL = os.environ.get("VICX_LIVE_URL", "https://vicx-pi.vercel.app")
 DISCORD_DIR = Path(os.environ.get(
     "MINIBOT_DISCORD_DIR", Path.home() / "workspace/vicx-discord-bot"))
-INTERVAL = int(os.environ.get("MINIBOT_INTERVAL", "30"))
+INTERVAL = int(os.environ.get("MINIBOT_INTERVAL", "15"))
 FIXES = os.environ.get("MINIBOT_DISABLE_FIXES") != "1"
 NGROK_HDR = {"ngrok-skip-browser-warning": "true"}
 
 # thresholds (seconds)
 FAIL_LIMIT = 3                 # consecutive fails before restart fix
+TUNNEL_FAIL_LIMIT = 2          # tunnel: faster detection (15s interval)
 RESTART_COOLDOWN = 180         # min gap between same-component restarts
 GPU_WAIT = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
 RENDER_WAIT = int(os.environ.get("VICX_COLAB_RENDER_WAIT", "2700"))
@@ -139,13 +140,13 @@ class MiniBot:
             log(f"✅ {name} recovered: {detail}")
         return ok
 
-    def act(self, name, detail, fn):
+    def act(self, name, detail, fn, cooldown=None):
         """Run a fix if enabled and outside its cooldown. Returns bool."""
         now = time.time()
         if not FIXES:
             log(f"(fixes disabled) would fix {name}: {detail}")
             return False
-        if now - self.last_fix.get(name, 0) < RESTART_COOLDOWN:
+        if now - self.last_fix.get(name, 0) < (cooldown or RESTART_COOLDOWN):
             return False
         self.last_fix[name] = now
         try:
@@ -180,9 +181,16 @@ class MiniBot:
         except Exception:
             pass
         ok = bool(url) and http_ok(f"{url}/api/health")
+        if not ok:
+            try:
+                hb = int((DATA / "ngrok-heartbeat.txt").read_text().strip())
+                if time.time() * 1000 - hb < 45000:
+                    ok = True  # session alive; public check false-negative
+            except Exception:
+                pass
         self.record("tunnel", ok, url or "no tunnel-url.txt")
         backend_ok = self.checks.get("backend", {}).get("ok")
-        if backend_ok and not ok and self.fails["tunnel"] >= FAIL_LIMIT:
+        if backend_ok and not ok and self.fails["tunnel"] >= TUNNEL_FAIL_LIMIT:
             def restart():
                 for pat in ("run_tunnel.sh", "run_ngrok.sh",
                             "tunnelmole", "vicx-ngrok.js"):
@@ -192,7 +200,7 @@ class MiniBot:
                 # check_watchdog() below restarts it first next cycle
             if self.act("restart_tunnel",
                         f"tunnel down {self.fails['tunnel']} checks "
-                        "(watchdog relaunches)", restart):
+                        "(watchdog relaunches)", restart, cooldown=60):
                 self.fails["tunnel"] = 0
 
     def check_live(self):
@@ -237,14 +245,24 @@ class MiniBot:
         if not DISCORD_DIR.exists():
             self.record("discord", True, "no discord bot folder (skipped)")
             return
-        ok = proc_alive("bot.py")
+        # NOTE: pattern must NOT be plain "bot.py" — that matches this
+        # very process ("tools/minibot.py"), so the check always passed
+        # and a dead VicMod bot was never restarted (found 2026-12-16).
+        # Match the bot's exact argv: .venv/bin/python -u bot.py, or its
+        # run_bot.sh watchdog shell.
+        ok = (proc_alive(r"python.* -u bot\.py$")
+              or proc_alive(r"bash run_bot\.sh$"))
         self.record("discord", ok, "VicMod bot process")
         if not ok and self.fails["discord"] >= 2:
             def start():
+                # Spawn detached from minibot (own session, no stdin) so
+                # the bot survives agent/cron sessions ending; minibot
+                # itself lives in the long-lived watchdog tree.
                 out = (DISCORD_DIR / "bot.log").open("ab")
                 subprocess.Popen(["bash", "run_bot.sh"], cwd=str(DISCORD_DIR),
                                  stdout=out, stderr=out,
-                                 start_new_session=True)
+                                 stdin=subprocess.DEVNULL,
+                                 start_new_session=True, close_fds=True)
             if self.act("restart_discord", "VicMod bot process down", start):
                 self.fails["discord"] = 0
 
