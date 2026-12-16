@@ -76,9 +76,20 @@ def check_auth_layout(rel):
     print(rel, "ngrok skip-header ok (api + blob media, no direct /api src/href)")
 
 
+def check_one_chat(rel):
+    html = (APP / rel).read_text()
+    assert html.count('className="sendrow"') == 1, f"{rel} must have exactly ONE chat input"
+    assert 'data-vicx-single-chat="1"' in html, f"{rel} missing single chatpane"
+    assert html.index('className="hubcards"') < html.index('data-vicx-single-chat'), \
+        f"{rel} hub cards must be above the one chat"
+    assert html.index('data-vicx-single-chat') < html.index('className="sendrow"')
+    print(rel, "one-chat ok (hub cards top, single working chat below)")
+
+
 def main():
     for rel in ("public/index.html", "deploy-vercel/index.html"):
         check_auth_layout(rel)
+        check_one_chat(rel)
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
             f.write(NODE); script = f.name
         r = subprocess.run(

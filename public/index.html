@@ -2,7 +2,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-16-hub-3d-1">
+<meta name="vicx-version" content="2026-12-16-hub-one-chat-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>VicX beta — Chat. Pick a rule. Get a town story.</title>
 <link rel="icon" id="favicon">
@@ -298,7 +298,7 @@ body.light .swatches button.on{border-color:#111}
 }
 
 /* ===== Hub: sets / characters / videos + chat below ===== */
-.hub{flex:none;display:flex;flex-direction:column;max-height:52%;min-height:0;border-bottom:1px solid rgba(255,255,255,.09);
+.hub{flex:0 1 auto;display:flex;flex-direction:column;max-height:44%;min-height:0;border-bottom:1px solid rgba(255,255,255,.09);
  background:linear-gradient(180deg,rgba(255,255,255,.05),transparent)}
 .hubcards{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;padding:12px 16px 4px;width:min(820px,100%);margin:0 auto}
 .hubcard{text-align:left;border-radius:20px;padding:13px 15px;color:inherit;
@@ -336,11 +336,19 @@ body.light .hubcard,body.light .setcard,body.light .charcard{
  background:linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,.52));border-color:rgba(0,0,0,.10);color:#111}
 body.light .selbadge{color:#15803d}
 body.light .selchip{background:rgba(34,197,94,.16);color:#14532d}
-@media(max-width:760px){.hub{max-height:56%}.hubcards{gap:7px;padding:10px 10px 2px}
+@media(max-width:760px){.hub{max-height:42%}.hubcards{gap:7px;padding:10px 10px 2px}
  .hubcard{padding:10px 11px;border-radius:16px}.hubcard .hic{font-size:19px}.hubcard b{font-size:13.5px}
  .hubcard small{display:none}.hubbody{padding:8px 10px 12px}
  .hubgrid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px}}
 @media(prefers-reduced-transparency:reduce){.hubcard,.setcard,.charcard{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
+
+/* ===== Hub one-chat fix: cards top, ONE working chat below ===== */
+.chatpane{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.chatpane .msgs{flex:1 1 auto;min-height:0}
+.chatpane .composer{flex:none;position:relative;z-index:6}
+.main>.hub{flex:0 1 auto;min-height:0}
+.hubbody{min-height:0}
+@media(max-width:760px){.hubcards{padding-top:8px}.hubcard{padding:8px 10px}.hubbody{padding-bottom:8px}}
 /* ===== 3D set viewer (WebGPU/WebGL + WASM) ===== */
 .viewerwrap{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;
  background:rgba(0,0,0,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:10px}
@@ -716,12 +724,7 @@ function SetViewer({set,selected,onClose,onEdited,onDeleted,onSelect}){
       <div className="tryrow" style={{margin:'2px 0 8px'}}><span className="trylabel">Try:</span>
         {['edit it: make it night','edit it: add lava','edit it: make it snow','delete it'].map((s,i)=>
           <button key={i} disabled={busy} onClick={()=>doEdit(s)}>{s}</button>)}</div>
-      <div className="sendrow">
-        <textarea rows="1" placeholder="Tell the AI: edit it: make it night / add a rocket… or delete it"
-          value={prompt} onChange={e=>setPrompt(e.target.value)}
-          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();doEdit();}}}/>
-        <button className="sendbtn" disabled={busy||!prompt.trim()} onClick={()=>doEdit()}>{busy?'…':'Send'}</button>
-      </div>
+      <p className="viewerdesc" style={{opacity:.75}}>Want a custom edit? Close this and tell the AI in the one chat below the Hub: <b>“edit it: add a rocket”</b> — this set stays selected.</p>
     </div>
   </div>;
 }
@@ -975,6 +978,7 @@ function ChatApp({me,unlock}){
           </div>}
         </div>
       </div>}
+      <div className="chatpane" data-vicx-single-chat="1">
       <div className="msgs" ref={msgsRef} onScroll={e=>{const el=e.currentTarget;
         nearBottomRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<140;}}>
         {msgs.map((m,i)=><div key={i} className={'bubble '+(m.role==='user'?'me':'bot')}>{m.text}</div>)}
@@ -1008,6 +1012,7 @@ function ChatApp({me,unlock}){
           <span className="sp"></span>
         </div>
       </div></div>
+      </div>
     </div>
   {viewerSet&&<SetViewer set={viewerSet} selected={setKey===viewerSet.key}
       onClose={()=>setViewerSet(null)}
