@@ -2041,15 +2041,18 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok(ip, "login", 20): return self.send_json({"error": "too many login tries"}, 429)
             ident, pw = sfield(d, "identifier"), sfield(d, "password")
             if ident is None or pw is None or len(pw) > 200:
-                return self.send_json({"error": "wrong username/Gmail or password"}, 401)
+                return self.send_json({"error": "❌ Password incorrect leh, try again"}, 401)
             ident = ident.strip()
             if login_locked(ident):
                 return self.send_json({"error": "too many failed logins for this account — wait 15 minutes"}, 429)
             cleanup_expired_unverified(c)
             usr = c.execute("SELECT * FROM users WHERE username=? OR email=?", (ident, ident.lower())).fetchone()
-            if not usr or not pw_ok(pw, usr["pw_hash"]):
+            if not usr:
                 login_failed(ident)
-                return self.send_json({"error": "wrong username/Gmail or password"}, 401)
+                return self.send_json({"error": "❌ Account not found leh — check your username/Gmail or sign up"}, 401)
+            if not pw_ok(pw, usr["pw_hash"]):
+                login_failed(ident)
+                return self.send_json({"error": "❌ Password incorrect leh, try again"}, 401)
             login_succeeded(ident)
             blocked = user_blocked(usr)
             if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
