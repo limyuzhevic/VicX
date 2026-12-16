@@ -121,7 +121,7 @@ try:
     story = json.loads(Path(tmp, "jobs", str(job), "story.json").read_text())
     assert story["scene_set"]["name"] == d["job"]["set_name"], story
     assert story["cast"] == ["CoolBuilder"]
-    assert "Set:" in story["script"]
+    assert "Set:" not in story["script"]  # metadata must not be spoken
     print("job set+cast OK:", d["job"]["set_name"], d["job"]["cast_names"])
     # hub videos tab data
     s, d = call(vic, "/api/hub")

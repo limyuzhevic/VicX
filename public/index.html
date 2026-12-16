@@ -2,7 +2,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-16-hub-one-chat-1">
+<meta name="vicx-version" content="2026-12-16-modern-hub-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>VicX beta — Chat. Pick a rule. Get a town story.</title>
 <link rel="icon" id="favicon">
@@ -387,6 +387,69 @@ body.light .setcard .open3d{color:#0369a1}
  .enginebadge{font-size:10px;padding:4px 7px}}
 @media(prefers-reduced-transparency:reduce){.viewercard{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
 
+
+/* ===== Modern UI refresh + Hub fix (2026-12-16) ===== */
+:root{--r:20px;--accent:#38bdf8;--green:#22c55e}
+body{letter-spacing:-.01em}
+button{transition:transform .16s cubic-bezier(.32,.72,.24,1),background .16s,box-shadow .16s,opacity .16s}
+button:active{transform:scale(.97)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.top{padding:10px 14px;gap:8px}
+.top img{width:38px;height:38px;border-radius:13px;border:1px solid rgba(255,255,255,.2);box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.top b{font-size:19px;letter-spacing:-.5px}
+.iconbtn,.top .adminbtn{border-radius:999px;padding:9px 15px;font-weight:750}
+.msgs{padding:24px 18px}
+.bubble{border-radius:22px;padding:12px 16px;font-size:15.5px;line-height:1.6}
+.bubble.me{border-bottom-right-radius:7px}.bubble.bot{border-bottom-left-radius:7px}
+.composer{padding:10px 16px calc(14px + env(safe-area-inset-bottom))}
+.sendrow{border-radius:28px;padding:7px 7px 7px 18px}
+.sendbtn{border-radius:999px;padding:12px 24px;font-weight:800}
+.tryrow button{border-radius:999px;padding:7px 13px}
+.card{border-radius:32px;padding:26px}
+.appcard{border-radius:24px;padding:18px}
+.admin{padding:30px 22px 60px}
+input,textarea{border-radius:16px}
+.tabs{border-radius:999px;padding:5px}.tabs button{border-radius:999px}
+.googlebox,.discordbtn{border-radius:22px}
+.side{padding:16px 12px calc(12px + env(safe-area-inset-bottom))}
+.chat{border-radius:16px;padding:11px 12px}
+.newchat{border-radius:18px;padding:12px 14px}
+.videocard{border-radius:26px;padding:16px}
+.jobline,.activity{border-radius:20px}
+.panelcard{border-radius:30px}
+/* Hub: full-height panel, compact tab pills, grid always visible */
+.main>.hub{flex:1 1 auto;max-height:none;min-height:0}
+.main:has(>.hub) .chatpane{flex:0 1 auto}
+.main:has(>.hub) .chatpane{flex:none}.main:has(>.hub) .chatpane .msgs{flex:none;max-height:76px;padding:8px 16px}
+.hubcards{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:12px 14px 8px;width:min(880px,100%)}
+.hubcards::-webkit-scrollbar{display:none}
+.hubcard{flex:1 0 auto;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:999px;white-space:nowrap}
+.hubcard .hic{font-size:18px;display:inline}
+.hubcard b{display:inline;font-size:14px;margin:0}
+.hubcard small{display:none}
+.hubcard .count{font-size:11px;font-weight:800;opacity:.75;background:rgba(127,127,127,.22);padding:2px 8px;border-radius:999px}
+.hubcard.on{outline:none;border-color:rgba(34,197,94,.65);background:linear-gradient(135deg,rgba(34,197,94,.28),rgba(56,189,248,.14))}
+.hubbody{flex:1 1 auto;min-height:0;width:min(880px,100%);padding:8px 14px 16px}
+.hubgrid{grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:11px}
+.setcard,.charcard{border-radius:24px;padding:15px;cursor:pointer;transition:transform .16s,border-color .16s}
+.setcard:hover,.charcard:hover{transform:translateY(-2px)}
+.setcard .semoji{display:grid;place-items:center;width:56px;height:56px;font-size:30px;border-radius:18px;
+ background:linear-gradient(135deg,rgba(255,255,255,.18),rgba(255,255,255,.05));border:1px solid rgba(255,255,255,.16);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+.setcard b,.charcard b{font-size:15px;margin:9px 0 3px}
+.hubsearch{border-radius:999px;padding:12px 18px}
+.hubhint{font-size:13.5px}
+.hubempty{text-align:center;padding:34px 18px;border-radius:24px;border:1px dashed rgba(127,127,127,.4);opacity:.9}
+.hubempty .big{font-size:38px;display:block;margin-bottom:8px}
+@media(max-width:760px){
+ .hubcards{padding:10px 10px 6px}.hubcard{padding:9px 12px}.hubcard b{font-size:13.5px}
+ .hubbody{padding:6px 10px 12px;min-height:0}
+ .hubgrid{grid-template-columns:repeat(2,1fr);gap:9px}
+ .setcard,.charcard{padding:13px;border-radius:20px}
+ .main:has(>.hub) .chatpane .msgs{max-height:56px}
+ .top{padding:8px 10px}.composer{padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
+ .msgs{padding:16px 12px}
+}
 </style></head><body>
 <script>try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');
 var _acc=localStorage.getItem('vicx-accent');if(_acc)document.body.dataset.accent=_acc;}catch(e){}</script>
@@ -760,7 +823,7 @@ function ChatApp({me,unlock}){
   const [chars,setChars]=useState([]),[charId,setCharId]=useState(null),[importLink,setImportLink]=useState(''),[showImport,setShowImport]=useState(false),[importMsg,setImportMsg]=useState('');
   const [view,setView]=useState('chat'),[hubTab,setHubTab]=useState('sets'),[hubSets,setHubSets]=useState([]),[hubCreatures,setHubCreatures]=useState([]),[hubProps,setHubProps]=useState([]),[hubCustomChars,setHubCustomChars]=useState([]),
         [hubVideos,setHubVideos]=useState([]),[setKey,setSetKey]=useState(null),[castIds,setCastIds]=useState([]),
-        [hubSearch,setHubSearch]=useState(''),[hubMsg,setHubMsg]=useState(''),[viewerSet,setViewerSet]=useState(null);
+        [hubSearch,setHubSearch]=useState(''),[hubMsg,setHubMsg]=useState(''),[viewerSet,setViewerSet]=useState(null),[hubLoading,setHubLoading]=useState(false),[hubErr,setHubErr]=useState('');
   const msgsRef=useRef(null);
   const [dismissed,setDismissed]=useState(()=>{try{return JSON.parse(localStorage.getItem('vicx-dismissed-jobs')||'[]');}catch(e){return[];}});
   const [importBusy,setImportBusy]=useState(false);
@@ -804,13 +867,13 @@ function ChatApp({me,unlock}){
     document.body.dataset.accent=d.profile.accent||'sky';
     try{localStorage.setItem('vicx-theme',d.profile.theme);localStorage.setItem('vicx-accent',d.profile.accent||'sky');}catch(e){}}
   async function loadChars(){try{const d=await api('/api/characters');setChars(d.characters);}catch(e){}}
-  async function loadHub(){try{const d=await api('/api/hub');setHubSets(d.sets||[]);
+  async function loadHub(){setHubLoading(true);try{const d=await api('/api/hub');setHubErr('');setHubSets(d.sets||[]);
     setChars(d.characters||[]);setHubVideos(d.videos||[]);
     setHubCreatures(d.creatures||[]);setHubProps(d.props||[]);setHubCustomChars(d.custom_characters||[]);
     if(d.selection){setSetKey(d.selection.set_key||null);
       setCastIds(d.selection.character_ids||[]);
       setCharId((d.selection.character_ids||[])[0]||null);}
-    if(d.video_quota)setQuota(d.video_quota);}catch(e){setHubMsg(e.message);}}
+    if(d.video_quota)setQuota(d.video_quota);}catch(e){setHubErr(e.message||'Could not load Hub');}finally{setHubLoading(false);}}
   async function saveSelection(nextSet,nextCast){setSetKey(nextSet);setCastIds(nextCast);
     setCharId(nextCast[0]||null);
     try{await post('/api/hub/select',{set_key:nextSet,character_ids:nextCast});}catch(e){alert(e.message);loadHub();}}
@@ -935,18 +998,20 @@ function ChatApp({me,unlock}){
       {view==='hub'&&<div className="hub">
         <div className="hubcards">
           <button className={'hubcard'+(hubTab==='sets'?' on':'')} onClick={()=>setHubTab('sets')}>
-            <span className="hic">🎬</span><b>Sets</b><small>Scenes for your videos. Ask AI below to make new ones.</small></button>
+            <span className="hic">🎬</span><b>Sets</b><span className="count">{hubSets.length}</span><small>Scenes for your videos. Ask AI below to make new ones.</small></button>
           <button className={'hubcard'+(hubTab==='characters'?' on':'')} onClick={()=>setHubTab('characters')}>
-            <span className="hic">🧍</span><b>Characters</b><small>Imported Roblox avatars. Tap to add to cast.</small></button>
+            <span className="hic">🧍</span><b>Characters</b><span className="count">{chars.length+hubCustomChars.length}</span><small>Imported Roblox avatars. Tap to add to cast.</small></button>
           <button className={'hubcard'+(hubTab==='creatures'?' on':'')} onClick={()=>setHubTab('creatures')}>
-            <span className="hic">🐉</span><b>Creatures</b><small>AI-created + saved for reuse in videos.</small></button>
+            <span className="hic">🐉</span><b>Creatures</b><span className="count">{hubCreatures.length}</span><small>AI-created + saved for reuse in videos.</small></button>
           <button className={'hubcard'+(hubTab==='props'?' on':'')} onClick={()=>setHubTab('props')}>
-            <span className="hic">🧰</span><b>Props</b><small>AI-created stuff, saved for reuse.</small></button>
+            <span className="hic">🧰</span><b>Props</b><span className="count">{hubProps.length}</span><small>AI-created stuff, saved for reuse.</small></button>
           <button className={'hubcard'+(hubTab==='videos'?' on':'')} onClick={()=>{setHubTab('videos');loadHub();}}>
-            <span className="hic">📦</span><b>My Videos</b><small>Finished videos, ready to download.</small></button>
+            <span className="hic">📦</span><b>My Videos</b><span className="count">{hubVideos.length}</span><small>Finished videos, ready to download.</small></button>
         </div>
         <div className="hubbody">
           {hubMsg&&<div className="msg">{hubMsg}</div>}
+          {hubErr&&<div className="msg">⚠️ {hubErr} <button className="alt" onClick={loadHub}>Retry</button></div>}
+          {hubLoading&&hubSets.length===0&&<div className="hubempty"><span className="big">🎬</span>Loading your Hub…</div>}
           {hubTab==='sets'&&<div>
             <input className="hubsearch" placeholder="🔎 Search sets…" value={hubSearch}
               onChange={e=>setHubSearch(e.target.value)}/>
@@ -967,7 +1032,8 @@ function ChatApp({me,unlock}){
                 {x.custom&&<span className="props">{x.source==='ai'?'✨ AI-made · yours':'Yours'}</span>}
               </div>)}
             </div>
-            {hubSets.length===0&&<p className="hubhint">Loading sets…</p>}
+            {!hubLoading&&hubSets.length===0&&!hubErr&&<div className="hubempty"><span className="big">🎬</span>No sets yet — ask the AI below to make one ✨</div>}
+            {hubSets.length>0&&hubSearch&&hubSets.filter(x=>(x.name+' '+x.description).toLowerCase().includes(hubSearch.toLowerCase())).length===0&&<div className="hubempty"><span className="big">🔎</span>No sets match “{hubSearch}”</div>}
             <button className="alt" style={{marginTop:10}} onClick={async()=>{
               const d=await post('/api/sets/unhide',{});setHubMsg(d.message);loadHub();}}>
               ↩ Restore hidden built-in sets</button>
