@@ -27,8 +27,6 @@ h1{font-size:48px;letter-spacing:-1px;margin:16px 0 2px;text-align:center}h1 spa
 .main{display:flex;flex-direction:column;min-width:0;background:#000}
 .top{padding:10px 16px;border-bottom:1px solid #161616;display:flex;gap:10px;align-items:center;background:#000}
 .top img{width:34px;height:34px;border-radius:10px;object-fit:cover}.top .sp{flex:1}.iconbtn{background:#111;color:#d4d4d4;border:1px solid #222;padding:8px 13px;font-size:13px}.iconbtn:hover{background:#1a1a1a}.quota{color:#737373;font-size:12px;white-space:nowrap}
-.engines{display:flex;gap:10px;flex-wrap:wrap;padding:13px 18px}
-.engine{flex:1;min-width:230px;text-align:left;background:#0a0a0a;color:#f5f5f5;border:1.5px solid #262626;border-radius:18px;padding:14px}
 .engine.on{border-color:#22c55e;box-shadow:0 0 0 1px #22c55e55}.engine small{display:block;font-weight:400;color:#8a8a8a;margin-top:5px;line-height:1.45}
 .msgs{flex:1;overflow:auto;padding:22px 18px;width:min(820px,100%);margin:0 auto}
 .bubble{max-width:88%;width:fit-content;padding:11px 15px;border-radius:20px;margin:7px 0;white-space:pre-wrap;line-height:1.55;font-size:15px}
@@ -38,13 +36,13 @@ h1{font-size:48px;letter-spacing:-1px;margin:16px 0 2px;text-align:center}h1 spa
 .videocard .row{justify-content:center;margin-top:11px}
 .charrow{display:flex;gap:8px;flex-wrap:wrap;padding:0 18px 10px}.char{display:flex;gap:8px;align-items:center;background:#0a0a0a;border:1.5px solid #262626;color:#fff;border-radius:999px;padding:5px 12px 5px 5px}.char.on{border-color:#22c55e}.char img{width:32px;height:32px;border-radius:50%}
 .jobline{max-width:780px;margin:8px auto;font-size:13px;color:#a3a3a3;background:#0a0a0a;border:1px solid #222;border-radius:14px;padding:9px 12px}
-.composer{padding:8px 16px calc(12px + env(safe-area-inset-bottom));background:#000}.composer .inner{width:min(820px,100%);margin:0 auto}.tryrow{display:flex;gap:6px;align-items:center;margin:0 2px 8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.tryrow::-webkit-scrollbar{display:none}.tryrow .trylabel{color:#737373;font-size:12px;font-weight:600;flex:none}.tryrow button{flex:none;background:#0d0d0d;color:#d4d4d4;border:1px solid #262626;padding:6px 12px;font-size:12.5px;font-weight:600;min-height:30px;white-space:nowrap}.tryrow button:hover{background:#1a1a1a}.tryrow button:disabled{opacity:.45;transform:none}.sendrow{display:flex;gap:8px;align-items:flex-end;background:#0d0d0d;border:1px solid #222;border-radius:24px;padding:6px 6px 6px 16px}.sendrow textarea{flex:1;resize:none;margin:0;border:0;background:transparent;padding:9px 0;max-height:120px}.sendrow textarea:focus{outline:none}.sendbtn{background:#fff;color:#000;padding:11px 22px;border-radius:999px}.sendbtn:disabled{opacity:.45;transform:none}.under{display:flex;gap:8px;align-items:center;margin-top:6px;padding:0 4px;flex-wrap:wrap}.under .sp{flex:1}.engineswitch{display:inline-flex;background:#0d0d0d;border:1px solid #1d1d1d;border-radius:999px;padding:2px;flex:none}.engineswitch button{background:transparent;color:#8a8a8a;padding:3px 10px;font-size:11px;line-height:1.25;min-height:24px;font-weight:600;white-space:nowrap}.engineswitch button.on{background:#262626;color:#fff}
+.composer{padding:8px 16px calc(12px + env(safe-area-inset-bottom));background:#000}.composer .inner{width:min(820px,100%);margin:0 auto}.tryrow{display:flex;gap:6px;align-items:center;margin:0 2px 8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.tryrow::-webkit-scrollbar{display:none}.tryrow .trylabel{color:#737373;font-size:12px;font-weight:600;flex:none}.tryrow button{flex:none;background:#0d0d0d;color:#d4d4d4;border:1px solid #262626;padding:6px 12px;font-size:12.5px;font-weight:600;min-height:30px;white-space:nowrap}.tryrow button:hover{background:#1a1a1a}.tryrow button:disabled{opacity:.45;transform:none}.sendrow{display:flex;gap:8px;align-items:flex-end;background:#0d0d0d;border:1px solid #222;border-radius:24px;padding:6px 6px 6px 16px}.sendrow textarea{flex:1;resize:none;margin:0;border:0;background:transparent;padding:9px 0;max-height:120px}.sendrow textarea:focus{outline:none}.sendbtn{background:#fff;color:#000;padding:11px 22px;border-radius:999px}.sendbtn:disabled{opacity:.45;transform:none}.under{display:flex;gap:8px;align-items:center;margin-top:6px;padding:0 4px;flex-wrap:wrap}.under .sp{flex:1}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:9px}.chips button{background:#111;color:#bae6fd;border:1px solid #1e3a5f;padding:8px 13px}
 .row{display:flex;gap:8px}.row textarea{flex:1;resize:none;margin:0}
 #menuBtn{display:none}
 .admin{max-width:920px;margin:0 auto;padding:26px}.appcard{background:#0a0a0a;border:1px solid #262626;border-radius:18px;padding:15px;margin:12px 0}
 .appcard img{max-width:330px;border-radius:14px;display:block;margin:11px 0}
-@media(max-width:760px){.composer{padding:7px 10px calc(10px + env(safe-area-inset-bottom))}.tryrow{margin-bottom:7px}.tryrow button{padding:5px 11px;font-size:12px;min-height:29px}.engineswitch button{padding:3px 8px;font-size:11px;min-height:24px}.under{margin-top:5px}.app{grid-template-columns:1fr}.side{position:fixed;inset:0 auto 0 0;width:84vw;z-index:5;transform:translateX(-106%);transition:.2s}.side.open{transform:none;box-shadow:0 0 70px #000}#menuBtn{display:block}h1{font-size:38px}.videocard{max-width:100%}}
+@media(max-width:760px){.composer{padding:7px 10px calc(10px + env(safe-area-inset-bottom))}.tryrow{margin-bottom:7px}.tryrow button{padding:5px 11px;font-size:12px;min-height:29px}.under{margin-top:5px}.app{grid-template-columns:1fr}.side{position:fixed;inset:0 auto 0 0;width:84vw;z-index:5;transform:translateX(-106%);transition:.2s}.side.open{transform:none;box-shadow:0 0 70px #000}#menuBtn{display:block}h1{font-size:38px}.videocard{max-width:100%}}
 
 /* ===== Liquid Glass (iOS-style) over modern black ===== */
 :root{--glass:rgba(255,255,255,.07);--glass2:rgba(255,255,255,.11);--edge:rgba(255,255,255,.16);--spec:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.05),0 18px 50px rgba(0,0,0,.45)}
@@ -54,10 +52,10 @@ body{background:radial-gradient(900px 560px at 15% -10%,rgba(14,165,233,.20),tra
 .top{background:rgba(8,8,10,.52);border-bottom:1px solid rgba(255,255,255,.09);backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%)}
 .composer{background:linear-gradient(180deg,transparent,rgba(0,0,0,.35) 30%)}
 .sendrow{background:linear-gradient(135deg,rgba(255,255,255,.13),rgba(255,255,255,.05));border:1px solid var(--edge);box-shadow:var(--spec);backdrop-filter:blur(22px) saturate(170%);-webkit-backdrop-filter:blur(22px) saturate(170%)}
-.tryrow button,.engineswitch,.iconbtn,button.alt,.tabs,.chat.on,.char{background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.05));border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 8px 24px rgba(0,0,0,.30);backdrop-filter:blur(16px) saturate(165%);-webkit-backdrop-filter:blur(16px) saturate(165%)}
+.tryrow button,.iconbtn,button.alt,.tabs,.chat.on,.char{background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.05));border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 8px 24px rgba(0,0,0,.30);backdrop-filter:blur(16px) saturate(165%);-webkit-backdrop-filter:blur(16px) saturate(165%)}
 .tryrow button:hover,.iconbtn:hover,button.alt:hover{background:linear-gradient(135deg,rgba(255,255,255,.20),rgba(255,255,255,.08))}
-.engineswitch button{border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-.engineswitch button.on{background:linear-gradient(135deg,rgba(255,255,255,.30),rgba(255,255,255,.14));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 4px 14px rgba(0,0,0,.35)}
+
+
 .bubble.bot{background:linear-gradient(135deg,rgba(255,255,255,.11),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 10px 30px rgba(0,0,0,.32);backdrop-filter:blur(16px) saturate(155%);-webkit-backdrop-filter:blur(16px) saturate(155%)}
 .bubble.me{background:linear-gradient(135deg,#fff,rgba(224,242,254,.88));box-shadow:inset 0 1px 0 #fff,0 10px 28px rgba(56,189,248,.18)}
 .sendbtn,button.green{background:linear-gradient(135deg,#fff,rgba(186,230,253,.9));box-shadow:inset 0 1px 0 #fff,0 8px 24px rgba(56,189,248,.25)}
@@ -65,8 +63,8 @@ input,textarea{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,25
 .sendrow textarea{background:transparent;border:0;box-shadow:none}
 .hero{background:radial-gradient(900px 560px at 50% -10%,rgba(14,165,233,.24),transparent 60%),radial-gradient(700px 500px at 85% 110%,rgba(34,197,94,.14),transparent 55%),#000}
 .pic{box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.35);border:1px solid rgba(255,255,255,.18)}
-@media(max-width:760px){.card,.appcard,.videocard,.side,.top,.sendrow{backdrop-filter:blur(15px) saturate(155%);-webkit-backdrop-filter:blur(15px) saturate(155%)}.tryrow button,.engineswitch,.bubble.bot{backdrop-filter:blur(12px) saturate(150%);-webkit-backdrop-filter:blur(12px) saturate(150%)}}
-@media(prefers-reduced-transparency:reduce){.card,.appcard,.videocard,.side,.top,.sendrow,.tryrow button,.engineswitch,.bubble.bot{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
+@media(max-width:760px){.card,.appcard,.videocard,.side,.top,.sendrow{backdrop-filter:blur(15px) saturate(155%);-webkit-backdrop-filter:blur(15px) saturate(155%)}.tryrow button,.bubble.bot{backdrop-filter:blur(12px) saturate(150%);-webkit-backdrop-filter:blur(12px) saturate(150%)}}
+@media(prefers-reduced-transparency:reduce){.card,.appcard,.videocard,.side,.top,.sendrow,.tryrow button,.bubble.bot{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
 
 
 /* ===== AI activity: thinking / thought / commands ===== */
@@ -173,9 +171,9 @@ body.light .bubble.me{background:linear-gradient(135deg,#111,#1f2937);color:#fff
 body.light input,body.light textarea{background:rgba(255,255,255,.72);color:#111;border-color:rgba(0,0,0,.12)}
 body.light .sendrow{background:linear-gradient(135deg,rgba(255,255,255,.88),rgba(255,255,255,.58));border-color:rgba(0,0,0,.10)}
 body.light .sendbtn{background:#111;color:#fff}
-body.light .tryrow button,body.light .engineswitch,body.light .iconbtn,body.light button.alt,body.light .tabs,body.light .char{
+body.light .tryrow button,body.light .iconbtn,body.light button.alt,body.light .tabs,body.light .char{
  background:linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,.55));color:#111;border-color:rgba(0,0,0,.10)}
-body.light .engineswitch button{color:#666}body.light .engineswitch button.on{background:#111;color:#fff}
+body.light body.light 
 body.light .chat:hover,body.light .chat.on,body.light .folderhead:hover,body.light .profilerow:hover{background:rgba(0,0,0,.06)}
 body.light .thought{background:rgba(14,165,233,.10);color:#0c4a6e}
 body.light .ranout pre{background:rgba(15,23,42,.92)}
@@ -567,7 +565,7 @@ function VideoCard({job}){
     }catch(e){download();}}
   return <div className="videocard">
     <b>🎬 Your video is ready</b>
-    <div className="steps">{job.engine==='vic'?'Vic Engine':'Vic Engine Light'} · {title} · {job.backend==='colab_gpu'?'Rendered on Colab GPU':job.backend==='cpu_fallback'?'GPU on queue — using CPU cores (preview render)':'preview render'}</div>
+    <div className="steps">Vic Engine (Blender) · {title} · {job.backend==='colab_gpu'?'Rendered on Colab GPU':job.backend==='cpu_fallback'?'GPU on queue — using CPU cores (preview render)':'preview render'}</div>
     {state==='ready'&&url
       ? <video controls playsInline preload="metadata" src={url} autoPlay/>
       : state==='error'
@@ -735,7 +733,7 @@ function SetViewer({set,selected,onClose,onEdited,onDeleted,onSelect}){
 }
 function ChatApp({me,unlock}){
   const [chats,setChats]=useState([]),[current,setCurrent]=useState(null),[msgs,setMsgs]=useState([]);
-  const [engines,setEngines]=useState([]),[rules,setRules]=useState([]),[engine,setEngine]=useState('vic');
+  const [rules,setRules]=useState([]);const engine='vic';
   const [prompt,setPrompt]=useState(''),[jobs,setJobs]=useState([]),[side,setSide]=useState(false),[busy,setBusy]=useState(false),[showMenu,setShowMenu]=useState(false);
   const [quota,setQuota]=useState(null);
   const [activity,setActivity]=useState([]),[elapsed,setElapsed]=useState(0);
@@ -771,7 +769,6 @@ function ChatApp({me,unlock}){
     try{const d=await api(`/api/chats/${id}/messages`);
       if(seq!==openSeq.current)return;
       setMsgs(d.messages);
-      if(d.chat&&d.chat.engine)setEngine(d.chat.engine);
     }catch(e){if(seq===openSeq.current)alert(e.message);return;}
     loadJobs(id);loadSuggestions(id);loadActivity(id,true);}
   async function loadJobs(chatId){try{const id=chatId!==undefined?chatId:current;
@@ -801,7 +798,7 @@ function ChatApp({me,unlock}){
     try{await post('/api/hub/select',{set_key:nextSet,character_ids:nextCast});}catch(e){alert(e.message);loadHub();}}
   function toggleCast(id){saveSelection(setKey,castIds.includes(id)?castIds.filter(x=>x!==id):[...castIds,id].slice(0,6));}
   const selSet=hubSets.find(x=>x.key===setKey)||null;
-  useEffect(()=>{try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');}catch(e){} loadSettings();loadFolders();loadChars();loadHub();api('/api/engines').then(d=>{setEngines(d.engines);setRules(d.rules)});loadChats(true);loadJobs();loadSuggestions(null);},[]);
+  useEffect(()=>{try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');}catch(e){} loadSettings();loadFolders();loadChars();loadHub();api('/api/engines').then(d=>{setRules(d.rules)});loadChats(true);loadJobs();loadSuggestions(null);},[]);
   useEffect(()=>{const el=msgsRef.current;if(!el)return;
     if(forceScrollRef.current||nearBottomRef.current){el.scrollTop=1e9;forceScrollRef.current=false;}},[msgs,jobs,activity]);
   useEffect(()=>{const ta=composerRef.current;if(!ta)return;
@@ -990,7 +987,7 @@ function ChatApp({me,unlock}){
         nearBottomRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<140;}}>
         {msgs.map((m,i)=><div key={i} className={'bubble '+(m.role==='user'?'me':'bot')}>{m.text}</div>)}
         <ActivityPanel events={activity} busy={busy} elapsed={elapsed}/>
-        {chatJobs.filter(j=>j.status!=='done'&&!dismissed.includes(j.id)).map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · {j.engine} · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status==='queued_local'?'queued':j.status==='interim_ready_gpu_pending'?'CPU video ready · GPU still coming':j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}
+        {chatJobs.filter(j=>j.status!=='done'&&!dismissed.includes(j.id)).map(j=><div key={j.id} className="jobline">🎬 Job #{j.id} · Vic Engine (Blender) · {j.backend==='cpu_fallback'?'🖥 CPU cores':j.backend==='colab_gpu'?'☁️ Colab GPU':j.backend||''} · <b>{j.status==='queued_local'?'queued':j.status==='interim_ready_gpu_pending'?'CPU video ready · GPU still coming':j.status}</b> — {j.backend_message&&j.backend==='cpu_fallback'?<b>{j.backend_message}. </b>:''}{j.stage}
           {(j.status==='failed'||j.status==='cancelled')&&<span> <button className="alt" onClick={async()=>{try{await post(`/api/jobs/${j.id}/retry`);loadJobs(current);}catch(e){alert(e.message);}}}>Retry</button>
           <button className="alt" onClick={()=>{const next=[...dismissed,j.id];setDismissed(next);
             try{localStorage.setItem('vicx-dismissed-jobs',JSON.stringify(next));}catch(e){}}}>Dismiss</button></span>}
@@ -1004,10 +1001,6 @@ function ChatApp({me,unlock}){
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}/>
           <button className="sendbtn" disabled={busy||!prompt.trim()} onClick={()=>send()}>{busy?'…':'Send'}</button></div>
         <div className="under">
-          <div className="engineswitch" title="Engine">
-            <button className={engine==='vic'?'on':''} onClick={()=>setEngine('vic')}>Vic Engine · Blender</button>
-            <button className={engine==='light'?'on':''} onClick={()=>setEngine('light')}>Light</button>
-          </div>
           <span className="selchips">
             {selSet&&<span className="selchip">🎬 {selSet.emoji} {selSet.name}
               <button aria-label="Clear selected set" onClick={()=>saveSelection(null,castIds)}>✕</button></span>}

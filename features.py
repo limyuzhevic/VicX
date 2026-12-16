@@ -522,7 +522,7 @@ def parse_vicx_action(reply):
             continue
         action = {"action": "make_video", "title": title or "My town story",
                   "script": script[:2000],
-                  "engine": "light" if a.get("engine") == "light" else "vic"}
+                  "engine": "vic"}  # Vic Engine (Blender) always
     clean = _ACTION_RE.sub("", reply or "").strip()
     # truncated / unterminated action fence must never leak to the user
     clean = re.sub(r"```vicx-action.*$", "", clean, flags=re.S).strip()
@@ -728,10 +728,8 @@ def kilo_chat(history, engine="vic", on_event=None):
     if os.environ.get("VICX_AI", "1") == "0":
         raise RuntimeError("AI is turned off on this server")
     cfg = load_secrets()
-    eng = "Vic Engine (Blender)" if engine != "light" else "Vic Engine Light"
     msgs = [{"role": "system", "content": ai_skill() +
-             f"\n\nCurrent engine selected in the UI: {eng} "
-             f"({'vic' if engine != 'light' else 'light'})."}]
+             "\n\nEngine: Vic Engine (Blender, Cycles GPU) for every video (vic)."}]
     for m in history[-20:]:
         role = "assistant" if m.get("role") == "assistant" else "user"
         text = str(m.get("text") or "")[:2000].strip()

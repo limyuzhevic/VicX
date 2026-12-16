@@ -89,7 +89,7 @@ try:
     db.execute("INSERT INTO render_jobs(user_id,engine,status,backend,created_at,updated_at)"
                " VALUES(?,'vic','queued_colab_gpu','colab_gpu',?,?)", (uid, now, now))
     db.execute("INSERT INTO render_jobs(user_id,engine,status,backend,created_at,updated_at)"
-               " VALUES(?,'light','failed','cpu_fallback',?,?)", (uid, now, now))
+               " VALUES(?,'vic','failed','cpu_fallback',?,?)", (uid, now, now))
     db.execute("INSERT INTO unlock_events(user_id,created_at,unlock_until) VALUES(?,?,?)",
                (uid, now, now + 86400))
     db.execute("INSERT INTO chats(user_id,title,created_at,updated_at) VALUES(?,'t',?,?)", (uid, now, now))

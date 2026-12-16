@@ -24,7 +24,7 @@ try:
         except Exception: time.sleep(0.2)
     print("health", d)
     s, d = call(op, "/api/engines"); print("engines", [(e["id"], e["installed"], e["ready"]) for e in d["engines"]])
-    assert len(d["engines"]) == 2
+    assert [e["id"] for e in d["engines"]] == ["vic"], d["engines"]  # Blender only, no Light
     s, d = call(op, "/api/signup", {"username": "testvic", "email": "testvic@gmail.com", "password": "password123"})
     assert s == 200, d; token = d["pending_token"]; print("signup delivery:", d["delivery"], "|", d["message"][:80])
     assert d["delivery"] == "pending_personal_send" and "vicx@muse.ai" in d["message"], d
@@ -81,7 +81,8 @@ try:
         nb = json.loads(Path(_row["colab_notebook_path"]).read_text())
         nb_src = "".join(nb["cells"][1]["source"])
         assert "VICX_JOB_DONE" in nb_src and "VICX_GPU_FULL" in nb_src, nb_src[:200]
-        if engine == "vic": assert "cycles-gpu" in nb_src and "Vic-engine" in nb_src
+        assert job["engine"] == "vic", job  # legacy light request forced to Vic Engine
+        assert "cycles-gpu" in nb_src and "Vic-engine" in nb_src and "Vic-engine-light" not in nb_src
         out = subprocess.run([sys.executable, str(ROOT/"tools/check_colab_jobs.py")],
                              env=env, capture_output=True, text=True)
         pending = json.loads(out.stdout or "[]"); assert out.returncode==0, out.stderr

@@ -335,9 +335,7 @@ class VicGuard:
                 problems.append("frontend copies differ (deploy vs public)")
         except Exception:
             pass
-        for env, default in (("VICX_VIC_ENGINE", "workspace/vic-engine"),
-                             ("VICX_VIC_LIGHT",
-                              "workspace/vic-engine-light")):
+        for env, default in (("VICX_VIC_ENGINE", "workspace/vic-engine"),):
             p = Path(os.environ.get(env, Path.home() / default))
             if not p.exists():
                 problems.append(f"engine folder missing: {p.name}")

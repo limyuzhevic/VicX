@@ -421,7 +421,7 @@ try:
     assert c.execute("SELECT COUNT(*) FROM messages WHERE chat_id=? AND role='user'",
                      (chat2,)).fetchone()[0] == 1
     job = c.execute("SELECT engine,status FROM render_jobs WHERE id=?", (job_id,)).fetchone()
-    assert job["engine"] == "vic", dict(job)  # pill wins over model 'light'
+    assert job["engine"] == "vic", dict(job)  # Blender always; model 'light' ignored
     assert job["status"] in ("queued_local", "queued_colab_gpu", "running"), dict(job)
     c.close()
     print("run dedupe + UI engine wins + queued_local OK")

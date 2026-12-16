@@ -324,7 +324,7 @@ def run_kernel(code, slug, title, dest: Path, timeout_sec=3600, poll_sec=20,
 
 # ---------- engine render script that runs ON Kaggle ----------
 def build_engine_script(engine, title, script, prompt):
-    payload = json.dumps({"engine": engine, "title": title, "script": script, "prompt": prompt})
+    payload = json.dumps({"engine": "vic", "title": title, "script": script, "prompt": prompt})
     return '''
 import json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -346,7 +346,7 @@ run(["nvidia-smi"], timeout=60)
 (WORK/"script.txt").write_text(JOB["script"])
 video = None
 try:
-    if JOB["engine"] == "vic":
+    if True:  # Vic Engine (Blender) always
         run(["git","clone","--depth","1","https://github.com/limyuzhevic/Vic-engine.git","/kaggle/working/vic-engine"], timeout=600)
         eng = "/kaggle/working/vic-engine"
         run([sys.executable,"-m","pip","install","-q","numpy","pillow","scipy","opencv-python-headless","soundfile","pocketsphinx","kokoro-onnx","onnxruntime","phonemizer"], timeout=1200)
@@ -361,18 +361,6 @@ try:
         rc = run([sys.executable,"make_video.py","preview","vicx_job"], cwd=eng, timeout=5400)
         for cand in sorted(Path(eng).rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True):
             if cand.stat().st_size > 10000:
-                video = cand; break
-    else:
-        run(["git","clone","--depth","1","https://github.com/limyuzhevic/Vic-engine-light.git","/kaggle/working/vic-engine-light"], timeout=600)
-        tpl = "/kaggle/working/vic-engine-light/template"
-        run([sys.executable,"setup.mjs","--fetch-assets"] if False else ["node","setup.mjs","--fetch-assets"], cwd=tpl, timeout=1200)
-        run(["npm","install","--no-audit","--no-fund"], cwd=tpl, timeout=1800)
-        run(["node","sets.mjs","check"], cwd=tpl, timeout=300)
-        # Light render needs a story.json plan; attempt the documented video command if a plan exists
-        if Path(tpl,"story.json").exists():
-            run(["node","render.mjs","video"], cwd=tpl, timeout=5400)
-        for cand in sorted(Path(tpl).rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True):
-            if "node_modules" not in str(cand) and cand.stat().st_size > 10000:
                 video = cand; break
 except Exception as e:
     print("ENGINE SCRIPT ERROR", repr(e))

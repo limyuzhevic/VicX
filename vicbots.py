@@ -5,7 +5,7 @@ The main agent (VicBot-Main) orchestrates named mini-bots; every bot
 logs its status to ai_activity so the chat Thinking/Ran panel shows
 exactly who did what:
 
-  🤖 VicBot-Main  plan: detect picked engine, assign the bots
+  🤖 VicBot-Main  plan: Vic Engine (Blender), assign the bots
   📝 ScriptBot    script: title + story script written
   🎙️ KokoroBot    voice: Kokoro TTS verified + voice generated
   🎬 RenderBot    install engine (clone + fetch assets + deps, verified)
@@ -43,28 +43,13 @@ ENGINES = {
         "voice": "Kokoro af_heart via make_video.py voice",
         "render": "make_video.py preview --renderer cycles-gpu",
     },
-    "light": {
-        "key": "light",
-        "name": "Vic Engine Light",
-        "label": "Vic Engine Light (free, R6 blocky)",
-        "repo": "https://github.com/limyuzhevic/Vic-engine-light",
-        "dir": "Vic-engine-light",
-        "install_steps": [
-            "git clone limyuzhevic/Vic-engine-light",
-            "node setup.mjs --fetch-assets (release assets zip)",
-            "npm install",
-            "npx puppeteer browsers install chrome",
-            "verify install: node_modules + Chrome present",
-        ],
-        "voice": "voice inside Light renderer (render.mjs)",
-        "render": "node render.mjs video",
-    },
 }
 
 
-def engine_info(engine):
-    """Detect/normalise the picked engine. Unknown -> Vic Engine."""
-    return ENGINES.get(str(engine or "vic").lower(), ENGINES["vic"])
+def engine_info(engine=None):
+    """VicX uses Vic Engine (Blender, Cycles GPU) for every video.
+    Any legacy/other engine value is normalised to Vic Engine."""
+    return ENGINES["vic"]
 
 
 def plan_text(engine, title=""):

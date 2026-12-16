@@ -9,8 +9,8 @@ dataset on this computer.
   vendored in `public/vendor/` (downloaded once from unpkg, MIT), so the app
   runs offline with the single command below — no npm install, no Vite build.
 - **Python backend + worker:** `app.py` (stdlib http.server + sqlite3) —
-  accounts, approval, chats, jobs, and it runs the engines (Vic Engine is
-  Python/Blender, Light is Node; Python is what actually drives both).
+  accounts, approval, chats, jobs, and it runs Vic Engine
+  (Python/Blender, Cycles GPU) — the only engine in VicX.
 - **C++ helper:** `cpp/media_probe.cpp`, compiled with g++ to
   `data/bin/media_probe`; the worker runs it on every finished video to
   verify MP4 duration/dimensions/size (result in the job log).
@@ -22,7 +22,7 @@ python3 app.py
 Then open http://127.0.0.1:8765 — first screen is the VicX picture + login /
 get-an-account. Owner approval page: http://127.0.0.1:8765/admin
 (admin password in `data/ADMIN.txt`, chmod 600, or set `VICX_ADMIN_PASSWORD`).
-Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`, `VICX_VIC_LIGHT`.
+Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`.
 
 ## What's real
 - **Dataset on this computer:** SQLite `data/vicx.db` (users, applications,
@@ -50,22 +50,20 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`, `VICX_VIC_LIG
   Code API key at **login as vic → Admin → Owner settings → Kilo Code API key
   → Save keys** (masked, `data/secrets.json` chmod 600, or env `KILO_API_KEY`;
   model env `KILO_MODEL`). Decluttered black chat: one input, only Send;
-  Vic Engine (Blender) is default, small switch to Light; say "make the
+  Every video uses Vic Engine (Blender, Cycles GPU); say "make the
   video" to queue a render. AI rate limit 30/hour/user.
 - **Chat app:** mobile (hamburger sidebar) + desktop; chats rename/delete/new,
   persisted; rule ideas (Santa hears you / Backwards Tuesdays / mayor says
   quiet) + free-text "tell it what to make".
-- **Both engines auto-detected on this computer:** Vic Engine
-  (Blender + Kokoro — ready) and Vic Engine Light
-  ( code + 38 sets present; Node render deps
-  NOT installed yet). Status shown honestly in the picker.
+- **Vic Engine auto-detected on this computer:** Blender + Kokoro.
+  VicX has no engine picker and no Light engine — Blender always.
 - **Render jobs — Colab GPU, CPU-cores fallback when GPU is full:**
   persisted jobs, one at a time, statuses
   `queued_colab_gpu → rendering_colab_gpu → done` (or `running_cpu` on
   fallback). Each job generates a ready-to-run Colab notebook
   `data/jobs/<id>/vicx-job-<id>.ipynb` (+ `.py`) via `colab_render.py`:
-  clones the chosen engine, fetches assets, installs Blender/deps, renders
-  (Vic: Cycles GPU; Light: node render), prints `VICX_JOB_DONE {...}` and
+  clones Vic Engine, fetches assets, installs Blender/deps, renders
+  Cycles GPU, prints `VICX_JOB_DONE {...}` and
   downloads `out.mp4`. **There is no Colab API — Muse operates Colab in
   the browser** (operator loop below). Finished video appears **below the
   chat**, playable, with **Download** and **Save to Pictures**; the job
@@ -74,8 +72,8 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`, `VICX_VIC_LIG
   `VICX_RENDER_BACKEND=kaggle` (blocked on phone verification, see below).
 - **VicBots pipeline** (`vicbots.py`): every make-video job is run by
   named mini-bots shown in the chat Thinking/Ran panel — 🤖 VicBot-Main
-  (plan; detects picked Vic Engine/Light) → 📝 ScriptBot (script) →
-  🎙️ KokoroBot (voice) → 🎬 RenderBot (**installs the picked engine
+  (plan) → 📝 ScriptBot (script) →
+  🎙️ KokoroBot (voice) → 🎬 RenderBot (**installs Vic Engine
   first** in the notebook: clone + fetch assets + deps, verified with
   `VICBOT_INSTALL_DONE`, then renders) → ✅ CheckBot (verifies video
   size/format/duration). Notebook prints `VICBOT <Bot> <step>` markers
@@ -134,7 +132,7 @@ python3 ~/workspace/vicx-app/tests/test_e2e.py
 ```
 Temp dataset: signup → code via verification outbox + tools → proof → login blocked → admin approve → login →
 chat → Vic job queued_colab_gpu → simulated GPU-full → CPU-cores fallback done (playable MP4, exact queue message) →
-Light job queued_colab_gpu → operator checker/rendering/complete tools → done (backend colab_gpu). Test data deleted after; the Vic test job
+second Vic job (legacy engine=light request, forced to Vic Engine) → operator checker/rendering/complete tools → done (backend colab_gpu). Test data deleted after; the Vic test job
 also creates `bounce/clips/vicx_job_<id>` inside Vic Engine (harmless).
 
 ## Kaggle test evidence (2026-12-15)
@@ -395,7 +393,7 @@ Colab/Kaggle operator + personal-email loops — not done).
 
 ## 💬 Join the Discord
 
-Come hang out in **VicMod** — announcements, leaks/teasers, video ideas, showcase, help, and updates for Vic Engine, Vic Engine Light and VicX:
+Come hang out in **VicMod** — announcements, leaks/teasers, video ideas, showcase, help, and updates for Vic Engine and VicX:
 
 **https://discord.gg/Vt2Gv4EPs**
 

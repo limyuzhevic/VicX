@@ -15,13 +15,14 @@ assert names == ["🤖 VicBot-Main", "📝 ScriptBot", "🎙️ KokoroBot",
                  "🎬 RenderBot", "✅ CheckBot"], names
 # engine detection
 assert vicbots.engine_info("vic")["name"] == "Vic Engine"
-assert vicbots.engine_info("light")["name"] == "Vic Engine Light"
-assert vicbots.engine_info("LIGHT")["key"] == "light"
+assert vicbots.engine_info("light")["name"] == "Vic Engine"  # Light removed
+assert vicbots.engine_info("LIGHT")["key"] == "vic"
 assert vicbots.engine_info(None)["key"] == "vic"
 assert vicbots.engine_info("bogus")["key"] == "vic"
 plan = vicbots.plan_text("light", "Cats Fly")
-assert "Vic Engine Light" in plan and "RenderBot installs" in plan, plan
-print("bot roster + engine detection OK")
+assert "Vic Engine (Blender, Cycles GPU)" in plan and "RenderBot installs" in plan, plan
+assert "Light" not in plan, plan
+print("bot roster + Vic-Engine-only OK")
 
 # bot_log writes Thinking/Ran-shaped activity rows
 rows = []
@@ -41,14 +42,15 @@ assert all(r["run_id"] == "job-7" and r["job_id"] == 7 for r in rows)
 print("bot activity logging OK:", titles)
 
 # notebooks: install FIRST (clone+fetch+deps+verify), then script/voice/
-# render/check, markers in order, code compiles, both engines
+# render/check, markers in order, code compiles; legacy "light" input
+# must still produce a Vic Engine Blender notebook (Light removed)
 for engine, repo, install_bits in [
     ("vic", "limyuzhevic/Vic-engine",
      ["git\", \"clone\"", "setup_check.py\", \"--fetch-assets\"",
       "blender-5.3.1", "pip\", \"install\"", "VICBOT_INSTALL_DONE engine=vic"]),
-    ("light", "limyuzhevic/Vic-engine-light",
-     ["git\", \"clone\"", "setup.mjs\", \"--fetch-assets\"",
-      "npm\", \"install\"", "puppeteer", "VICBOT_INSTALL_DONE engine=light"]),
+    ("light", "limyuzhevic/Vic-engine",
+     ["git\", \"clone\"", "setup_check.py\", \"--fetch-assets\"",
+      "blender-5.3.1", "pip\", \"install\"", "VICBOT_INSTALL_DONE engine=vic"]),
 ]:
     d = Path(tempfile.mkdtemp())
     nb_path = colab_render.build_notebook(
@@ -59,7 +61,7 @@ for engine, repo, install_bits in [
     nb = json.loads(nb_path.read_text())
     md = "".join(nb["cells"][0]["source"])
     assert "VicBots" in md and "RenderBot installs" in md, md
-    assert repo in code
+    assert repo in code and "Vic-engine-light" not in code and "Light" not in code
     for bit in install_bits:
         assert bit in code, (engine, bit)
     order = [code.index(x) for x in [
@@ -74,9 +76,7 @@ for engine, repo, install_bits in [
     ]]
     assert order == sorted(order), (engine, order)
     # render command only after install verified
-    render_cmd = "make_video.py\", \"-u\"" if engine == "vic" else "render.mjs"
-    assert code.index("VICBOT_INSTALL_DONE") < code.index(
-        '"preview"' if engine == "vic" else '"render.mjs", "video"')
+    assert code.index("VICBOT_INSTALL_DONE") < code.index('"preview"')
     print(f"{engine} notebook: install-first VicBots order OK")
 
 # app.py integration: every bot logs in run_job

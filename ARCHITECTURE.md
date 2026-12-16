@@ -7,8 +7,8 @@ Full working app (rebuilt 2026-12-15), replacing the earlier UI preview.
 - `app.py` — Python stdlib backend/worker: SQLite dataset in `data/`
   (gitignored), PBKDF2 passwords, sessions, verification-code outbox
   (atlas personally emails codes from vicx@muse.ai), subscription-proof
-  upload, owner approval at `/admin`, persisted chats, engine picker
-  (Vic Engine / Vic Engine Light), render jobs with video below chat +
+  upload, owner approval at `/admin`, persisted chats, Vic Engine
+  (Blender, Cycles GPU) for every video, render jobs with video below chat +
   Download / Save to Pictures.
 - `kaggle_render.py` — per-job private Kaggle GPU notebook: push, poll,
   download output, always delete + verify gone. Local preview fallback,

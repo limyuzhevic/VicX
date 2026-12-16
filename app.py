@@ -4,8 +4,8 @@
 Real: SQLite dataset on this computer, hashed passwords, email-code step
 (code generated/stored hashed; delivered via SMTP/Resend if configured, else
 written to a local owner outbox — never fake-sent), subscription-proof upload,
-owner approval queue, persisted chats, both engines detected on this machine,
-persisted render jobs with a one-at-a-time worker invoking the real engines'
+owner approval queue, persisted chats, Vic Engine (Blender) detected on this machine,
+persisted render jobs with a one-at-a-time worker invoking the real engine's
 script/validation pipeline stages.
 Render jobs run on Colab GPU (Muse-operated notebook per job; no Colab API).
 While the GPU is on queue the CPU cores render an interim video FIRST
@@ -33,7 +33,6 @@ DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
 PUBLIC = ROOT / "public"
 HOME = Path.home()
 VIC_ENGINE = Path(os.environ.get("VICX_VIC_ENGINE", HOME / "workspace/vic-engine"))
-VIC_LIGHT = Path(os.environ.get("VICX_VIC_LIGHT", HOME / "workspace/vic-engine-light"))
 PORT = int(os.environ.get("VICX_PORT", "8765"))
 HOST = os.environ.get("VICX_HOST", "127.0.0.1")
 # --- public hosting config (env-driven) ---
@@ -308,6 +307,12 @@ def _migrate(c):
     c.execute('''CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY,
       user_id INTEGER, name TEXT, collapsed INTEGER DEFAULT 0,
       created_at REAL, updated_at REAL)''')
+    # VicX is Vic Engine (Blender) only: migrate legacy Light rows.
+    try:
+        c.execute("UPDATE chats SET engine='vic' WHERE engine IS NULL OR engine<>'vic'")
+        c.execute("UPDATE render_jobs SET engine='vic' WHERE engine IS NULL OR engine<>'vic'")
+    except Exception:
+        pass
     ccols=[r[1] for r in c.execute("PRAGMA table_info(chats)")]
     if "folder_id" not in ccols:
         c.execute("ALTER TABLE chats ADD COLUMN folder_id INTEGER")
@@ -762,7 +767,7 @@ def plan_summary(text, reply, action, want):
     if action:
         return (f"Script is ready (“{action['title']}”). Plan: check your daily "
                 f"quota, queue the cloud render on "
-                f"{'Vic Engine (Blender)' if action['engine']=='vic' else 'Vic Engine Light'}, "
+                "Vic Engine (Blender), "
                 "then post the finished video below this chat.")
     if wants_video:
         return ("You asked to make the video. Plan: find the ready script in "
@@ -791,18 +796,10 @@ def engines():
     blender = sorted((HOME / "workspace/blender").glob("blender-*/blender"))
     kokoro = (HOME / ".cache/kokoro/kokoro-v1.0.onnx").exists()
     vic_ok = (VIC_ENGINE / "make_video.py").exists()
-    light_ok = (VIC_LIGHT / "template/render.mjs").exists()
-    light_deps = (VIC_LIGHT / "template/node_modules").exists()
-    # Light renders through Puppeteer's Chrome; node_modules alone is not ready.
-    light_chrome = any((HOME / ".cache/puppeteer").glob("chrome/*/chrome-linux64/chrome")) or \
-        any((HOME / ".cache/puppeteer").glob("chrome-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell"))
     return [
         {"id": "vic", "name": "Vic Engine (Blender)",
          "installed": vic_ok, "ready": bool(vic_ok and blender and kokoro),
          "detail": f"Blender {'ready' if blender else 'NOT found'} · Kokoro voice {'ready' if kokoro else 'missing'} · assets {'present' if (VIC_ENGINE/'assets/anims/r15.json').exists() else 'missing'} · renderer auto (Cycles GPU cloud, CPU-cores fallback)."},
-        {"id": "light", "name": "Vic Engine Light",
-         "installed": light_ok, "ready": bool(light_ok and light_deps and light_chrome),
-         "detail": f"Code + 38 character sets present · Node render deps {'installed' if light_deps else 'NOT installed yet'} · rendering Chrome {'installed' if light_chrome else 'NOT installed yet'} · free version for everyone."},
     ]
 
 # ---------- preview video (real playable MP4) + C++ probe ----------
@@ -848,7 +845,7 @@ def make_preview_video(jdir, title, script, engine):
             w=dr.textlength(l,font=font(30)); dr.rounded_rectangle([(W-w)//2-12,y-4,(W+w)//2+12,y+40],10,fill=(20,20,20))
             dr.text((W//2,y),l,font=font(30),fill=(255,255,120),anchor="ma"); y+=46
         dr.rectangle([0,H-10,W*(i+1)/frames,H],fill=(34,197,94))
-        dr.text((W//2,H-42),f"{'Vic Engine' if engine=='vic' else 'Vic Engine Light'} preview",font=font(20,False),fill=(160,160,160),anchor="ma")
+        dr.text((W//2,H-42),"Vic Engine preview",font=font(20,False),fill=(160,160,160),anchor="ma")
         proc.stdin.write(img.tobytes())
     proc.stdin.close(); proc.wait(timeout=120)
     if proc.returncode!=0 or not out.exists(): raise RuntimeError("ffmpeg preview render failed")
@@ -1046,7 +1043,7 @@ def render_cpu_preview(c, job, jdir, title, script, log, upd,
     vicbots.bot_log(log_activity, job, "render",
                     f"verifying {_eng['name']} install (local)",
                     "engine folder + sets validation before render", "running")
-    if job["engine"] == "vic":
+    if True:  # Vic Engine (Blender) always
         upd(status, "Vic Engine: creating clip + validating sets "
             "(CPU cores first, GPU on queue)", log)
         name = f"vicx_job_{job_id}"
@@ -1065,16 +1062,6 @@ def render_cpu_preview(c, job, jdir, title, script, log, upd,
         ok = r1.returncode == 0 and r2.returncode == 0
         stage = ("script + clip plan created in Vic Engine, sets validated "
                  "(CPU-cores render).")
-    else:
-        upd(status, "Vic Engine Light: validating character sets "
-            "(CPU cores first, GPU on queue)", log)
-        r = subprocess.run(["node", "sets.mjs", "check"],
-                           cwd=VIC_LIGHT / "template", capture_output=True,
-                           text=True, timeout=120)
-        log2 = f"$ node sets.mjs check\n{r.stdout[-2000:]}{r.stderr}\n"
-        ok = r.returncode == 0
-        stage = ("script + story.json written, Light character sets "
-                 "validated (CPU-cores render).")
     video = None; probe = {}
     if ok:
         upd(status,
@@ -1509,6 +1496,7 @@ def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
                       character=None, scene_set=None, cast=None):
     """Atomically reserve quota + insert job (queued_local until the
     worker has built the notebook). Returns job_id or None if quota out."""
+    engine = "vic"  # VicX always uses Vic Engine (Blender, Cycles GPU)
     now = time.time()
     c.execute("BEGIN IMMEDIATE")
     try:
@@ -1542,6 +1530,7 @@ def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
 def job_public(row):
     """Job dict safe for clients: no server paths, no log, no character JSON."""
     d = dict(row)
+    d["engine"] = "vic"  # legacy jobs display as Vic Engine too
     d["has_video"] = bool(d.pop("video_path", None))
     d["interim_ready"] = bool(d.pop("interim_video_path", None)) and \
         d.get("status") in ("interim_ready_gpu_pending", "rendering_colab_gpu")
@@ -2023,7 +2012,7 @@ class H(BaseHTTPRequestHandler):
                 chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?",
                                  (m.group(1), usr["id"])).fetchone()
                 if not chat: return self.send_json({"error": "no such chat"}, 404)
-                engine = chat["engine"] or "vic"
+                engine = "vic"
                 history = [dict(x) for x in c.execute(
                     "SELECT role,text FROM messages WHERE chat_id=? "
                     "ORDER BY id DESC LIMIT 12", (chat["id"],)).fetchall()][::-1]
@@ -2821,7 +2810,7 @@ class H(BaseHTTPRequestHandler):
             if title_in is None: return self.send_json({"error": "title must be text"}, 400)
             cur = c.execute("INSERT INTO chats(user_id,title,engine,folder_id,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                 (usr["id"], title_in[:80] or "New town story",
-                 d.get("engine") if d.get("engine") in ("vic", "light") else "vic",
+                 "vic",
                  fid, time.time(), time.time())); c.commit()
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                 (cur.lastrowid, "assistant", "Hey! I'm the VicX AI 🎬 Ask me for video ideas, pick one, and I'll write the script — then say \"make the video\" and I'll render it in the cloud. (Vic Engine Blender is on by default.)", time.time())); c.commit()
@@ -2846,7 +2835,7 @@ class H(BaseHTTPRequestHandler):
             if text_in is None: return self.send_json({"error": "message must be text"}, 400)
             text = text_in.strip()[:2000]
             if not text: return self.send_json({"error": "empty message"}, 400)
-            engine = d.get("engine") if d.get("engine") in ("vic", "light") else "vic"
+            engine = "vic"  # every video: Vic Engine (Blender)
             run_in = sfield(d, "run_id", "")
             if run_in is None: return self.send_json({"error": "run_id must be text"}, 400)
             run_id = re.sub(r"[^A-Za-z0-9\-]", "", run_in)[:40] or f"run-{int(time.time()*1000)}"
@@ -2879,7 +2868,7 @@ class H(BaseHTTPRequestHandler):
                         "engine": engine, "run_id": run_id,
                         "video_quota": video_quota(c, usr)})
                 log_activity(chat["id"], usr["id"], run_id, "thinking", "Thinking…",
-                    f"engine={'Vic Engine (Blender)' if engine=='vic' else 'Vic Engine Light'}", "running")
+                    "engine=Vic Engine (Blender)", "running")
             log_activity(chat["id"], usr["id"], run_id, "command", "Received your message",
                 f"{len(text.split())} words", "done")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)", (chat["id"], "user", text, time.time()))
@@ -3011,7 +3000,7 @@ class H(BaseHTTPRequestHandler):
                     "owner exempt" if quota["exempt"] else
                     f"{quota['remaining']}/{quota['limit']} videos left today", "done")
                 if action:
-                    # UI engine pill wins over the model's engine choice
+                    # Vic Engine (Blender) always; model engine ignored
                     title, script = action["title"], action["script"]
                 elif not script:
                     found = last_ai_script(history, reply if ai else "")
@@ -3042,12 +3031,12 @@ class H(BaseHTTPRequestHandler):
                             "video_quota": video_quota(c, usr), "run_id": run_id})
                     log_activity(chat["id"], usr["id"], run_id, "command",
                         f"Queueing cloud render job #{job_id}",
-                        f"{'Vic Engine (Blender)' if engine=='vic' else 'Vic Engine Light'} · Colab GPU"
+                        "Vic Engine (Blender) · Colab GPU"
                         + (" · priority" if (usr["priority"] or usr["is_owner"]) else ""), "done", job_id=job_id)
                     enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
                     quota = video_quota(c, usr)
                     reply += (f"\n\n🎬 Job #{job_id} queued for Colab GPU cloud render on "
-                              f"{'Vic Engine (Blender)' if engine == 'vic' else 'Vic Engine Light'}"
+                              "Vic Engine (Blender)"
                               f"{' — priority 👑' if (usr['priority'] or usr['is_owner']) else ''}. "
                               "I'll post here when it starts/finishes — finished video appears "
                               "below this chat. GPU on queue — CPU cores render "
@@ -3077,7 +3066,7 @@ class H(BaseHTTPRequestHandler):
             except Exception: old_set = None
             try: old_cast = json.loads(old["cast_json"]) if old["cast_json"] else []
             except Exception: old_cast = []
-            job_id = create_job_atomic(c, usr, old["chat_id"], old["engine"],
+            job_id = create_job_atomic(c, usr, old["chat_id"], "vic",
                                        old["rule"] or "", old["prompt"] or "",
                                        old["character_id"], character,
                                        scene_set=old_set, cast=old_cast)
@@ -3098,8 +3087,7 @@ class H(BaseHTTPRequestHandler):
                              f"Your next video slot opens in about {hrs}h "
                              f"({time.strftime('%Y-%m-%d %H:%M', time.localtime(quota['reset_at'])) if quota['reset_at'] else 'tomorrow'}).",
                     "video_quota": quota}, 429)
-            engine = d.get("engine", "vic")
-            if engine not in ("vic", "light"): return self.send_json({"error": "pick vic or light"}, 400)
+            engine = "vic"  # ignore any legacy engine value; Blender always
             chat_id = ifield(d, "chat_id")
             if chat_id is None: return self.send_json({"error": "pick a chat first"}, 400)
             chat = c.execute("SELECT * FROM chats WHERE id=? AND user_id=?", (chat_id, usr["id"])).fetchone()
@@ -3130,7 +3118,7 @@ class H(BaseHTTPRequestHandler):
                                        "video_quota": video_quota(c, usr)}, 429)
             log_activity(chat["id"], usr["id"], f"job-{job_id}", "command",
                 f"Queueing cloud render job #{job_id}",
-                f"{engine} · Colab GPU", "done", job_id=job_id)
+                "Vic Engine (Blender) · Colab GPU", "done", job_id=job_id)
             enqueue_job(job_id, priority=2 if usr["is_owner"] else 1 if usr["priority"] else 0)
             return self.send_json({"ok": True, "job_id": job_id, "status": "queued_local",
                 "video_quota": video_quota(c, usr),
