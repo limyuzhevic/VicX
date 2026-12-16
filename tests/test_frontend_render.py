@@ -67,6 +67,13 @@ def check_auth_layout(rel):
              'className="googlebox"', 'placeholder="Username or Gmail"')]
     assert order == sorted(order), f"{rel} auth order wrong: {order}"
     print(rel, "auth layout ok (picture -> tabs -> Google box -> login form)")
+    # ngrok free warning interstitial: every API fetch must send skip header;
+    # media via src/href cannot set headers, so it must go through apiBlob.
+    assert "'ngrok-skip-browser-warning':'true'" in html, f"{rel} missing ngrok skip header"
+    assert '...NGROK_HDR' in html and 'apiBlob' in html, f"{rel} api/apiBlob must spread NGROK_HDR"
+    assert 'src={API_BASE' not in html and 'href={API_BASE' not in html, \
+        f"{rel} direct /api src/href would hit ngrok warning page"
+    print(rel, "ngrok skip-header ok (api + blob media, no direct /api src/href)")
 
 
 def main():

@@ -971,7 +971,7 @@ class H(BaseHTTPRequestHandler):
         self.send_response(204); self.extra_headers()
         if self.cors_origin():
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-VicX-Client, Range")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-VicX-Client, Range, ngrok-skip-browser-warning")
             self.send_header("Access-Control-Max-Age", "86400")
         self.send_header("Content-Length", "0"); self.end_headers()
     def send_json(self, obj, code=200, cookie=None):
