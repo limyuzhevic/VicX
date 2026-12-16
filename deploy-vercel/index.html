@@ -2,7 +2,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-16-modern-hub-1">
+<meta name="vicx-version" content="2026-12-16-figma-ui-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>VicX beta — Chat. Pick a rule. Get a town story.</title>
 <link rel="icon" id="favicon">
@@ -458,6 +458,30 @@ input,textarea{border-radius:16px}
  .top{padding:8px 10px}.composer{padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
  .msgs{padding:16px 12px}
 }
+
+/* ===== Figma Make "Friendly Greeting" vicX UI ===== */
+:root{--vic-purple:#a78bfa;--vic-purple2:#8b5cf6}
+.hero{background:radial-gradient(900px 560px at 50% -10%,rgba(139,92,246,.35),transparent 60%),radial-gradient(700px 500px at 85% 110%,rgba(167,139,250,.16),transparent 55%),#07050d}
+.landing{max-width:980px;margin:0 auto;text-align:center;padding:6px 6px 26px}
+.lnav{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 4px 30px}
+.lnav .logo{font-weight:900;font-size:18px}.lnav .logo span{color:var(--vic-purple)}
+.lnav .links{display:flex;align-items:center;gap:16px;font-size:14px}
+.lnav a{color:#d6d3e6;text-decoration:none}
+.lsignup{background:var(--vic-purple);color:#17102b!important;padding:9px 16px;border-radius:10px;font-weight:800}
+.lbadge{display:inline-block;border:1px solid rgba(167,139,250,.45);color:#c4b5fd;border-radius:999px;padding:6px 14px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:18px 0 14px;background:rgba(139,92,246,.12)}
+.landing h2{font-size:clamp(38px,7vw,64px);line-height:1.04;letter-spacing:-1.5px;margin:0}
+.landing h2 em{font-style:normal;color:var(--vic-purple)}
+.landing .lsub{color:#a7a3b8;max-width:560px;margin:16px auto 22px;line-height:1.6}
+.lbtns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.lbtns .primary{background:var(--vic-purple);color:#17102b;border-radius:12px;padding:13px 22px;font-weight:800}
+.lbtns .ghost{background:rgba(255,255,255,.06);color:#eee;border:1px solid rgba(255,255,255,.16);border-radius:12px;padding:13px 22px}
+.lhow{margin:34px auto 0;text-align:left;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:20px;padding:20px 22px}
+.lhow small{color:var(--vic-purple);letter-spacing:.18em;text-transform:uppercase;font-size:11px}
+.lhow h3{font-size:26px;margin:6px 0 8px}.lhow p{color:#a7a3b8;line-height:1.6;margin:0}
+.hero .card{border-color:rgba(167,139,250,.28)}
+.tabs button.on{background:var(--vic-purple);color:#17102b}
+button.green{background:var(--vic-purple);color:#17102b}
+input:focus,textarea:focus{outline-color:var(--vic-purple)}
 </style></head><body>
 <script>try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');
 var _acc=localStorage.getItem('vicx-accent');if(_acc)document.body.dataset.accent=_acc;}catch(e){}</script>
@@ -618,8 +642,19 @@ function Auth({onLogin}){
       const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});
       setStep(d.status==='rejected'?3:4);setMsg(d.message||'Application sent ✓');}
     catch(err){setMsg(err.message||'Could not send — check connection and press Send again. Your picture is still picked.');}});
-  return <section className="hero"><div className="card">
+  return <section className="hero"><div className="landing">
+    <nav className="lnav"><div className="logo">⬡ vic<span>X</span></div>
+      <div className="links"><a href="#how">How it works</a><a href="#auth" onClick={()=>setTab('login')}>Sign in</a>
+      <a className="lsignup" href="#auth" onClick={()=>setTab('signup')}>Sign up →</a></div></nav>
     <img className="pic authpic" src={HERO} alt="VicX character"/>
+    <div className="lbadge">The AI workspace for Roblox creators</div>
+    <h2>Your own AI-powered<br/><em>Roblox maker.</em></h2>
+    <p className="lsub">Dream up worlds, create assets, and bring your next Roblox experience to life, one conversation at a time.</p>
+    <div className="lbtns"><a href="#auth"><button className="primary">Get started →</button></a>
+      <a href="#how"><button className="ghost">How it works ⌄</button></a></div>
+    <div className="lhow" id="how"><small>• How it works</small><h3>From prompt to play.</h3>
+      <p>Chat with the AI, pick a story idea, say “make the video” — Vic Engine or Lite renders your Roblox-style Short with voice and captions.</p></div>
+  </div><div className="card" id="auth">
     <h1>VicX <span>beta</span></h1>
     <p className="sub">Chat with the AI. Get a town story video.</p>
     <div className="tabs">

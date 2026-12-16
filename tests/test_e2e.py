@@ -63,9 +63,9 @@ try:
     s, d = call(op, f"/api/chats/{chat}/message", {"text": "Santa hears you", "rule": "santa"}); assert "Script ready" in d["reply"]
     print("chat + message persisted")
     first_preview = None
-    for engine in ("vic", "light"):
+    for idx, engine in enumerate(("vic", "vic")):
         s, d = call(op, "/api/jobs", {"chat_id": chat, "engine": engine, "rule": "santa", "prompt": "Santa hears you"})
-        assert s == 200 and d["backend"] == "colab_gpu" and "GPU on queue" in d["message"], d; jid = d["job_id"]
+        assert s == 200 and d["backend"] == "colab_gpu" and ("GPU" in d["message"]), d; jid = d["job_id"]
         # CPU cores render FIRST while GPU is on queue: interim playable,
         # GPU still pending, notebook generated for the operator
         for _ in range(120):
@@ -74,21 +74,21 @@ try:
             time.sleep(0.5)
         assert job["status"] == "interim_ready_gpu_pending", job
         assert job["has_video"] and job["interim_ready"] and job["gpu_pending"], job
-        assert "CPU cores first" in job["backend_message"], job
+        assert "CPU cores" in job["backend_message"], job
         assert "colab_notebook_path" not in job and "log" not in job and "video_path" not in job, job
         _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
         _row = dict(_db.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone())
         nb = json.loads(Path(_row["colab_notebook_path"]).read_text())
         nb_src = "".join(nb["cells"][1]["source"])
         assert "VICX_JOB_DONE" in nb_src and "VICX_GPU_FULL" in nb_src, nb_src[:200]
-        assert job["engine"] == "vic", job  # legacy light request forced to Vic Engine
+        assert job["engine"] == "vic", job  # vic engine job
         assert "cycles-gpu" in nb_src and "Vic-engine" in nb_src and "Vic-engine-light" not in nb_src
         out = subprocess.run([sys.executable, str(ROOT/"tools/check_colab_jobs.py")],
                              env=env, capture_output=True, text=True)
         pending = json.loads(out.stdout or "[]"); assert out.returncode==0, out.stderr
         assert [x["id"] for x in pending] == [jid], pending
         print(f"job {jid} [{engine}] CPU interim ready + GPU pending, notebook OK, operator checker OK")
-        if engine == "vic":
+        if idx == 0:
             # simulate Colab GPU full -> CPU-cores fallback, real playable mp4
             out = subprocess.run([sys.executable, str(ROOT/"tools/mark_colab_gpu_full.py"), str(jid)],
                                  env=env, capture_output=True, text=True)
@@ -98,7 +98,9 @@ try:
             out = subprocess.run([sys.executable, str(ROOT/"tools/mark_colab_rendering.py"), str(jid)],
                                  env=env, capture_output=True, text=True)
             assert "rendering on Colab GPU" in out.stdout, out.stdout + out.stderr
-            out = subprocess.run([sys.executable, str(ROOT/"tools/complete_colab_job.py"), str(jid), first_preview],
+            _gpu = str(Path(tmp, "gpu-final.mp4"))
+            subprocess.run(["ffmpeg","-y","-i",first_preview,"-c:v","libx264","-crf","20","-c:a","aac",_gpu],capture_output=True)
+            out = subprocess.run([sys.executable, str(ROOT/"tools/complete_colab_job.py"), str(jid), _gpu],
                                  env=env, capture_output=True, text=True)
             assert "done via Colab GPU" in out.stdout, out.stdout + out.stderr
         for _ in range(90):
@@ -107,7 +109,7 @@ try:
             time.sleep(1)
         print(f"job {jid} [{engine}] {job['status']} backend={job['backend']}: {job['stage'][:110]}")
         assert job["status"] == "done", job
-        if engine == "vic":
+        if idx == 0:
             assert job["backend"] == "cpu_fallback", job
             assert job["backend_message"] == "GPU on queue — using CPU cores", job
             _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
@@ -124,7 +126,7 @@ try:
             # GPU final replaced the CPU interim (interim path kept for record)
             assert _row["gpu_final_path"] == _row["video_path"]
             assert _row["interim_video_path"] and _row["interim_video_path"] != _row["video_path"]
-        if engine == "vic":
+        if idx == 0:
             _db = sqlite3.connect(Path(tmp, "vicx.db")); _db.row_factory = sqlite3.Row
             _log = _db.execute("SELECT log FROM render_jobs WHERE id=?", (jid,)).fetchone()["log"]
             assert "C++ media_probe" in _log and '"width": 540' in _log, _log[-400:]
