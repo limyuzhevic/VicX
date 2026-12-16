@@ -160,6 +160,21 @@ is used for preview-video frames when present.
   Kilo designs set JSON (name, description, emoji, colours, props, layout,
   mood), saved per-account (`custom_sets`), auto-selected, shown in the grid.
   Themed fallback builder if the AI is busy/off. Also `POST /api/sets/ai`.
+- **3D set viewer:** tap a set to open it in a lightweight game-engine
+  viewer (`public/vendor/vicx3d.js`, ~28KB, no downloads): native
+  **WebGPU** instanced renderer with honest **WebGL fallback** badge, plus
+  a tiny embedded **WebAssembly** module (placement hashing + character
+  bounce) with a WASM ✓ badge. Procedural blocky Roblox-style scene from
+  the set JSON (ground/studs, props as houses/trees/rocket/lava/…, cast
+  placeholders, mood sky). Drag to turn around, pinch/scroll zoom,
+  two-finger/right-drag pan, auto-rotate toggle, reset view, back to Hub.
+- **Tell AI to edit/delete a set:** in the viewer chat or main chat —
+  "edit it: make it night / add lava" (`POST /api/sets/edit`, Kilo with
+  keyword fallback) updates the set JSON and the 3D scene re-renders live;
+  "delete it" (`POST /api/sets/delete`) deletes custom sets. Built-in sets
+  are never changed for everyone: editing one saves your own copy, deleting
+  one hides it for your account only (`hidden_builtin_sets`, restore button
+  in the Hub / `POST /api/sets/unhide`).
 - **Characters:** imported Roblox avatars in their own grid; import by
   username/link inside the Hub, tap to add/remove from the cast (up to 6),
   delete. **My Videos:** finished videos with Download / Save to Pictures.

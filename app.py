@@ -108,7 +108,12 @@ def set_public(row):
             "layout": row["layout"] or "", "source": row["source"] or "ai",
             "created_at": row["created_at"]}
 def all_sets(c, user_id):
-    out = [dict(b, custom=False) for b in BUILTIN_SETS]
+    try:
+        hidden = {r["set_key"] for r in c.execute(
+            "SELECT set_key FROM hidden_builtin_sets WHERE user_id=?", (user_id,))}
+    except Exception:
+        hidden = set()
+    out = [dict(b, custom=False) for b in BUILTIN_SETS if b["key"] not in hidden]
     out += [set_public(r) for r in c.execute(
         "SELECT * FROM custom_sets WHERE user_id=? ORDER BY id DESC", (user_id,))]
     return out
@@ -170,6 +175,59 @@ def save_custom_set(c, user_id, st, source="ai"):
     c.commit()
     row = c.execute("SELECT * FROM custom_sets WHERE id=?", (cur.lastrowid,)).fetchone()
     return set_public(row)
+def update_custom_set(c, user_id, set_id, st):
+    cur = c.execute("UPDATE custom_sets SET name=?,description=?,emoji=?,colors_json=?,"
+                    "props_json=?,layout=?,mood=? WHERE id=? AND user_id=?",
+                    (st["name"], st["description"], st["emoji"], json.dumps(st["colors"]),
+                     json.dumps(st["props"]), st["layout"], st["mood"], set_id, user_id))
+    c.commit()
+    if not cur.rowcount: return None
+    row = c.execute("SELECT * FROM custom_sets WHERE id=?", (set_id,)).fetchone()
+    return set_public(row)
+def edit_set_key(c, user_id, set_key, prompt, on_event=None):
+    """AI-edit a set. Custom sets update in place; builtins are copied to a
+    personal custom set first (builtins themselves never change).
+    Returns (saved_set, source, copied_bool). Raises ValueError."""
+    scene = resolve_set(c, user_id, set_key)
+    if not scene: raise ValueError("pick a set first")
+    st, source = features.edit_set(scene, prompt, on_event=on_event)
+    if scene.get("custom"):
+        saved = update_custom_set(c, user_id, scene["id"], st)
+        if not saved: raise ValueError("that set is not in your Hub")
+        return saved, source, False
+    if c.execute("SELECT COUNT(*) n FROM custom_sets WHERE user_id=?",
+                 (user_id,)).fetchone()["n"] >= 100:
+        raise ValueError("set library full (100) — delete some first")
+    return save_custom_set(c, user_id, st, source), source, True
+def delete_set_key(c, user_id, set_key):
+    """Delete a custom set, or hide a builtin for this account only.
+    Returns (scene_dict, hidden_bool). Raises ValueError."""
+    scene = resolve_set(c, user_id, set_key)
+    if not scene: raise ValueError("pick a set first")
+    if scene.get("custom"):
+        cur = c.execute("DELETE FROM custom_sets WHERE id=? AND user_id=?",
+                        (scene["id"], user_id)); c.commit()
+        if not cur.rowcount: raise ValueError("no such set")
+        hidden = False
+    else:
+        c.execute("INSERT OR IGNORE INTO hidden_builtin_sets(user_id,set_key,created_at) "
+                  "VALUES(?,?,?)", (user_id, scene["key"], time.time())); c.commit()
+        hidden = True
+    sel = hub_selection(c, user_id)
+    if sel["set_key"] == scene["key"]:
+        save_hub_selection(c, user_id, None, sel["character_ids"])
+    return scene, hidden
+_SET_EDIT_INTENT = re.compile(
+    r"^\s*(?:edit|change|update)\s+(?:it|this set|the set|my set)\b[:\s]*(.*)$", re.I)
+_SET_DELETE_INTENT = re.compile(
+    r"^\s*(?:delete|remove)\s+(?:it|this set|the set|my set)\s*[.!]?\s*$", re.I)
+def wants_set_edit(text):
+    m = _SET_EDIT_INTENT.match(text or "")
+    if m and m.group(1).strip(): return m.group(1).strip()
+    m = re.match(r"^\s*make\s+(?:this|the)\s+set\s+(.+)$", text or "", re.I)
+    return m.group(1).strip() if m else None
+def wants_set_delete(text):
+    return bool(_SET_DELETE_INTENT.match(text or ""))
 _SET_INTENT = re.compile(
     r"\b(make|create|design|build|generate)\b[^.!?]{0,60}\bset\b", re.I)
 def wants_set(text):
@@ -337,6 +395,9 @@ def _migrate(c):
       user_id INTEGER, name TEXT, description TEXT, emoji TEXT,
       colors_json TEXT, props_json TEXT, layout TEXT, mood TEXT,
       source TEXT DEFAULT 'ai', created_at REAL)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS hidden_builtin_sets(
+      user_id INTEGER, set_key TEXT, created_at REAL,
+      PRIMARY KEY(user_id,set_key))''')
     c.execute('''CREATE TABLE IF NOT EXISTS hub_prefs(user_id INTEGER PRIMARY KEY,
       set_key TEXT, character_ids_json TEXT, updated_at REAL)''')
     jcols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
@@ -2295,6 +2356,48 @@ class H(BaseHTTPRequestHandler):
             if sel["set_key"] == f"custom:{m.group(1)}":
                 save_hub_selection(c, usr["id"], None, sel["character_ids"])
             return self.send_json({"ok": True})
+        if p == "/api/sets/edit":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            prompt_in = sfield(d, "prompt", "")
+            if prompt_in is None or not prompt_in.strip():
+                return self.send_json({"error": "tell the AI how to edit it"}, 400)
+            if not rate_ok(f"u{usr['id']}", "edit-set", 30, 3600):
+                return self.send_json({"error": "set-editing limit, wait a bit"}, 429)
+            try:
+                saved, source, copied = edit_set_key(
+                    c, usr["id"], d.get("set_key"), prompt_in.strip()[:300])
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 400)
+            sel = hub_selection(c, usr["id"])
+            save_hub_selection(c, usr["id"], saved["key"], sel["character_ids"])
+            return self.send_json({"ok": True, "set": saved, "source": source,
+                "copied": copied,
+                "message": (f"Edited! {saved['emoji']} {saved['name']}" +
+                    (" — saved as your own copy (built-in sets stay original)." if copied
+                     else " — scene updated 🎬"))})
+        if p == "/api/sets/delete":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            try:
+                scene, hidden = delete_set_key(c, usr["id"], d.get("set_key"))
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 400)
+            return self.send_json({"ok": True, "hidden": hidden,
+                "message": (f"Hid {scene['name']} from your Hub (built-in sets "
+                            "can't be deleted for everyone)." if hidden
+                            else f"Deleted {scene['name']} 🗑")})
+        if p == "/api/sets/unhide":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            key_in = d.get("set_key")
+            if key_in:
+                c.execute("DELETE FROM hidden_builtin_sets WHERE user_id=? AND set_key=?",
+                          (usr["id"], key_in))
+            else:
+                c.execute("DELETE FROM hidden_builtin_sets WHERE user_id=?", (usr["id"],))
+            c.commit()
+            return self.send_json({"ok": True, "message": "Built-in sets restored 🎬"})
         if p == "/api/import":
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
@@ -2524,6 +2627,53 @@ class H(BaseHTTPRequestHandler):
                 (chat["id"],)).fetchall()][::-1]
             ai, ai_model, action, ai_info = False, None, None, {}
             created_set = None
+            edit_prompt = wants_set_edit(text)
+            if (edit_prompt or wants_set_delete(text)) and not wants_video(text, history):
+                created_set = None
+                if not scene_set:
+                    reply = ("Pick a set in the Hub first (tap it), then say "
+                             "\"edit it: make it night\" or \"delete it\".")
+                elif wants_set_delete(text):
+                    gone, hidden = delete_set_key(c, usr["id"], scene_set["key"])
+                    reply = (f"Hid {gone['emoji']} **{gone['name']}** from your Hub — "
+                             "built-in sets can't be deleted for everyone, and you can "
+                             "restore them in the Hub." if hidden else
+                             f"Deleted {gone['emoji']} **{gone['name']}** 🗑")
+                    scene_set = None
+                elif not rate_ok(f"u{usr['id']}", "edit-set", 30, 3600):
+                    reply = "Set-editing limit for this hour — wait a bit, then ask again."
+                else:
+                    try:
+                        created_set, source, copied = edit_set_key(
+                            c, usr["id"], scene_set["key"], edit_prompt,
+                            on_event=lambda kind, title, detail, status:
+                                log_activity(chat["id"], usr["id"], run_id, kind, title, detail, status))
+                    except ValueError as e:
+                        reply = str(e)
+                    else:
+                        scene_set = created_set
+                        save_hub_selection(c, usr["id"], created_set["key"],
+                                           [x["id"] for x in cast])
+                        ai = source == "ai"
+                        reply = (f"Edited your set! {created_set['emoji']} **{created_set['name']}**\n"
+                                 f"{created_set['description']}\n"
+                                 f"Props: {', '.join(created_set['props'])}.\n" +
+                                 ("Saved as your own copy — the built-in original is unchanged. "
+                                  if copied else "") +
+                                 "Open it in the Hub to turn it around in 3D 🎬")
+                c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
+                          (chat["id"], "assistant", reply, time.time()))
+                c.execute("UPDATE chats SET updated_at=? WHERE id=?", (time.time(), chat["id"])); c.commit()
+                log_activity(chat["id"], usr["id"], run_id, "thought", "Thought / plan",
+                             "Hub set edit/delete request", "done")
+                log_activity(chat["id"], usr["id"], run_id, "thinking", "Done thinking",
+                             "set updated", "done")
+                return self.send_json({"ok": True, "reply": reply, "ai": ai,
+                    "ai_model": None, "engine": engine, "job_id": None,
+                    "created_set": created_set,
+                    "selection": {"set_key": scene_set["key"] if scene_set else None,
+                                  "character_ids": [x["id"] for x in cast]},
+                    "video_quota": video_quota(c, usr), "run_id": run_id})
             if wants_set(text) and not wants_video(text, history):
                 if not rate_ok(f"u{usr['id']}", "make-set", 20, 3600):
                     reply = "Set-making limit for this hour — wait a bit, then ask again."

@@ -721,6 +721,100 @@ def generate_set(prompt, on_event=None):
         emit("command", "AI set design fell back to themed builder", type(e).__name__, "error")
         return fallback_set(prompt), "fallback"
 
+def fallback_edit_set(current, prompt):
+    """Deterministic keyword edit when AI is off/busy: night/day, lava,
+    snow, beach, spooky, add/remove a prop, rename. Always returns a
+    cleaned full set dict based on `current`."""
+    cur = _clean_set(current, current.get("name") or "set")
+    low = (prompt or "").lower()
+    props = list(cur["props"])
+    def add_prop(p):
+        if p not in props: props.insert(0, p)
+    if re.search(r"\bnight|midnight|dark\b", low):
+        cur["mood"] = "night"; cur["colors"] = ["#0b1026", "#312e81", "#fbbf24"]
+        add_prop("glowing stars"); add_prop("street lamps")
+        if "night" not in cur["name"].lower(): cur["name"] = (cur["name"] + " at Night")[:60]
+    if re.search(r"\bday|sunny|morning|bright\b", low):
+        cur["mood"] = "sunny"; cur["colors"] = ["#38bdf8", "#22c55e", "#fbbf24"]
+        props = [p for p in props if "star" not in p.lower()]
+        cur["name"] = re.sub(r"\s+at Night$", "", cur["name"])
+    if re.search(r"\blava|volcano|magma\b", low):
+        cur["mood"] = "dramatic"; cur["emoji"] = "🌋"
+        cur["colors"] = ["#450a0a", "#f97316", "#facc15"]; add_prop("a lava volcano")
+    if re.search(r"\bsnow|winter|christmas|frozen\b", low):
+        cur["mood"] = "cozy"; cur["emoji"] = "❄️"
+        cur["colors"] = ["#e0f2fe", "#38bdf8", "#ef4444"]
+        add_prop("snowy rooftops"); add_prop("a snowman")
+    if re.search(r"\bbeach|ocean|island\b", low):
+        cur["mood"] = "sunny"; cur["emoji"] = "🏖️"
+        cur["colors"] = ["#0ea5e9", "#fde68a", "#fb7185"]
+        add_prop("striped umbrellas"); add_prop("sandcastles")
+    if re.search(r"\bspooky|haunted|ghost|halloween|scary\b", low):
+        cur["mood"] = "spooky"; cur["emoji"] = "👻"
+        cur["colors"] = ["#1e1b4b", "#312e81", "#a3e635"]
+        add_prop("cobwebs"); add_prop("flickering lanterns")
+    m = re.search(r"\b(?:add|put|include)\s+(?:a|an|some|the)?\s*([a-z0-9 '\-]{2,40})", low)
+    if m:
+        thing = re.sub(r"\b(please|to it|in it|there)\b.*$", "", m.group(1)).strip(" .!")
+        if thing and thing not in ("night", "lava", "snow"):
+            add_prop(thing[:60])
+    m = re.search(r"\b(?:remove|delete|take away|no more)\s+(?:the|a|an)?\s*([a-z0-9 '\-]{2,40})", low)
+    if m:
+        thing = m.group(1).strip(" .!")
+        props = [p for p in props if thing not in p.lower()] or props
+    m = re.search(r"\brename(?: it)?(?: to)?\s+([a-z0-9 '\-]{2,48})", low)
+    if m: cur["name"] = m.group(1).strip(" .!").title()[:60]
+    cur["props"] = props[:8]
+    cur["description"] = (cur["description"] + f" Edited: {prompt.strip()[:90]}")[:240] \
+        if prompt.strip() else cur["description"]
+    return _clean_set(cur, cur["name"])
+
+def edit_set(current, prompt, on_event=None):
+    """AI-edit an existing set JSON via Kilo; keyword fallback if AI is
+    off/busy/unparseable. Returns (set_dict, source) ai|fallback."""
+    prompt = re.sub(r"\s+", " ", str(prompt or "")).strip()[:300]
+    def emit(kind, title, detail="", status="done"):
+        if on_event:
+            try: on_event(kind, title, detail, status)
+            except Exception: pass
+    if os.environ.get("VICX_AI", "1") == "0":
+        return fallback_edit_set(current, prompt), "fallback"
+    cfg = load_secrets(); model = cfg.get("kilo_model") or "kilo-auto/free"
+    base = {k: current.get(k) for k in
+            ("name", "description", "emoji", "colors", "props", "layout", "mood")}
+    msgs = [{"role": "system", "content":
+             "You edit Roblox-style scene sets for vertical town-story videos. "
+             "Reply with ONLY the full updated JSON object, no markdown: "
+             '{"name":"...","description":"...","emoji":"one emoji","colors":["#rrggbb","#rrggbb","#rrggbb"],'
+             '"props":["...","...","...","..."],"layout":"...","mood":"..."}. '
+             "Keep what the user did not ask to change. Props must be concrete "
+             "blocky 3D things (houses, trees, lava volcano, lamps, desks...)."},
+            {"role": "user", "content":
+             f"Current set: {json.dumps(base)}\nEdit it: {prompt}"}]
+    headers = {"User-Agent": "vicx", "Content-Type": "application/json", "Accept": "application/json"}
+    if cfg.get("kilo_api_key"): headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
+    emit("command", "Asking AI to edit your set", prompt[:80], "running")
+    try:
+        req = urllib.request.Request(kilo_base() + "/api/gateway/chat/completions",
+            data=json.dumps({"model": model, "messages": msgs, "max_tokens": 700,
+                             "temperature": 0.7}).encode(), headers=headers)
+        with _open(req, timeout=60) as r:
+            data = json.loads(_read_bounded(r).decode("utf8", "replace"))
+        reply = _kilo_content(data)
+        m = re.search(r"\{.*\}", reply, re.S)
+        parsed = json.loads(m.group(0)) if m else None
+        if isinstance(parsed, dict) and (parsed.get("name") or parsed.get("props")):
+            # fill any fields the model dropped from the current set
+            for k, v in base.items():
+                if not parsed.get(k): parsed[k] = v
+            out = _clean_set(parsed, base.get("name") or prompt)
+            emit("command", "AI set edited", out["name"], "done")
+            return out, "ai"
+        raise ValueError("unparseable set")
+    except Exception as e:
+        emit("command", "AI set edit fell back to keyword editor", type(e).__name__, "error")
+        return fallback_edit_set(current, prompt), "fallback"
+
 # ---------- AI suggestion chips ("Try:" above the chat bar) ----------
 # Short tappable next messages, generated by Kilo (kilo-auto/free) from the
 # chat context, cached briefly per chat state, with context-aware fallbacks

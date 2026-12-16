@@ -2,7 +2,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-16-hub-1">
+<meta name="vicx-version" content="2026-12-16-hub-3d-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>VicX beta — Chat. Pick a rule. Get a town story.</title>
 <link rel="icon" id="favicon">
@@ -341,6 +341,42 @@ body.light .selchip{background:rgba(34,197,94,.16);color:#14532d}
  .hubcard small{display:none}.hubbody{padding:8px 10px 12px}
  .hubgrid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px}}
 @media(prefers-reduced-transparency:reduce){.hubcard,.setcard,.charcard{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
+/* ===== 3D set viewer (WebGPU/WebGL + WASM) ===== */
+.viewerwrap{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;
+ background:rgba(0,0,0,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:10px}
+.viewercard{width:min(860px,100%);max-height:calc(var(--app-h,100dvh) - 20px);overflow-y:auto;overscroll-behavior:contain;
+ border-radius:26px;padding:14px;color:inherit;
+ background:linear-gradient(150deg,rgba(255,255,255,.16),rgba(255,255,255,.05) 45%,rgba(56,189,248,.10));
+ border:1px solid var(--edge);box-shadow:var(--spec),0 30px 80px rgba(0,0,0,.55);
+ backdrop-filter:blur(24px) saturate(170%);-webkit-backdrop-filter:blur(24px) saturate(170%)}
+.viewerhead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.viewerhead b{font-size:17px}.enginebadge{flex:none;font-size:11px;font-weight:800;padding:5px 9px;border-radius:999px;
+ background:rgba(34,197,94,.16);color:#86efac;border:1px solid rgba(34,197,94,.45)}
+.viewerstage{position:relative;border-radius:20px;overflow:hidden;border:1px solid rgba(255,255,255,.16);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+.viewercanvas{display:block;width:100%;height:min(52dvh,460px);min-height:300px;cursor:grab;touch-action:none}
+.viewercanvas:active{cursor:grabbing}
+.viewerhint{position:absolute;left:10px;bottom:9px;font-size:11.5px;font-weight:700;color:#fff;
+ background:rgba(0,0,0,.45);padding:5px 10px;border-radius:999px;pointer-events:none}
+.viewertools{display:flex;gap:7px;flex-wrap:wrap;margin:11px 0 4px}
+.viewertools .alt.on{background:rgba(34,197,94,.2)!important;color:#86efac!important;border-color:rgba(34,197,94,.55)!important}
+.viewertools .danger{color:#fca5a5!important}
+.viewerdesc{font-size:13.5px;line-height:1.55;margin:8px 2px}
+.viewerlog{display:flex;flex-direction:column;gap:5px;font-size:13px;line-height:1.5;margin:8px 0;
+ max-height:118px;overflow-y:auto}
+.viewerlog div{background:rgba(127,127,127,.13);border:1px solid rgba(127,127,127,.18);
+ border-radius:14px;padding:8px 11px}
+.setcard .open3d{margin-top:9px;display:inline-block;font-size:11.5px;font-weight:800;color:#7dd3fc}
+body.light .viewercard{background:linear-gradient(150deg,rgba(255,255,255,.92),rgba(255,255,255,.72));color:#111}
+body.light .enginebadge{color:#14532d}
+body.light .viewertools .alt.on{color:#14532d!important}
+body.light .viewertools .danger{color:#b91c1c!important}
+body.light .setcard .open3d{color:#0369a1}
+@media(max-width:760px){.viewerwrap{padding:0}.viewercard{border-radius:22px 22px 0 0;padding:12px}
+ .viewercanvas{height:44dvh;min-height:270px}.viewerhead b{font-size:15px}
+ .enginebadge{font-size:10px;padding:4px 7px}}
+@media(prefers-reduced-transparency:reduce){.viewercard{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
+
 </style></head><body>
 <script>try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');
 var _acc=localStorage.getItem('vicx-accent');if(_acc)document.body.dataset.accent=_acc;}catch(e){}</script>
@@ -610,6 +646,85 @@ function ActivityPanel({events,busy,elapsed}){
   </div>;
 }
 
+function loadVicX3D(){if(window.VicX3D)return Promise.resolve(window.VicX3D);
+  if(window.__vicx3dLoading)return window.__vicx3dLoading;
+  window.__vicx3dLoading=new Promise((resolve,reject)=>{
+    const sc=document.createElement('script');sc.src='/public/vendor/vicx3d.js';
+    sc.onload=()=>window.VicX3D?resolve(window.VicX3D):reject(new Error('3D engine failed to load'));
+    sc.onerror=()=>reject(new Error('3D engine failed to load — check connection'));
+    document.head.appendChild(sc);});
+  return window.__vicx3dLoading;}
+function SetViewer({set,selected,onClose,onEdited,onDeleted,onSelect}){
+  const canvasRef=useRef(null),engineRef=useRef(null);
+  const [cur,setCur]=useState(set),[info,setInfo]=useState({renderer:'starting…',wasm:false,boxes:0});
+  const [auto,setAuto]=useState(true),[prompt,setPrompt]=useState(''),[busy,setBusy]=useState(false);
+  const [log,setLog]=useState(['Drag to turn it around · pinch or scroll to zoom · two fingers / right-drag to pan. Tell the AI below: “edit it: make it night” or “delete it”.']);
+  useEffect(()=>{let dead=false;
+    loadVicX3D().then(lib=>{if(dead||!canvasRef.current)return;
+      engineRef.current=lib.mount(canvasRef.current,cur,{autoRotate:true,
+        onInfo:i=>{if(!dead)setInfo(i);},
+        onInteract:()=>{if(!dead)setAuto(false);}});
+    }).catch(e=>{if(!dead){setInfo({renderer:'3D unavailable',wasm:false,boxes:0});
+      setLog(l=>[...l,'⚠️ '+e.message]);}});
+    return ()=>{dead=true;if(engineRef.current)engineRef.current.destroy();engineRef.current=null;};
+  },[]);
+  function say(t){setLog(l=>[...l.slice(-5),t]);}
+  async function doEdit(text){
+    const p=(text||prompt).trim();if(!p||busy)return;
+    if(/^(delete|remove)\s+(it|this set|the set)\.?$/i.test(p)){doDelete();return;}
+    const clean=p.replace(/^(edit|change|update)\s+(it|this set|the set)\b[:\s]*/i,'');
+    setBusy(true);say('🧑 '+p);setPrompt('');
+    try{const d=await post('/api/sets/edit',{set_key:cur.key,prompt:clean});
+      setCur(d.set);if(engineRef.current)engineRef.current.setSet(d.set);
+      say('🤖 '+d.message+' Props: '+(d.set.props||[]).join(', '));
+      onEdited(d.set);
+    }catch(e){say('⚠️ '+e.message);}finally{setBusy(false);}}
+  async function doDelete(){
+    if(busy)return;
+    const what=cur.custom?('Delete set '+cur.name+' forever?')
+      :('Hide '+cur.name+' from your Hub? Built-in sets can\'t be deleted for everyone — editing one saves your own copy.');
+    if(!confirm(what))return;
+    setBusy(true);
+    try{const d=await post('/api/sets/delete',{set_key:cur.key});
+      onDeleted(cur,d.message);onClose();
+    }catch(e){say('⚠️ '+e.message);setBusy(false);}}
+  return <div className="viewerwrap" role="dialog" aria-label={'3D viewer: '+cur.name}>
+    <div className="viewercard">
+      <div className="viewerhead">
+        <button className="alt" onClick={onClose}>← Hub</button>
+        <div style={{minWidth:0}}><b>{cur.emoji} {cur.name}</b>
+          <small style={{display:'block',opacity:.65}}>{cur.mood} · {cur.custom?'your set':'built-in set'}</small></div>
+        <span className="sp"></span>
+        <span className="enginebadge" title="Rendering engine">{info.renderer==='WebGPU'?'⚡ WebGPU':info.renderer}</span>
+        <span className="enginebadge" title="WebAssembly placement + physics-lite">{info.wasm?'🧩 WASM ✓':'🧩 WASM…'}</span>
+      </div>
+      <div className="viewerstage">
+        <canvas ref={canvasRef} className="viewercanvas" aria-label="3D set — drag to turn around"></canvas>
+        <div className="viewerhint">↔ drag to turn · pinch/scroll zoom</div>
+      </div>
+      <div className="viewertools">
+        <button className={'alt'+(auto?' on':'')} onClick={()=>{const v=!auto;setAuto(v);
+          if(engineRef.current)engineRef.current.setAutoRotate(v);}}>{auto?'⏸ Auto-rotate':'▶ Auto-rotate'}</button>
+        <button className="alt" onClick={()=>{if(engineRef.current)engineRef.current.resetView();}}>⌂ Reset view</button>
+        <button className={'alt'+(selected?' on':'')} onClick={()=>onSelect(cur)}>
+          {selected?'✓ Selected for next video':'🎬 Use for next video'}</button>
+        <button className="alt danger" disabled={busy} onClick={doDelete}>🗑 {cur.custom?'Delete it':'Hide it'}</button>
+      </div>
+      <p className="viewerdesc">{cur.description}<br/>
+        <span style={{opacity:.7}}>{(cur.props||[]).join(' · ')}{cur.layout?' — '+cur.layout:''}</span></p>
+      <div className="viewerlog">{log.map((t,i)=><div key={i}>{t}</div>)}</div>
+      <div className="tryrow" style={{margin:'2px 0 8px'}}><span className="trylabel">Try:</span>
+        {['edit it: make it night','edit it: add lava','edit it: make it snow','delete it'].map((s,i)=>
+          <button key={i} disabled={busy} onClick={()=>doEdit(s)}>{s}</button>)}</div>
+      <div className="sendrow">
+        <textarea rows="1" placeholder="Tell the AI: edit it: make it night / add a rocket… or delete it"
+          value={prompt} onChange={e=>setPrompt(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();doEdit();}}}/>
+        <button className="sendbtn" disabled={busy||!prompt.trim()} onClick={()=>doEdit()}>{busy?'…':'Send'}</button>
+      </div>
+    </div>
+  </div>;
+}
 function ChatApp({me,unlock}){
   const [chats,setChats]=useState([]),[current,setCurrent]=useState(null),[msgs,setMsgs]=useState([]);
   const [engines,setEngines]=useState([]),[rules,setRules]=useState([]),[engine,setEngine]=useState('vic');
@@ -622,7 +737,7 @@ function ChatApp({me,unlock}){
   const [chars,setChars]=useState([]),[charId,setCharId]=useState(null),[importLink,setImportLink]=useState(''),[showImport,setShowImport]=useState(false),[importMsg,setImportMsg]=useState('');
   const [view,setView]=useState('chat'),[hubTab,setHubTab]=useState('sets'),[hubSets,setHubSets]=useState([]),
         [hubVideos,setHubVideos]=useState([]),[setKey,setSetKey]=useState(null),[castIds,setCastIds]=useState([]),
-        [hubSearch,setHubSearch]=useState(''),[hubMsg,setHubMsg]=useState('');
+        [hubSearch,setHubSearch]=useState(''),[hubMsg,setHubMsg]=useState(''),[viewerSet,setViewerSet]=useState(null);
   const msgsRef=useRef(null);
   const [dismissed,setDismissed]=useState(()=>{try{return JSON.parse(localStorage.getItem('vicx-dismissed-jobs')||'[]');}catch(e){return[];}});
   const [importBusy,setImportBusy]=useState(false);
@@ -805,11 +920,11 @@ function ChatApp({me,unlock}){
           {hubTab==='sets'&&<div>
             <input className="hubsearch" placeholder="🔎 Search sets…" value={hubSearch}
               onChange={e=>setHubSearch(e.target.value)}/>
-            <p className="hubhint">Tap a set to use it in your next video. Want a new one? Tell the AI in the chat below: <b>“make a spooky school set”</b> ✨</p>
+            <p className="hubhint">Tap a set to open it in 3D and turn it around. Want a new one? Tell the AI in the chat below: <b>“make a spooky school set”</b> ✨</p>
             <div className="hubgrid">
               {hubSets.filter(x=>!hubSearch||(x.name+' '+x.description+' '+(x.props||[]).join(' ')).toLowerCase().includes(hubSearch.toLowerCase())).map(x=>
               <div key={x.key} className={'setcard'+(setKey===x.key?' on':'')} role="button" tabIndex="0"
-                onClick={()=>saveSelection(setKey===x.key?null:x.key,castIds)}>
+                onClick={()=>{saveSelection(x.key,castIds);setViewerSet(x);}}>
                 {x.custom&&<button className="del" aria-label={'Delete set '+x.name} onClick={async e=>{e.stopPropagation();
                   if(confirm('Delete set '+x.name+'?')){await post('/api/sets/'+x.id+'/delete');
                     if(setKey===x.key)setSetKey(null);loadHub();}}}>🗑</button>}
@@ -818,10 +933,14 @@ function ChatApp({me,unlock}){
                 <span className="swrow">{(x.colors||[]).map((col,i)=><span key={i} className="sw" style={{background:col}}/>)}</span>
                 <span className="props">{(x.props||[]).join(' · ')}</span>
                 {setKey===x.key&&<span className="selbadge">✓ Selected for next video</span>}
+                <span className="open3d">🧊 Open in 3D — turn it around</span>
                 {x.custom&&<span className="props">{x.source==='ai'?'✨ AI-made · yours':'Yours'}</span>}
               </div>)}
             </div>
             {hubSets.length===0&&<p className="hubhint">Loading sets…</p>}
+            <button className="alt" style={{marginTop:10}} onClick={async()=>{
+              const d=await post('/api/sets/unhide',{});setHubMsg(d.message);loadHub();}}>
+              ↩ Restore hidden built-in sets</button>
           </div>}
           {hubTab==='characters'&&<div>
             <p className="hubhint">Import a Roblox avatar, then tap characters to add them to your cast (up to 6).</p>
@@ -890,6 +1009,11 @@ function ChatApp({me,unlock}){
         </div>
       </div></div>
     </div>
+  {viewerSet&&<SetViewer set={viewerSet} selected={setKey===viewerSet.key}
+      onClose={()=>setViewerSet(null)}
+      onSelect={st=>saveSelection(st.key,castIds)}
+      onEdited={st=>{setViewerSet(st);saveSelection(st.key,castIds);loadHub();}}
+      onDeleted={(st,msg)=>{if(setKey===st.key)setSetKey(null);setHubMsg(msg);loadHub();}}/>}
   {panel&&<div className="panelmodal" onClick={()=>setPanel(null)}>
       <div className="panelcard" onClick={e=>e.stopPropagation()}>
         <div style={{display:'flex',alignItems:'center'}}><h2 style={{margin:'0 auto 0 0'}}>
