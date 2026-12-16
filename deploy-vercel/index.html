@@ -5,7 +5,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-17-figma-full-workspace-hub-import-modern">
+<meta name="vicx-version" content="2026-12-17-figma-full-workspace-hub-import-modern-verify">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <title>vicX — Your AI-powered Roblox maker</title>
 <meta name="description" content="A workspace for building Roblox experiences, from your first prompt to your next playtest.">
@@ -537,11 +537,11 @@ function Onboarding({initial,close,finish}){
       const d=await post('/api/proof',{pending_token:token,data_base64:proof.b64});
       setMsg(d.message||'Application sent!');
       if(d.status==='approved'){setStep('sent');}
-      else if(d.status==='rejected'){setProof(null);setProofName('');}
+      else if(d.status==='rejected'||d.status==='resubmit'){setProof(null);setProofName('');}
       else setStep('sent');});};
   return <Modal title={title} close={close}>
     <p className="modal-sub">{step==='code'?'We emailed a 6-digit code to your Gmail. It expires in 30 minutes — check spam too.':
-      step==='proof'?'Show a screenshot proving you are subscribed. Auto-checking your subscription picture starts when you send — the owner reviews anything unsure.':
+      step==='proof'?'Show a screenshot proving you are subscribed. VicVerify (our AI verification bot) checks your account + picture automatically — if it is unsure, it will ask you to send a clearer picture again.':
       step==='sent'?'Your application is in. Login unlocks as soon as it is approved.':
       'Verify your Gmail, upload subscription proof, and login unlocks after approval.'}</p>
     {(step==='signup'||step==='signin')&&<div className="googlewrap">
@@ -575,7 +575,7 @@ function Onboarding({initial,close,finish}){
         const d=await post('/api/resend-code',{pending_token:token});setMsg(d.message||'New code sent.');})}>Resend code</button>}
     </form>}
     {step==='sent'&&<div className="sentbox"><h3>Application sent! ✅</h3>
-      <p>{msg||'The owner personally checks your Gmail + subscription picture. Login unlocks after approval.'}</p>
+      <p>{msg||'VicVerify checks your account + subscription picture automatically. Login unlocks after approval.'}</p>
       <p style={{marginTop:16}}><button className="primary" onClick={()=>{setStep('signin');setMsg('');}}>Go to Sign in</button></p></div>}
     {(step==='signup'||step==='signin')&&<button className="switchlink" onClick={()=>{setError('');setMsg('');setStep(step==='signup'?'signin':'signup');}}>{step==='signup'?'Already have an account? Sign in':'New to '+brandName+'? Sign up'}</button>}
   </Modal>;}
@@ -892,7 +892,9 @@ const SECRET_LABELS=[
   ['smtp_password','SMTP app password','password','Gmail app password'],
   ['smtp_from','SMTP from','text','vicX <you@gmail.com>'],
   ['google_client_id','Google Sign-In client ID','text','…apps.googleusercontent.com'],
-  ['proof_channel_names','Subscription auto-check channel names','text','notvicbread, vic bread'],
+  ['proof_channel_names','VicVerify channel names','text','notvicbread, vic bread'],
+  ['vicverify_accept_confidence','VicVerify accept confidence (0.5-0.99)','text','0.75'],
+  ['vicverify_decline_confidence','VicVerify decline confidence (0.5-0.99)','text','0.75'],
   ['owner_notify_email','Owner notify email','text','you@gmail.com'],
   ['discord_webhook_url','Discord webhook URL (alerts)','password','https://discord.com/api/webhooks/…'],
 ];
@@ -938,11 +940,23 @@ function AdminPanel({close}){
       {an.vicguard.checks&&Object.keys(an.vicguard.checks).map(k=><p key={k} className="muted" style={{fontSize:13,margin:'4px 0'}}>
         {an.vicguard.checks[k].ok?'✅':'❌'} {k}{an.vicguard.checks[k].detail?(' — '+an.vicguard.checks[k].detail):''}</p>)}
     </div>}
+    {an&&an.vicverify&&<div className="admin-user"><b>✅ VicVerify verification bot</b>
+      <p className="muted" style={{fontSize:14,margin:'6px 0'}}>{an.vicverify.running?'Running':'Not running'}
+      {' · auto-accepted '+an.vicverify.auto_accepted+' · auto-declined '+an.vicverify.auto_declined
+       +' · asked resubmit '+an.vicverify.asked_resubmit+' · sent to owner '+an.vicverify.sent_to_owner}
+      {' · waiting resubmit '+an.vicverify.waiting_resubmit+' · waiting you '+an.vicverify.waiting_owner+' · queued '+an.vicverify.queued}
+      {an.vicverify.age_sec!=null?(' · heartbeat '+an.vicverify.age_sec+'s ago'):''}</p>
+      <p className="muted" style={{fontSize:13,margin:'4px 0'}}>Unsure pictures: applicant is asked to send a clearer one again (up to {an.vicverify.max_resubmits} resubmits), then it comes to you. Channel names + confidence thresholds are in Settings below.</p>
+      {(an.vicverify.recent||[]).map(r=><p key={r.id} className="muted" style={{fontSize:13,margin:'4px 0'}}>
+        {r.decision==='accept'?'✅':r.decision==='decline'?'❌':r.decision==='resubmit'?'🔁':'👀'} {r.username} · {r.decision}
+        {r.confidence!=null?(' · '+Math.round(r.confidence*100)+'%'):''}{r.reason?(' · '+r.reason):''}
+        {r.flags&&r.flags.length?(' · flags: '+r.flags.join(', ')):''}</p>)}
+    </div>}
     <h3 className="modal-title" style={{fontSize:20,marginTop:28}}>Pending applications · {pending.length}</h3>
     {apps===null?<p className="muted">Loading…</p>:pending.length===0?<p className="muted">No pending applications.</p>:
       pending.map(a=><div key={a.id} className="admin-user">
         <b>{a.username}</b> <span className="muted">{a.email}</span>
-        {a.auto_decision&&<p className="muted" style={{fontSize:14}}>auto-check: {a.auto_decision}
+        {a.auto_decision&&<p className="muted" style={{fontSize:14}}>VicVerify: {a.auto_decision}
           {a.auto_confidence!=null?(' · '+Math.round(a.auto_confidence*100)+'%'):''}{a.auto_reason?(' · '+a.auto_reason):''}</p>}
         {a.has_proof?<ProofImg id={a.id}/>:<p className="muted">No proof picture.</p>}
         <div className="vrow"><button className="primary" onClick={()=>decide(a.id,'approve')}>✅ Approve</button>
@@ -979,7 +993,7 @@ function AdminPanel({close}){
           defaultValue={key==='kilo_model'&&sec?sec.kilo_model:key==='workink_link_url'&&sec?sec.workink_link_url:
             key==='workink_link_id'&&sec?sec.workink_link_id:key==='mail_from'&&sec?sec.mail_from:
             key==='smtp_host'&&sec?sec.smtp_host:key==='smtp_port'&&sec?sec.smtp_port:key==='smtp_user'&&sec?sec.smtp_user:key==='smtp_from'&&sec?sec.smtp_from:key==='google_client_id'&&sec?sec.google_client_id:
-            key==='proof_channel_names'&&sec?sec.proof_channel_names:key==='owner_notify_email'&&sec?sec.owner_notify_email:''}
+            key==='proof_channel_names'&&sec?sec.proof_channel_names:key==='vicverify_accept_confidence'&&sec?sec.vicverify_accept_confidence:key==='vicverify_decline_confidence'&&sec?sec.vicverify_decline_confidence:key==='owner_notify_email'&&sec?sec.owner_notify_email:''}
           onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
       <button className="primary" onClick={async()=>{try{const d=await post('/api/admin/secrets',form);
         setSec(d.secrets);setForm({});setMsg('Saved securely ✓');}catch(e){setMsg('');setErr(e.message);}}}>Save keys</button>

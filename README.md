@@ -44,16 +44,26 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`.
   owner approval still follow verification.
 - **Owner approval:** subscription-proof picture upload (PNG/JPG/WebP, ≤5 MB,
   magic-byte checked) → status `pending`, login blocked (403) until approved.
-- **Subscription auto-check:** on proof upload the picture is checked
-  automatically (OCR text rules if tesseract is installed, else Kilo vision):
-  clearly subscribed to the owner's channel → auto-accept, clearly not
-  (Subscribe/Follow button, unrelated picture) → auto-decline, uncertain →
-  stays `pending` for owner manual approve/reject at `/admin` (auto result +
-  reason shown on the application card). Owner is notified of every decision
-  via the Zapier owner-alert Zap (Gmail), a Discord webhook if configured in
-  Admin, or email via the codes Zap. Settings in Admin → API keys:
-  auto-check on/off, channel names (default notvicbread/vic bread/vic_bread/
-  vicbread; env `VICX_PROOF_CHANNELS`), owner notify email, Discord webhook.
+- **✅ VicVerify (automated verification bot):** `vicverify.py` +
+  `tools/vicverify.py` daemon (systemd `vicx-vicverify.service`, swept by
+  MiniBot/VicGuard/watchdog). On proof upload it checks the account
+  (email code verified, Gmail alias duplicates, IP-hash abuse), the
+  picture (real image, SHA-256 fingerprint — same picture reused by
+  another account = fraud decline, edited/low-res signals), then AI
+  vision (OCR rules if tesseract is installed, else Kilo vision strict
+  JSON: platform/channel/Subscribed state). Server-side decision:
+  clearly subscribed → auto-accept; clearly not / wrong channel /
+  reused proof → auto-decline (re-apply); **unsure → applicant is asked
+  to send a clearer picture again (up to 2 resubmits)**; still unsure,
+  AI down after one retry, or abuse flags → owner manual queue at
+  `/admin`. Never fake-accepts. Every decision is logged in
+  `vicverify_decisions` + shown on the Admin VicVerify card (counts,
+  recent decisions, heartbeat); owner notified of every decision
+  (SMTP/Zapier/Discord webhook). Settings in Admin → API keys:
+  auto-check on/off, VicVerify channel names (default notvicbread/vic
+  bread/vic_bread/vicbread), accept/decline confidence thresholds,
+  owner notify email, Discord webhook. Manual:
+  `python3 tools/vicverify.py --once|--status`.
 - **Kilo Code AI chat:** real AI replies via Kilo legacy gateway
   `https://api.kilo.ai/api/gateway/chat/completions`, model `kilo-auto/free`
   (server-side only). Works with no key (free limit); owner can paste a Kilo

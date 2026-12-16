@@ -31,8 +31,8 @@ print("classify_proof_text OK")
 # --- frontend markers (both copies) ---
 pub = (ROOT / "public/index.html").read_text()
 assert pub == (ROOT / "deploy-vercel/index.html").read_text()
-for marker in ("Auto-checking your subscription picture", "auto-check:",
-               "Subscription auto-check", "proof_channel_names",
+for marker in ("VicVerify", "send a clearer picture again",
+               "VicVerify channel names", "proof_channel_names",
                "owner_notify_email", "discord_webhook_url"):
     assert marker in pub, marker
 print("frontend markers OK")
@@ -50,6 +50,9 @@ def sample_png(width, lines):
 ACCEPT = sample_png(800, ["notvicbread", "12K subscribers", "[ Subscribed ]"])
 DECLINE = sample_png(801, ["notvicbread", "12K subscribers", "[ Subscribe ]"])
 UNSURE = sample_png(802, ["blurry screenshot", "???"])
+# same verdict width, different bytes: reusing autoyes' exact picture is
+# now (correctly) a VicVerify fraud decline, so re-apply uses its own
+ACCEPT2 = sample_png(800, ["notvicbread", "12K subscribers", "[ Subscribed ]", "autono"])
 
 # --- mock Kilo vision + mock Zapier webhook capture ---
 captured = []          # zapier payloads (code emails + owner alerts)
@@ -159,26 +162,35 @@ try:
     s, d = call(opener(), "/api/login", {"identifier": "autono", "password": "password123"})
     assert s == 200 and d["status"] == "rejected" and d["pending_token"], d
     s, d = call(op, "/api/proof", {"pending_token": d["pending_token"],
-                                   "data_base64": ACCEPT})
+                                   "data_base64": ACCEPT2})
     assert s == 200 and d["status"] == "approved", d
     print("auto-decline + re-apply accept OK")
 
-    # 3) uncertain -> pending, owner manual approve still works
+    # 3) uncertain -> VicVerify asks to send again (x2), then owner manual
     tok = signup_verified(op, "autounsure")
+    s, d = call(op, "/api/proof", {"pending_token": tok, "data_base64": UNSURE})
+    assert s == 200 and d["status"] == "resubmit" and d["step"] == 3, d
+    assert d["resubmits_left"] == 1 and "clearer" in d["message"], d
+    assert any("clearer picture" in m["subject"] for m in owner_alerts()), owner_alerts()
+    s, d = call(op, "/api/proof", {"pending_token": tok, "data_base64": UNSURE})
+    assert s == 200 and d["status"] == "resubmit" and d["resubmits_left"] == 0, d
     s, d = call(op, "/api/proof", {"pending_token": tok, "data_base64": UNSURE})
     assert s == 200 and d["status"] == "pending" and d["step"] == 4, d
     assert any("needs your check" in m["subject"] for m in owner_alerts()), owner_alerts()
     s, d = call(aop, "/api/login", {"identifier": "vic", "password": "owner-test-pw-123"})
     assert s == 200, d
     s, d = call(aop, "/api/admin/applications")
-    by_name = {a["username"]: a for a in d["applications"]}
+    by_name = {}
+    for a in d["applications"]:  # id DESC: first seen = latest
+        by_name.setdefault(a["username"], a)
     assert by_name["autoyes"]["auto_decision"] == "accept", by_name
     assert by_name["autounsure"]["status"] == "pending", by_name
-    assert by_name["autounsure"]["auto_decision"] == "uncertain", by_name
+    assert by_name["autounsure"]["auto_decision"] == "manual", by_name
+    assert by_name["autounsure"]["verify_state"] == "manual", by_name
     s, d = call(aop, f"/api/admin/applications/{by_name['autounsure']['id']}/approve", {})
     assert s == 200 and d["status"] == "approved", d
-    assert len(vision_prompts) == 4, vision_prompts
-    print("uncertain -> owner manual approve OK")
+    assert len(vision_prompts) == 6, vision_prompts
+    print("uncertain -> resubmit x2 -> owner manual approve OK")
     print("ALL TESTS PASSED")
 finally:
     proc.terminate()

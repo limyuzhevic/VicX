@@ -1,0 +1,31 @@
+[Unit]
+Description=VicX VicVerify (automated account + subscription verification bot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/vicx-app
+# Egress proxy without credentials (Kilo vision calls). No secrets in
+# this unit: Kilo/mail keys stay in data/secrets.json (0600).
+# Parent is PID 1: agent/cron-session-spawned processes are killed
+# when the session ends even with setsid/nohup (2026-12-16/17).
+Environment=HOME=/home/hatch
+Environment=https_proxy=http://hatch-egress-proxy:3128
+Environment=http_proxy=http://hatch-egress-proxy:3128
+Environment=HTTPS_PROXY=http://hatch-egress-proxy:3128
+Environment=HTTP_PROXY=http://hatch-egress-proxy:3128
+Environment=no_proxy=localhost,127.0.0.1,::1
+Environment=NO_PROXY=localhost,127.0.0.1,::1
+Environment=PYTHONUNBUFFERED=1
+# tools/vicverify.py: flock single-instance, sweeps queued proof
+# applications through the VicVerify pipeline, heartbeat to
+# data/vicverify-status.json, logs data/vicverify.log.
+ExecStart=/usr/bin/python3 /home/hatch/workspace/vicx-app/tools/vicverify.py
+Restart=always
+RestartSec=5
+KillMode=process
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

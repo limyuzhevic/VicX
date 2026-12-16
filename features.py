@@ -18,6 +18,7 @@ SECRET_FIELDS = ("roblox_open_cloud_api_key", "workink_api_key",
                  "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from",
                  "zapier_webhook_url", "zapier_webhook_secret", "zapier_alerts_webhook_url", "google_client_id",
                  "proof_auto_check", "proof_channel_names", "owner_notify_email",
+                 "vicverify_accept_confidence", "vicverify_decline_confidence",
                  "discord_webhook_url")
 ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_API_KEY"),
            "workink_api_key": ("WORKINK_API_KEY",),
@@ -36,6 +37,8 @@ ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_AP
            "zapier_alerts_webhook_url": ("VICX_ZAPIER_ALERTS_WEBHOOK_URL",),
            "proof_auto_check": ("VICX_PROOF_AUTOCHECK",),
            "proof_channel_names": ("VICX_PROOF_CHANNELS",),
+           "vicverify_accept_confidence": ("VICX_VICVERIFY_ACCEPT_CONF",),
+           "vicverify_decline_confidence": ("VICX_VICVERIFY_DECLINE_CONF",),
            "owner_notify_email": ("VICX_OWNER_EMAIL",),
            "discord_webhook_url": ("VICX_DISCORD_WEBHOOK_URL",),
            "google_client_id": ("GOOGLE_CLIENT_ID", "VICX_GOOGLE_CLIENT_ID")}
@@ -189,6 +192,8 @@ def secrets_status():
                 (cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"))),
             "proof_auto_check": _parse_bool(cfg.get("proof_auto_check"), True),
             "proof_channel_names": cfg.get("proof_channel_names") or "",
+            "vicverify_accept_confidence": cfg.get("vicverify_accept_confidence") or "",
+            "vicverify_decline_confidence": cfg.get("vicverify_decline_confidence") or "",
             "owner_notify_email": cfg.get("owner_notify_email") or "",
             "discord_webhook_configured": bool(cfg.get("discord_webhook_url")),
             "google_configured": bool(cfg.get("google_client_id")),
@@ -1590,7 +1595,8 @@ def _vision_proof(raw, mime, channels):
         "You are checking a VicX subscription-proof screenshot. The owner channel "
         f"names are: {names} (YouTube/TikTok, spelling/spacing may vary slightly). "
         "Look at the image and answer ONLY with JSON, no other text:\n"
-        '{"is_subscription_screenshot": true/false, "channel_visible": true/false, '
+        '{"is_subscription_screenshot": true/false, "platform": "youtube/tiktok/other/unknown", '
+        '"channel_visible": true/false, '
         '"channel_name_seen": "text or empty", "button_text": "exact button text or empty", '
         '"subscribed": true/false/null, "confidence": 0.0-1.0, "reason": "short"}\n'
         "Rules: subscribed=true ONLY if the button/state clearly says Subscribed or "
@@ -1629,13 +1635,33 @@ def _vision_proof(raw, mime, channels):
         not seen or any(_compact(c) in _compact(seen) or _compact(seen) in _compact(c)
                         for c in channels if len(_compact(c)) >= 4))
     reason = str(v.get("reason") or "")[:200]
-    base = {"confidence": conf, "method": f"kilo-vision:{model}"}
-    if v.get("subscribed") is True and chan_ok and conf >= 0.75:
+    platform = str(v.get("platform") or "").lower()[:20]
+    if platform not in ("youtube", "tiktok", "other", "unknown"):
+        platform = "unknown"
+    cfg = load_secrets()
+    def _thr(key, default):
+        try:
+            return max(0.5, min(0.99, float(cfg.get(key) or default)))
+        except Exception:
+            return default
+    accept_thr = _thr("vicverify_accept_confidence", 0.75)
+    decline_thr = _thr("vicverify_decline_confidence", 0.75)
+    base = {"confidence": conf, "method": f"kilo-vision:{model}",
+            "platform": platform, "channel_seen": seen,
+            "button_text": str(v.get("button_text") or "")[:60],
+            "subscribed": v.get("subscribed")}
+    # clearly a DIFFERENT channel (name readable, no owner-name match)
+    wrong_channel = bool(seen) and not chan_ok and \
+        v.get("is_subscription_screenshot") is not False
+    if v.get("subscribed") is True and chan_ok and conf >= accept_thr:
         return {**base, "decision": "accept",
                 "reason": reason or f"vision: subscribed to {seen or 'owner channel'}"}
-    if v.get("subscribed") is False and chan_ok and conf >= 0.75:
+    if v.get("subscribed") is False and chan_ok and conf >= decline_thr:
         return {**base, "decision": "decline",
                 "reason": reason or "vision: Subscribe/Follow button, not subscribed"}
+    if wrong_channel and conf >= 0.85:
+        return {**base, "decision": "decline",
+                "reason": reason or f"vision: screenshot shows '{seen}', not the owner channel"}
     if v.get("is_subscription_screenshot") is False and conf >= 0.88:
         return {**base, "decision": "decline",
                 "reason": reason or "vision: not a subscription screenshot"}

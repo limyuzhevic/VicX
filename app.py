@@ -23,6 +23,7 @@ import shutil, threading, time, urllib.request
 import features
 import threading
 import vicbots
+import vicverify
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -602,6 +603,7 @@ def _migrate(c):
                      ("auto_reason", "TEXT"), ("auto_checked_at", "REAL")):
         if col not in acols:
             c.execute(f"ALTER TABLE applications ADD COLUMN {col} {typ}")
+    vicverify.ensure_schema(c)
     # quota ledger: survives chat deletion; failed/cancelled refunded
     c.execute("""CREATE TABLE IF NOT EXISTS quota_ledger(id INTEGER PRIMARY KEY,
       user_id INTEGER, job_id INTEGER UNIQUE, state TEXT DEFAULT 'counted',
@@ -1022,18 +1024,32 @@ def admin_log(action, target=None, detail=""):
     c.close()
 
 def run_proof_autocheck(app_id):
-    """Auto-check one pending application: clearly subscribed -> approve,
-    clearly not -> reject, uncertain -> stays pending for owner manual
-    review. Owner notified of every outcome (Zapier alert Zap / Discord
-    webhook / email). Safe to run in a thread; never raises. Returns the
-    resulting application status ('approved'/'rejected'/'pending')."""
+    """✅ VicVerify: fully automated verification of one application.
+
+    Account checks + proof fingerprint/fraud + AI vision (OCR/Kilo),
+    then the server-side decision engine: accept / decline / ask the
+    applicant to send a clearer picture again (up to 2 resubmits) /
+    owner manual queue. AI unavailable is retried once, then manual.
+    Owner notified of every decision. Safe in a thread or the
+    tools/vicverify.py daemon; atomic claim prevents double-checks.
+    Returns 'approved'/'rejected'/'resubmit'/'pending'."""
     try:
-        c = db()
+        now = time.time()
+        c = db(); vicverify.ensure_schema(c)
         app = c.execute("SELECT * FROM applications WHERE id=?", (app_id,)).fetchone()
         if not app or app["status"] != "pending":
             c.close(); return app["status"] if app else "pending"
         usr = c.execute("SELECT * FROM users WHERE id=?", (app["user_id"],)).fetchone()
         if not usr or usr["is_owner"]:
+            c.close(); return "pending"
+        cur = c.execute(
+            "UPDATE applications SET verify_state='checking',verify_checked_at=? "
+            "WHERE id=? AND status='pending' AND (verify_state IS NULL "
+            "OR verify_state='queued' OR (verify_state='checking' "
+            "AND COALESCE(verify_checked_at,0)<?))",
+            (now, app_id, now - 180))
+        c.commit()
+        if cur.rowcount != 1:
             c.close(); return "pending"
         raw = b""
         try:
@@ -1041,57 +1057,99 @@ def run_proof_autocheck(app_id):
                 raw = Path(app["proof_path"]).read_bytes()
         except Exception:
             raw = b""
+        image = vicverify.inspect_image(raw)
+        if image["sha256"] and not app["proof_hash"]:
+            c.execute("UPDATE applications SET proof_hash=? WHERE id=?",
+                      (image["sha256"], app_id)); c.commit()
+            app = c.execute("SELECT * FROM applications WHERE id=?",
+                            (app_id,)).fetchone()
+        checks, flags = vicverify.account_checks(
+            c, usr, app, proof_hash=image["sha256"])
         c.close()
-        mime = ("image/png" if raw[:4] == b"\x89PNG" else
-                "image/webp" if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" else "image/jpeg")
-        result = features.check_proof_image(raw, mime) if raw else {
-            "decision": "uncertain", "confidence": 0.0, "method": "none",
-            "reason": "proof picture missing on server"}
-        decision = result.get("decision") or "uncertain"
-        conf = float(result.get("confidence") or 0)
-        reason = str(result.get("reason") or "")[:300]
-        method = str(result.get("method") or "")[:80]
+        mime = ("image/png" if image["format"] == "png" else
+                "image/webp" if image["format"] == "webp" else "image/jpeg")
+        if raw and image["format"]:
+            proof = features.check_proof_image(raw, mime)
+            if (proof.get("method") == "none"
+                    and proof.get("decision") == "uncertain"):
+                proof = features.check_proof_image(raw, mime)  # one AI retry
+        elif raw:
+            proof = {"decision": "uncertain", "confidence": 0.0,
+                     "method": "image-check",
+                     "reason": "picture is not a real PNG/JPG/WebP image"}
+        else:
+            proof = {"decision": "uncertain", "confidence": 0.0,
+                     "method": "none", "reason": "proof picture missing on server"}
+        resubmits = int(app["verify_resubmits"] or 0)
+        result = vicverify.decide(proof, checks, flags, image,
+                                  resubmit_count=resubmits)
+        decision, conf = result["decision"], float(result["confidence"] or 0)
+        reason, method = result["reason"][:300], result["method"][:80]
+        new_resubmits = resubmits + 1 if decision == "resubmit" else resubmits
+        result["resubmit_count"] = new_resubmits
+        status = {"accept": "approved", "decline": "rejected",
+                  "resubmit": "resubmit", "manual": "pending"}[decision]
         c = db()
-        # only decide if still pending (owner may have decided meanwhile,
-        # or the user replaced the picture with a newer application)
         cur = c.execute(
             "UPDATE applications SET auto_decision=?,auto_confidence=?,"
-            "auto_reason=?,auto_checked_at=? WHERE id=? AND status='pending'",
-            (decision, conf, f"{method}: {reason}"[:300], time.time(), app_id))
+            "auto_reason=?,auto_checked_at=?,verify_state=?,"
+            "verify_resubmits=?,verify_checked_at=?,proof_hash=COALESCE(proof_hash,?) "
+            "WHERE id=? AND status='pending' AND verify_state='checking'",
+            (decision, conf, f"VicVerify {method}: {reason}"[:300], time.time(),
+             decision, new_resubmits, time.time(), image["sha256"], app_id))
         if cur.rowcount != 1:
             c.commit(); c.close(); return "pending"
-        status = "pending"
+        vicverify.record_decision(c, app, result, checks, image)
         if decision in ("accept", "decline"):
-            status = "approved" if decision == "accept" else "rejected"
-            c.execute("UPDATE applications SET status=?,decided_at=? WHERE id=? AND status='pending'",
+            c.execute("UPDATE applications SET status=?,decided_at=? WHERE id=?",
                       (status, time.time(), app_id))
-            c.execute("UPDATE users SET status=?,approved_at=?,pending_token_hash=NULL,"
-                      "pending_token_expires=NULL WHERE id=?",
-                      (status, time.time() if status == "approved" else None, app["user_id"]))
+            c.execute("UPDATE users SET status=?,approved_at=?,"
+                      "pending_token_hash=NULL,pending_token_expires=NULL WHERE id=?",
+                      (status, time.time() if status == "approved" else None,
+                       app["user_id"]))
             if status == "rejected":
-                c.execute("UPDATE sessions SET revoked='rejected' WHERE user_id=?", (app["user_id"],))
+                c.execute("UPDATE sessions SET revoked='rejected' WHERE user_id=?",
+                          (app["user_id"],))
+        elif decision == "resubmit":
+            # back to proof step; pending token stays so they can resend
+            c.execute("UPDATE applications SET status='resubmit' WHERE id=?",
+                      (app_id,))
+            c.execute("UPDATE users SET status='verified' WHERE id=? "
+                      "AND status='pending'", (app["user_id"],))
+        else:  # manual: stays pending for the owner
+            c.execute("UPDATE users SET status='pending' WHERE id=? "
+                      "AND status='pending'", (app["user_id"],))
         c.commit()
-        target = c.execute("SELECT * FROM users WHERE id=?", (app["user_id"],)).fetchone()
+        target = c.execute("SELECT * FROM users WHERE id=?",
+                           (app["user_id"],)).fetchone()
         c.close()
-        admin_log("auto_" + decision, target, f"{method} conf={conf:.2f} {reason}"[:300])
+        vicverify.write_status({"last_decision": decision,
+                                "last_application_id": app_id})
+        vicverify.log(f"application {app_id} @{app['username']}: {decision} "
+                      f"conf={conf:.2f} method={method} flags={result['flags']}")
+        admin_log("vicverify_" + decision, target,
+                  f"{method} conf={conf:.2f} {reason}"[:300])
         who = f"@{app['username']} ({app['email']})"
-        if status == "approved":
-            subject = "VicX: application auto-accepted ✅"
-            body = (f"{who} was auto-accepted — subscription picture checked "
-                    f"({method}, confidence {conf:.0%}): {reason}. "
-                    "They can log in now. No action needed.")
-        elif status == "rejected":
-            subject = "VicX: application auto-declined ❌"
-            body = (f"{who} was auto-declined — subscription picture checked "
-                    f"({method}, confidence {conf:.0%}): {reason}. "
-                    "They can re-apply with a new picture.")
-        else:
-            subject = "VicX: application needs your check 👀"
-            body = (f"{who} sent a subscription picture but the auto-check "
-                    f"was not sure ({method}, confidence {conf:.0%}): {reason}. "
-                    "Approve or reject in VicX Admin.")
+        subjects = {
+            "accept": "VicX: VicVerify auto-accepted ✅",
+            "decline": "VicX: VicVerify auto-declined ❌",
+            "resubmit": "VicX: VicVerify asked for a clearer picture 🔁",
+            "manual": "VicX: VicVerify needs your check 👀"}
+        bodies = {
+            "accept": f"{who} was auto-accepted by VicVerify ({method}, "
+                      f"confidence {conf:.0%}): {reason}. They can log in now.",
+            "decline": f"{who} was auto-declined by VicVerify ({method}, "
+                       f"confidence {conf:.0%}): {reason}. They can re-apply.",
+            "resubmit": f"{who}: VicVerify was unsure ({method}, "
+                        f"confidence {conf:.0%}): {reason}. Asked them to "
+                        f"send a clearer picture ({new_resubmits}/"
+                        f"{vicverify.MAX_RESUBMITS} resubmits). No action needed.",
+            "manual": f"{who}: VicVerify could not decide ({method}, "
+                      f"confidence {conf:.0%}): {reason}. "
+                      "Approve or reject in VicX Admin."}
         try:
-            features.notify_owner("application_" + decision, subject, body)
+            features.notify_owner("vicverify_" + decision,
+                                  subjects[decision], bodies[decision])
         except Exception:
             pass
         return status
@@ -1991,10 +2049,14 @@ def analytics(c):
                     "summary_model": vg.get("summary_model", "")}
     except Exception:
         pass
+    try:
+        verify = vicverify.summary(c, now)
+    except Exception:
+        verify = {"bot": "VicVerify", "running": False, "all_ok": False}
     return {"generated_at": now, "timezone": "Asia/Seoul", "users": users,
             "videos": videos, "unlocks": unlocks, "activity": activity,
             "top_users": top_users, "last_14_days": days, "system": system,
-            "minibot": minibot, "vicguard": vicguard}
+            "minibot": minibot, "vicguard": vicguard, "vicverify": verify}
 
 # ---------- daily video limit (server-side, rolling 24h) ----------
 def _quota_rows(c, user_id, now=None):
@@ -2451,6 +2513,7 @@ class H(BaseHTTPRequestHandler):
                     "pending_verification_emails": c.execute(
                         "SELECT COUNT(*) n FROM verification_outbox WHERE status='pending_send'").fetchone()["n"],
                     "users": c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"],
+                    "vicverify": vicverify.read_status(),
                     "secrets": features.secrets_status()})
             return self.send_json(out)
         if p == "/api/engines": return self.send_json({"engines": engines(), "rules":
@@ -2697,8 +2760,10 @@ class H(BaseHTTPRequestHandler):
             return
         if p == "/api/admin/applications":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
+            vicverify.ensure_schema(c)
             rows = c.execute("SELECT id,user_id,username,email,status,created_at,decided_at,"
                              "auto_decision,auto_confidence,auto_reason,auto_checked_at,"
+                             "verify_state,verify_resubmits,"
                              "(proof_path IS NOT NULL) has_proof FROM applications ORDER BY id DESC").fetchall()
             return self.send_json({"applications": [dict(r) for r in rows]})
         m = re.match(r"/api/admin/proof/(\d+)", p)
@@ -2872,29 +2937,49 @@ class H(BaseHTTPRequestHandler):
                 c.execute("DELETE FROM applications WHERE id=?", (old["id"],))
             if usr["proof_path"] and usr["proof_path"] != str(path):
                 _delete_data_file(usr["proof_path"])
+            vicverify.ensure_schema(c)
+            prev = c.execute("SELECT verify_resubmits FROM applications "
+                             "WHERE user_id=? AND status='resubmit' "
+                             "ORDER BY id DESC LIMIT 1", (usr["id"],)).fetchone()
+            carried = int(prev["verify_resubmits"] or 0) if prev else 0
+            proof_hash = vicverify.inspect_image(raw)["sha256"]
             c.execute("UPDATE users SET status='pending',proof_path=? WHERE id=?", (str(path), usr["id"]))
-            cur = c.execute("INSERT INTO applications(user_id,username,email,proof_path,status,created_at) VALUES(?,?,?,?,?,?)",
-                (usr["id"], usr["username"], usr["email"], str(path), "pending", time.time())); c.commit()
+            cur = c.execute("INSERT INTO applications(user_id,username,email,proof_path,status,created_at,proof_hash,verify_state,verify_resubmits) VALUES(?,?,?,?,?,?,?,?,?)",
+                (usr["id"], usr["username"], usr["email"], str(path), "pending",
+                 time.time(), proof_hash, "queued", carried)); c.commit()
             app_id = cur.lastrowid
             if features.proof_auto_check_enabled():
-                # auto-check subscribed: accept / decline / owner manual.
-                # Background so upload stays fast (sync only for tests).
+                # ✅ VicVerify: accept / decline / resubmit-clearer / owner.
+                # Background so upload stays fast (sync only for tests);
+                # the vicverify daemon sweeps anything this thread misses.
                 if os.environ.get("VICX_PROOF_SYNC") == "1":
                     status = run_proof_autocheck(app_id)
                 else:
                     threading.Thread(target=run_proof_autocheck, args=(app_id,),
                                      daemon=True).start()
                     status = "pending"
+                row = c.execute("SELECT auto_decision,verify_resubmits FROM applications WHERE id=?",
+                                (app_id,)).fetchone()
+                used = int(row["verify_resubmits"] or 0) if row else carried
+                left = max(0, vicverify.MAX_RESUBMITS - used)
                 if status == "approved":
                     return self.send_json({"ok": True, "status": "approved", "step": 4,
-                        "auto_decision": "accept",
-                        "message": "Application sent — auto-check passed ✅ You're subscribed! Log in now."})
+                        "auto_decision": "accept", "vicverify": "accept",
+                        "message": "Application sent — VicVerify checked your subscription ✅ You're in! Log in now."})
                 if status == "rejected":
                     return self.send_json({"ok": True, "status": "rejected", "step": 3,
-                        "auto_decision": "decline",
-                        "message": "Application sent — auto-check could not see a subscription ❌ Subscribe first, then upload a new picture showing Subscribed."})
+                        "auto_decision": "decline", "vicverify": "decline",
+                        "message": "VicVerify could not accept that picture ❌ Subscribe/follow first, then upload a new screenshot showing the channel name and Subscribed/Following."})
+                if status == "resubmit":
+                    return self.send_json({"ok": True, "status": "resubmit", "step": 3,
+                        "auto_decision": "resubmit", "vicverify": "resubmit",
+                        "resubmits_left": left,
+                        "message": "VicVerify is not sure about that picture yet 🤔 Please send it again — a clearer screenshot showing the channel name and Subscribed/Following. "
+                                   f"({left} {'try' if left == 1 else 'tries'} left before the owner checks it personally.)"})
                 return self.send_json({"ok": True, "status": "pending", "step": 4,
-                    "message": "Application sent! Auto-checking your subscription picture — if it passes you can log in right away, otherwise the owner checks it personally."})
+                    "vicverify": "checking",
+                    "message": "Application sent! VicVerify is checking your account + subscription picture — if it passes you can log in right away, if it's unsure it will ask for a clearer picture, otherwise the owner checks it personally."})
+            c.execute("UPDATE applications SET verify_state='manual' WHERE id=?", (app_id,)); c.commit()
             threading.Thread(target=features.notify_owner, args=("application",
                 "VicX: new application to approve",
                 f"@{usr['username']} ({usr['email']}) sent a subscription picture. Approve in VicX Admin."), daemon=True).start()
@@ -2939,12 +3024,19 @@ class H(BaseHTTPRequestHandler):
                         "pending_token": token, "next": "enter verification code",
                         "message": msg})
                 if usr["status"] in ("verified", "rejected"):
+                    vicverify.ensure_schema(c)
+                    _rs = c.execute("SELECT 1 FROM applications WHERE user_id=? "
+                                    "AND status='resubmit'", (usr["id"],)).fetchone()
                     return self.send_json({"ok": True, "status": usr["status"], "step": 3,
                         "pending_token": token,
                         "next": "upload subscription-proof picture",
                         "message": ("Your application was rejected — upload a new "
                                     "subscription-proof picture to re-apply."
                                     if usr["status"] == "rejected" else
+                                    "VicVerify was not sure about your last picture 🤔 "
+                                    "Please send a clearer screenshot showing the channel "
+                                    "name and Subscribed/Following."
+                                    if _rs else
                                     "Gmail verified ✓ Upload your subscription-proof picture.")})
                 return self.send_json({"ok": True, "status": usr["status"], "step": 4,
                     "pending_token": token, "next": "approval",

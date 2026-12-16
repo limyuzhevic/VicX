@@ -97,6 +97,21 @@ ensure_vicguard(){
   fi
 }
 ensure_vicguard
+# VicVerify: automated account/subscription verification bot daemon
+# (tools/vicverify.py via systemd vicx-vicverify.service, flock inside).
+ensure_vicverify(){
+  if ! pgrep -f "tools/vicverify.py" >/dev/null 2>&1; then
+    log "starting vicverify via systemd"
+    if [ ! -f /etc/systemd/system/vicx-vicverify.service ] \
+       && [ -f "$APP/tools/systemd/vicx-vicverify.service" ]; then
+      cp "$APP/tools/systemd/vicx-vicverify.service" /etc/systemd/system/
+      systemctl daemon-reload >/dev/null 2>&1
+      systemctl enable vicx-vicverify.service >/dev/null 2>&1
+    fi
+    systemctl start vicx-vicverify.service >/dev/null 2>&1
+  fi
+}
+ensure_vicverify
 # VicMod Discord bot: keep it alive from this long-lived watchdog tree.
 # (Cron/agent-started copies died when their session ended; minibot also
 # checks this, but its old "bot.py" pgrep matched minibot.py itself.)
@@ -132,6 +147,7 @@ ensure_standby
 while true; do
   ensure_minibot
   ensure_vicguard
+  ensure_vicverify
   ensure_discord
   ensure_standby
   if backend_ok; then BACKEND_FAILS=0; else

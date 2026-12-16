@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install VicX supervision as SYSTEM systemd units (parented to PID 1,
-# Restart=always): vicx-watchdog + vicx-minibot. Unit sources live in
+# Restart=always): vicx-watchdog + vicx-minibot + vicx-vicverify. Unit sources live in
 # tools/systemd/ (durable); installed copies go to /etc/systemd/system
 # (wiped by VM replacement — rerun this script then; see
 # tools/systemd/README.md).
@@ -12,11 +12,12 @@ APP="$(cd "$(dirname "$0")/.." && pwd)"
 chmod +x "$APP/tools/"*.sh
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   cp "$APP/tools/systemd/vicx-watchdog.service" \
-     "$APP/tools/systemd/vicx-minibot.service" /etc/systemd/system/
+     "$APP/tools/systemd/vicx-minibot.service" \
+     "$APP/tools/systemd/vicx-vicverify.service" /etc/systemd/system/
   systemctl daemon-reload
-  systemctl enable --now vicx-watchdog.service vicx-minibot.service
-  echo "systemd units enabled: vicx-watchdog, vicx-minibot"
-  systemctl --no-pager --lines=0 status vicx-watchdog.service vicx-minibot.service || true
+  systemctl enable --now vicx-watchdog.service vicx-minibot.service vicx-vicverify.service
+  echo "systemd units enabled: vicx-watchdog, vicx-minibot, vicx-vicverify"
+  systemctl --no-pager --lines=0 status vicx-watchdog.service vicx-minibot.service vicx-vicverify.service || true
 else
   echo "no systemd here — starting watchdog directly (supervises backend+tunnel)"
   pkill -f tools/watchdog.sh 2>/dev/null || true

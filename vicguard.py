@@ -245,11 +245,12 @@ class VicGuard:
         except Exception:
             watchdog = False
         minibot = _proc_alive("tools/minibot.py")
+        vicverify = _proc_alive("tools/vicverify.py")
         discord = (not DISCORD_DIR.exists()) or _proc_alive(
             r"python.* -u bot\.py$") or _proc_alive(r"bash run_bot\.sh$")
         parts = {"backend": backend, "tunnel": tunnel, "live": live,
                  "watchdog": watchdog, "minibot": minibot,
-                 "discord_bot": discord}
+                 "vicverify": vicverify, "discord_bot": discord}
         down = [k for k, v in parts.items() if not v]
         self.record("connected", not down,
                     "all connected: " + ",".join(parts) if not down
@@ -273,6 +274,11 @@ class VicGuard:
                      lambda: self._spawn(
                          ["python3", "tools/minibot.py"], ROOT,
                          "minibot.log"))
+        if not vicverify:
+            self.act("restart_vicverify", "VicVerify daemon down",
+                     lambda: subprocess.run(
+                         ["systemctl", "start", "vicx-vicverify.service"],
+                         capture_output=True, timeout=60))
         if DISCORD_DIR.exists() and not discord:
             self.act("restart_discord", "VicMod bot process down",
                      lambda: self._spawn(["bash", "run_bot.sh"],
@@ -330,8 +336,9 @@ class VicGuard:
     def check_files(self):
         problems = []
         for rel in ("app.py", "features.py", "vicbots.py", "vicguard.py",
-                    "colab_render.py", "ai_skill.md",
-                    "tools/minibot.py", "tools/watchdog.sh",
+                    "vicverify.py", "colab_render.py", "ai_skill.md",
+                    "tools/minibot.py", "tools/vicverify.py",
+                    "tools/watchdog.sh",
                     "deploy-vercel/index.html", "public/index.html",
                     "deploy-vercel/vercel.json"):
             if not (ROOT / rel).exists():

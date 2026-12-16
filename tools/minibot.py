@@ -13,6 +13,7 @@ Every MINIBOT_INTERVAL seconds (default 30) it checks:
   database   SQLite quick_check + queue tables readable
   watchdog   tools/watchdog.sh process alive
   discord    VicMod bot process alive (~/workspace/vicx-discord-bot)
+  vicverify  VicVerify verification bot daemon + heartbeat fresh
   colab      render jobs stuck waiting/rendering past their limits
   outbox     verification codes stuck claimed / expired / duplicated
 
@@ -22,6 +23,7 @@ main watchdog first chance on backend/tunnel):
   tunnel down 3 checks    -> kill tunnel procs (watchdog relaunches)
   watchdog down           -> systemctl start vicx-watchdog.service
   discord bot down        -> systemctl start vicmod-bot.service
+  vicverify down/stale    -> systemctl start vicx-vicverify.service
   colab job past GPU wait -> mark gpu_full (CPU-cores interim, rendered
                              first, becomes the final; user sees
                              "GPU on queue — using CPU cores"); a stuck
@@ -351,6 +353,40 @@ class MiniBot:
             if self.act("restart_discord", "VicMod bot process down", start):
                 self.fails["discord"] = 0
 
+    def check_vicverify(self):
+        # VicVerify daemon: process alive + heartbeat <180s old
+        proc = proc_alive(r"tools/vicverify\.py")
+        age = None
+        try:
+            st = json.loads((DATA / "vicverify-status.json").read_text())
+            age = time.time() - float(st.get("checked_at") or 0)
+        except Exception:
+            pass
+        ok = proc and age is not None and age < 180
+        self.record("vicverify", ok,
+                    f"VicVerify daemon proc={'ok' if proc else 'DOWN'} "
+                    f"heartbeat_age={int(age) if age is not None else '?'}s")
+        if not ok and self.fails["vicverify"] >= 2:
+            def start():
+                # Via systemd, never setsid/nohup (session-kill root
+                # cause 2026-12-16/17). Reinstall unit if /etc wiped.
+                unit = Path("/etc/systemd/system/vicx-vicverify.service")
+                src = ROOT / "tools/systemd/vicx-vicverify.service"
+                if not unit.exists() and src.exists():
+                    subprocess.run(["cp", str(src), str(unit)],
+                                   timeout=10, check=False)
+                    subprocess.run(["systemctl", "daemon-reload"],
+                                   timeout=30, check=False)
+                    subprocess.run(["systemctl", "enable",
+                                    "vicx-vicverify.service"],
+                                   timeout=30, check=False)
+                subprocess.run(["systemctl", "restart",
+                                "vicx-vicverify.service"],
+                               timeout=60, check=False)
+            if self.act("restart_vicverify", "VicVerify daemon down/stale",
+                        start):
+                self.fails["vicverify"] = 0
+
     def db(self):
         c = sqlite3.connect(DATA / "vicx.db", timeout=5)
         c.row_factory = sqlite3.Row
@@ -520,6 +556,7 @@ class MiniBot:
         self.check_live()
         self.check_watchdog()
         self.check_discord()
+        self.check_vicverify()
         self.check_database_and_queues()
         status = {
             "pid": os.getpid(),

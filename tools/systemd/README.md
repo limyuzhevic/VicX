@@ -15,6 +15,9 @@ Units (sources kept here durably; installed copies live in
   (children survive a watchdog restart; flocks prevent duplicates).
 - `vicx-minibot.service` — `tools/minibot.py`: checks/fixes, restarts
   the watchdog and Discord bot via systemd (mutual supervision).
+- `vicx-vicverify.service` — `tools/vicverify.py`: VicVerify automated
+  account/subscription verification bot daemon (sweeps queued proof
+  applications, heartbeat `data/vicverify-status.json`).
 - `vicmod-bot.service` — Discord bot; source in
   `~/workspace/vicx-discord-bot/`, untouched by these units.
 
@@ -27,9 +30,9 @@ in units; keys stay in `data/secrets.json` (0600).
 ```bash
 tools/install_services.sh
 # or manually:
-cp tools/systemd/vicx-watchdog.service tools/systemd/vicx-minibot.service /etc/systemd/system/
+cp tools/systemd/vicx-watchdog.service tools/systemd/vicx-minibot.service tools/systemd/vicx-vicverify.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now vicx-watchdog.service vicx-minibot.service
+systemctl enable --now vicx-watchdog.service vicx-minibot.service vicx-vicverify.service
 ```
 
 Watchdog and MiniBot also self-heal: each reinstalls the other's unit
@@ -37,5 +40,5 @@ from here and `systemctl start`s it if the other is down and /etc was
 wiped. But if *both* units are gone (fresh VM), nothing runs until
 `tools/install_services.sh` is run once by hand/agent.
 
-Check: `systemctl status vicx-watchdog vicx-minibot`,
+Check: `systemctl status vicx-watchdog vicx-minibot vicx-vicverify`,
 `curl https://vicx-pi.vercel.app/api/health`.
