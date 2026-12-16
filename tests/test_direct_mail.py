@@ -1,4 +1,5 @@
 import os, sys, json, tempfile, threading
+os.environ['VICX_DATA_DIR'] = tempfile.mkdtemp(prefix='vicx-mail-test-')  # isolate from real saved keys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 # mock Resend
@@ -22,6 +23,10 @@ assert got['auth'] == 'Bearer re_test_mock'
 assert got['body']['to'] == ['a@b.com'] and '123456' in got['body']['text']
 assert got['body']['from'] == 'VicX <codes@test.dev>'
 print('resend mock OK')
+ok, msg = features.test_mail('owner@test.dev')
+assert ok and 'Test email sent to owner@test.dev via resend' in msg, (ok, msg)
+assert got['body']['to'] == ['owner@test.dev'] and 'test email' in got['body']['subject'].lower()
+print('test_mail actually sends OK')
 # SMTP mock
 del os.environ['RESEND_API_KEY']
 sent = {}

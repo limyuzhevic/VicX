@@ -88,7 +88,8 @@ def db():
     for col,typ in (("unlock_until","REAL"),("workink_key_hash","TEXT"),
                     ("banned","INTEGER DEFAULT 0"),("timeout_until","REAL"),
                     ("timeout_reason","TEXT"),("priority","INTEGER DEFAULT 0"),
-                    ("is_owner","INTEGER DEFAULT 0"),("last_login","REAL")):
+                    ("is_owner","INTEGER DEFAULT 0"),("last_login","REAL"),
+                    ("google_sub","TEXT")):
         if col not in ucols: c.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
     c.execute("""CREATE TABLE IF NOT EXISTS ai_activity(id INTEGER PRIMARY KEY,
       chat_id INTEGER, user_id INTEGER, run_id TEXT, job_id INTEGER,
@@ -156,6 +157,8 @@ def db():
         c.execute("ALTER TABLE render_jobs ADD COLUMN colab_queued_at REAL")
     if "character_id" not in cols:
         c.execute("ALTER TABLE render_jobs ADD COLUMN character_id INTEGER")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx "
+              "ON users(google_sub) WHERE google_sub IS NOT NULL")
     c.commit(); return c
 
 def salt():
@@ -1024,6 +1027,9 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(out)
         if p == "/api/engines": return self.send_json({"engines": engines(), "rules":
             [{"id": k, "title": v[0]} for k, v in RULES.items()]})
+        if p == "/api/auth/google/config":
+            cid = features.google_client_id()
+            return self.send_json({"configured": bool(cid), "client_id": cid})
         if p == "/api/me":
             usr = self.user()
             return self.send_json({"user": profile_of(usr), "admin": self.is_admin(),
@@ -1269,6 +1275,62 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "username": usr["username"],
                 "is_owner": bool(usr["is_owner"]), "priority": bool(usr["priority"])},
                 cookie=self.new_session(usr["id"], 1 if usr["is_owner"] else 0))
+        if p == "/api/auth/google":
+            if not rate_ok(ip, "google", 20): return self.send_json({"error": "too many Google sign-in tries"}, 429)
+            ok, claims = features.verify_google_id_token(d.get("credential", ""))
+            if not ok: return self.send_json({"error": claims}, 401)
+            email, sub, name = claims["email"], claims["sub"], claims["name"]
+            usr = c.execute("SELECT * FROM users WHERE google_sub=?", (sub,)).fetchone()
+            if not usr:
+                usr = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+                if usr and usr["google_sub"] and usr["google_sub"] != sub:
+                    return self.send_json({"error": "this Gmail is linked to a different Google account"}, 409)
+            if not usr:
+                # New Google account: Gmail is Google-verified, so skip the
+                # email code; proof picture + owner approval still required.
+                base = re.sub(r"[^A-Za-z0-9_]", "", (name or email.split("@")[0]).replace(" ", "_"))[:20] or "vicxuser"
+                if len(base) < 3: base = (base + "vicx")[:20]
+                username, n = base, 1
+                while c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+                    n += 1; username = f"{base[:20-len(str(n))]}{n}"
+                token = secrets.token_urlsafe(32)
+                cur = c.execute(
+                    "INSERT INTO users(username,email,pw_hash,status,ip_hash,pending_token_hash,"
+                    "created_at,google_sub,display_name) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (username, email, pw_hash(secrets.token_urlsafe(32)), "verified",
+                     h(ip), h(token), time.time(), sub, name or username))
+                c.commit()
+                return self.send_json({"ok": True, "status": "verified", "username": username,
+                    "pending_token": token, "next": "upload subscription-proof picture",
+                    "message": "Google Gmail verified ✓ Now upload your subscription-proof picture — the owner personally approves every account."})
+            # Existing account: link Google identity, keep every gate.
+            blocked = user_blocked(usr)
+            if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
+            if usr["status"] == "rejected":
+                return self.send_json({"error": "account is rejected — login unlocks after the owner approves your application",
+                                       "status": "rejected"}, 403)
+            if usr["status"] in ("unverified", "verified"):
+                # Google verified the Gmail: skip code step, go to proof.
+                token = secrets.token_urlsafe(32)
+                c.execute("UPDATE users SET status='verified',code_hash=NULL,code_expires=NULL,"
+                          "pending_token_hash=?,google_sub=?,display_name=COALESCE(display_name,?) WHERE id=?",
+                          (h(token), sub, name or None, usr["id"])); c.commit()
+                return self.send_json({"ok": True, "status": "verified", "username": usr["username"],
+                    "pending_token": token, "next": "upload subscription-proof picture",
+                    "message": "Google Gmail verified ✓ Now upload your subscription-proof picture — the owner personally approves every account."})
+            if usr["status"] == "pending":
+                c.execute("UPDATE users SET google_sub=? WHERE id=?", (sub, usr["id"])); c.commit()
+                return self.send_json({"error": "account is pending — login unlocks after the owner approves your application",
+                                       "status": "pending"}, 403)
+            if usr["status"] != "approved":
+                return self.send_json({"error": f"account is {usr['status']} — login unlocks after the owner approves your application",
+                                       "status": usr["status"]}, 403)
+            c.execute("UPDATE users SET google_sub=?,last_login=?,"
+                      "display_name=COALESCE(display_name,?) WHERE id=?",
+                      (sub, time.time(), name or None, usr["id"])); c.commit()
+            return self.send_json({"ok": True, "username": usr["username"], "status": "approved",
+                "is_owner": bool(usr["is_owner"]), "priority": bool(usr["priority"])},
+                cookie=self.new_session(usr["id"], 1 if usr["is_owner"] else 0))
         if p == "/api/logout":
             ck = SimpleCookie(self.headers.get("Cookie", ""))
             if "vicx_session" in ck:
@@ -1322,7 +1384,7 @@ class H(BaseHTTPRequestHandler):
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             ok, msg = (features.test_roblox_key() if p.endswith("roblox") else
                        features.test_workink() if p.endswith("workink") else
-                       features.test_mail() if p.endswith("mail") else
+                       features.test_mail(d.get("email")) if p.endswith("mail") else
                        features.test_kilo())
             return self.send_json({"ok": ok, "message": msg})
         if p == "/api/unlock/verify":

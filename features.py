@@ -14,7 +14,8 @@ DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
 SECRET_FIELDS = ("roblox_open_cloud_api_key", "workink_api_key",
                  "workink_link_url", "workink_link_id", "kilo_api_key", "kilo_model",
                  "ngrok_authtoken", "resend_api_key", "mail_from",
-                 "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from")
+                 "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from",
+                 "google_client_id")
 ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_API_KEY"),
            "workink_api_key": ("WORKINK_API_KEY",),
            "workink_link_url": ("WORKINK_LINK_URL",),
@@ -26,7 +27,8 @@ ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_AP
            "mail_from": ("VICX_MAIL_FROM",),
            "smtp_host": ("SMTP_HOST",), "smtp_port": ("SMTP_PORT",),
            "smtp_user": ("SMTP_USER",), "smtp_password": ("SMTP_PASSWORD",),
-           "smtp_from": ("SMTP_FROM",)}
+           "smtp_from": ("SMTP_FROM",),
+           "google_client_id": ("GOOGLE_CLIENT_ID", "VICX_GOOGLE_CLIENT_ID")}
 
 def _secrets_path(): return DATA / "secrets.json"
 
@@ -83,6 +85,8 @@ def secrets_status():
             "smtp_host": cfg.get("smtp_host") or "",
             "direct_mail_configured": bool(cfg.get("resend_api_key") or
                 (cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"))),
+            "google_configured": bool(cfg.get("google_client_id")),
+            "google_client_id": cfg.get("google_client_id") or "",
             "owner_bypass": bool(cfg.get("owner_bypass", True)),
             "owner_usernames": cfg.get("owner_usernames") or []}
 
@@ -599,15 +603,27 @@ def mail_configured():
     return bool(cfg.get("resend_api_key") or
                 (cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password")))
 
-def send_verification_email(email, username, code):
+def _mail_error(prefix, e):
+    """Safe provider error detail (status + provider message), never secrets."""
+    detail = type(e).__name__
+    if isinstance(e, urllib.error.HTTPError):
+        detail = f"HTTP {e.code}"
+        try:
+            body = json.loads(e.read().decode("utf8", "replace") or "{}")
+            msg = body.get("message") or body.get("error") or body.get("name")
+            if msg: detail += f": {str(msg)[:180]}"
+        except Exception:
+            pass
+    elif isinstance(e, urllib.error.URLError):
+        detail += f": {getattr(e, 'reason', e)}"
+    return f"{prefix} failed ({detail})"
+
+def send_email(email, subject, text):
     """Send instantly server-side. Returns (True, method) or (False, reason).
     Resend first (api.resend.com, Bearer key), else SMTP (STARTTLS/SSL).
-    Never logs the code or any credential."""
+    urllib honours the VM egress proxy env (HTTPS_PROXY) automatically.
+    Never logs the message body or any credential."""
     cfg = load_secrets()
-    subject = "Your VicX verification code"
-    text = (f"Hi {username}, your VicX verification code is {code}. "
-            "It expires in 30 minutes. Enter it on VicX, then upload your "
-            "subscription-proof picture — the owner personally approves every account. — atlas")
     if cfg.get("resend_api_key"):
         base = os.environ.get("VICX_RESEND_BASE", "https://api.resend.com").rstrip("/")
         frm = cfg.get("mail_from") or "VicX <onboarding@resend.dev>"
@@ -616,11 +632,11 @@ def send_verification_email(email, username, code):
             headers={"Authorization": "Bearer " + cfg["resend_api_key"],
                      "Content-Type": "application/json", "User-Agent": "vicx"})
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, timeout=30) as r:
                 json.loads(r.read().decode("utf8", "replace") or "{}")
             return True, "resend"
         except Exception as e:
-            return False, f"resend failed ({type(e).__name__})"
+            return False, _mail_error("resend", e)
     if cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"):
         import smtplib
         from email.message import EmailMessage
@@ -630,19 +646,80 @@ def send_verification_email(email, username, code):
         msg["Subject"] = subject; msg.set_content(text)
         try:
             cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
-            with cls(host, port, timeout=15) as s:
+            with cls(host, port, timeout=30) as s:
                 if port != 465: s.starttls()
                 s.login(cfg["smtp_user"], cfg["smtp_password"])
                 s.send_message(msg)
             return True, "smtp"
         except Exception as e:
-            return False, f"smtp failed ({type(e).__name__})"
+            return False, _mail_error("smtp", e)
     return False, "direct mail not configured"
 
-def test_mail():
+def send_verification_email(email, username, code):
+    subject = "Your VicX verification code"
+    text = (f"Hi {username}, your VicX verification code is {code}. "
+            "It expires in 30 minutes. Enter it on VicX, then upload your "
+            "subscription-proof picture — the owner personally approves every account. — atlas")
+    return send_email(email, subject, text)
+
+def test_mail(to=None):
+    """Actually send a test email (default: VICX_OWNER_EMAIL env)."""
     cfg = load_secrets()
-    if cfg.get("resend_api_key"):
-        return True, "Resend key saved — codes will auto-send instantly (from " + (cfg.get("mail_from") or "onboarding@resend.dev") + ")"
-    if cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"):
-        return True, "SMTP saved — codes will auto-send instantly via " + cfg["smtp_host"]
-    return False, "No direct mail yet — add a free Resend API key (resend.com) or SMTP app-password above; until then codes go via Muse Mail outbox"
+    if not mail_configured():
+        return False, "No direct mail yet — add a free Resend API key (resend.com) or SMTP app-password above; until then codes go via Muse Mail outbox"
+    to = (to or os.environ.get("VICX_OWNER_EMAIL") or "").strip()
+    if not to:
+        return False, "Resend/SMTP is configured, but no test recipient was given"
+    ok, method = send_email(
+        to, "VicX test email ✅",
+        "Hi! This is a VicX test email. Direct auto-send is working — "
+        "verification codes will now send instantly, no approval needed. — atlas")
+    if ok:
+        return True, f"Test email sent to {to} via {method} ✅ Codes will auto-send instantly."
+    return False, f"Test email to {to} did not send: {method}"
+
+# ---------- Sign in with Google (Google Identity Services) ----------
+def google_client_id():
+    return (load_secrets().get("google_client_id") or "").strip()
+
+def verify_google_id_token(credential):
+    """Verify a GIS ID token server-side via Google's tokeninfo endpoint.
+    Returns (True, claims) or (False, reason). Claims: sub/email/name/picture.
+    Audience must equal the Admin-settings google_client_id; email must be
+    Google-verified. The token itself is never logged or returned."""
+    client_id = google_client_id()
+    if not client_id:
+        return False, "Google sign-in is not set up yet — the owner needs to add a Google OAuth client ID in Admin settings"
+    token = str(credential or "").strip()
+    if not token or len(token) > 8192:
+        return False, "missing Google credential"
+    base = os.environ.get("VICX_GOOGLE_TOKENINFO_BASE",
+                          "https://oauth2.googleapis.com/tokeninfo").rstrip("/")
+    url = base + "?id_token=" + urllib.parse.quote(token, safe="")
+    try:
+        claims = _get_json(url, timeout=20)
+    except urllib.error.HTTPError as e:
+        return False, f"Google rejected that sign-in (HTTP {e.code})"
+    except Exception as e:
+        return False, f"Could not reach Google to verify sign-in ({type(e).__name__})"
+    if not isinstance(claims, dict):
+        return False, "Google returned an unreadable sign-in response"
+    if claims.get("aud") != client_id:
+        return False, "Google sign-in was issued for a different app"
+    if claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+        return False, "Google sign-in issuer not trusted"
+    try:
+        exp = int(float(claims.get("exp") or 0))
+    except Exception:
+        exp = 0
+    if exp <= time.time():
+        return False, "Google sign-in expired — try again"
+    email = str(claims.get("email") or "").strip().lower()
+    verified = claims.get("email_verified")
+    if not email or verified not in (True, "true", "True", 1, "1"):
+        return False, "Google account email is not verified"
+    if not claims.get("sub"):
+        return False, "Google sign-in missing account id"
+    return True, {"sub": str(claims["sub"]), "email": email,
+                  "name": str(claims.get("name") or "").strip(),
+                  "picture": str(claims.get("picture") or "").strip()}

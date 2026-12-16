@@ -266,6 +266,19 @@ function Auth({onLogin}){
   const [tab,setTab]=useState('login'),[msg,setMsg]=useState(''),[step,setStep]=useState(1),[token,setToken]=useState(null);
   const [id,setId]=useState(''),[pw,setPw]=useState(''),[user,setUser]=useState(''),[email,setEmail]=useState(''),[code,setCode]=useState(''),[proof,setProof]=useState(null);
   const [website,setWebsite]=useState(''); const formStart=useRef(Date.now());
+  const [googleCfg,setGoogleCfg]=useState(undefined); const googleBtn=useRef(null);
+  async function googleDone(resp){try{const d=await post('/api/auth/google',{credential:resp.credential});
+    if(d.pending_token){setToken(d.pending_token);setTab('signup');setStep(3);setMsg(d.message);}
+    else onLogin();}catch(err){setMsg(err.message)}}
+  useEffect(()=>{api('/api/auth/google/config').then(setGoogleCfg).catch(()=>setGoogleCfg({configured:false}));},[]);
+  useEffect(()=>{if(!googleCfg||!googleCfg.configured||!googleBtn.current)return;
+    function render(){if(window.google&&window.google.accounts&&googleBtn.current){
+      window.google.accounts.id.initialize({client_id:googleCfg.client_id,callback:googleDone});
+      googleBtn.current.innerHTML='';
+      window.google.accounts.id.renderButton(googleBtn.current,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:320});}}
+    if(window.google){render();return;}
+    const sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;sc.onload=render;
+    document.head.appendChild(sc);},[googleCfg,tab,step]);
   async function login(e){e.preventDefault();try{await post('/api/login',{identifier:id,password:pw});onLogin()}catch(err){setMsg(err.message)}}
   async function signup(e){e.preventDefault();try{const d=await post('/api/signup',{username:user,email,password:pw,website,form_age_ms:Date.now()-formStart.current});
     setToken(d.pending_token);setStep(2);setMsg(d.message)}catch(err){setMsg(err.message)}}
@@ -282,6 +295,10 @@ function Auth({onLogin}){
       <button className={tab==='login'?'on':''} onClick={()=>setTab('login')}>Log in</button>
       <button className={tab==='signup'?'on':''} onClick={()=>setTab('signup')}>Get an account</button>
     </div>
+    {googleCfg&&googleCfg.configured
+      ? <div style={{display:'flex',justifyContent:'center',margin:'14px 0 4px'}}><div ref={googleBtn}></div></div>
+      : googleCfg&&<p className="steps" style={{textAlign:'center',margin:'12px 0 2px'}}>Sign in with Google: setup needed — owner adds the Google OAuth client ID in settings.</p>}
+    <div className="steps" style={{textAlign:'center',margin:'10px 0'}}>— or —</div>
     {tab==='login'
       ? <form onSubmit={login}><input placeholder="Username or Gmail" value={id} onChange={e=>setId(e.target.value)} required/>
           <input type="password" placeholder="Password" value={pw} onChange={e=>setPw(e.target.value)} required/>
@@ -675,6 +692,7 @@ function Admin(){
         work.ink API key: <b>{sec.workink_api_key_configured?'✅ configured':'— optional'}</b> ·
         Kilo Code AI: <b>{sec.kilo_api_key_configured?'✅ key saved':'free no-key mode'}</b> ({sec.kilo_model}) ·
         ngrok stable address: <b>{sec.ngrok_authtoken_configured?'✅ authtoken saved':'❌ not set'}</b> · direct email: <b>{sec.direct_mail_configured?'✅ auto-send on':'❌ Muse Mail outbox'}</b> ·
+        Google sign-in: <b>{sec.google_configured?'✅ configured':'❌ setup needed'}</b> ·
         owner bypass: <b>{sec.owner_bypass?'ON':'OFF'}</b></p>}
       <label className="steps" style={{fontSize:15}}><b>🤖 Kilo Code API key</b> — powers the VicX AI chat (legacy gateway api.kilo.ai/api/gateway, model <b>kilo-auto/free</b>). Paste your key here and press Save keys. Leave blank to keep free no-key mode.</label>
       <input type="password" placeholder="Paste Kilo Code API key here" onChange={e=>setForm({...form,kilo_api_key:e.target.value})}/>
@@ -699,6 +717,8 @@ function Admin(){
       <input placeholder="587" onChange={e=>setForm({...form,smtp_port:e.target.value})}/>
       <input placeholder="SMTP user (your email)" onChange={e=>setForm({...form,smtp_user:e.target.value})}/>
       <input type="password" placeholder="SMTP app-password" onChange={e=>setForm({...form,smtp_password:e.target.value})}/>
+      <label className="steps" style={{fontSize:15}}><b>🔐 Google Sign-In client ID</b> — Google Cloud Console → APIs &amp; Services → Credentials → Create OAuth client ID → Web application. Authorized JavaScript origin: <b>https://vicx-pi.vercel.app</b> (add http://127.0.0.1:8765 too for local testing). Paste the client ID (…apps.googleusercontent.com) here and Save keys. New Google users still need proof picture + your approval; approved users log straight in.</label>
+      <input placeholder="1234567890-abc….apps.googleusercontent.com" defaultValue={sec?sec.google_client_id:''} onChange={e=>setForm({...form,google_client_id:e.target.value})}/>
       <label className="steps">Bypass usernames (skip the 24h key, comma separated)</label>
       <input placeholder="your VicX username" defaultValue={sec?sec.owner_usernames.join(','):''} onChange={e=>setForm({...form,owner_usernames:e.target.value.split(',')})}/>
       <label className="steps"><input type="checkbox" style={{width:'auto'}} defaultChecked={sec?sec.owner_bypass:true} onChange={e=>setForm({...form,owner_bypass:e.target.checked})}/> Bypass the 24h key for the accounts above</label>
@@ -707,7 +727,7 @@ function Admin(){
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-roblox');setSecMsg(d.message);}}>Test Open Cloud</button>
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-workink');setSecMsg(d.message);}}>Test work.ink</button>
         <button className="alt" onClick={async()=>{setSecMsg('Testing Kilo AI…');const d=await post('/api/admin/secrets/test-kilo');setSecMsg(d.message);}}>Test Kilo AI</button>
-        <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-mail');setSecMsg(d.message);}}>Test email</button>
+        <button className="alt" onClick={async()=>{setSecMsg('Sending test email…');const to=window.prompt('Send test email to:','')||'';const d=await post('/api/admin/secrets/test-mail',{email:to});setSecMsg(d.message);}}>Test email</button>
       </div>
       {secMsg&&<div className="msg">{secMsg}</div>}
     </div>}

@@ -299,3 +299,29 @@ if it is missing. Alternatives evaluated: Cloudflare named tunnel
 reserved subdomain (paid, ~$9.99/mo), Vercel serverless migration
 (would move dataset/secrets off this computer and break the
 Colab/Kaggle operator + personal-email loops — not done).
+
+## Direct email auto-send + Sign in with Google (2026-12-16)
+
+- **Resend auto-send**: Admin -> Settings -> Resend API key. When saved,
+  verification codes send instantly server-side via `api.resend.com`
+  (urllib honours the VM egress proxy), no Muse approval card; the
+  **Test email** button actually sends a test message to an address you
+  enter. Without a key, codes fall back to the Muse Mail outbox.
+  Note: Resend's `onboarding@resend.dev` test sender only delivers to
+  the Resend account owner's email — verify a domain in Resend and set
+  Mail-from to send codes to everyone.
+- **Sign in with Google** (Google Identity Services button on the login
+  page): the browser gets an ID token, the backend verifies it
+  server-side via Google's tokeninfo endpoint (audience must equal the
+  configured client ID, issuer + expiry + verified email checked).
+  Approved account with that Gmail -> logged in. New Google user ->
+  Gmail already verified, so no email code; subscription-proof picture
+  + owner approval still required before login. Pending/rejected/
+  banned/timed-out accounts stay gated exactly as with password login.
+  Setup: Google Cloud Console -> APIs & Services -> Credentials ->
+  Create OAuth client ID -> **Web application**; Authorized JavaScript
+  origin `https://vicx-pi.vercel.app` (add `http://127.0.0.1:8765` for
+  local testing); paste the client ID in Admin -> Settings ->
+  Google Sign-In client ID -> Save keys. Until then the login page
+  honestly shows setup-needed and no Google button. Tests:
+  `tests/test_google_auth.py` (mocked tokeninfo), `tests/test_direct_mail.py`.
