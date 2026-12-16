@@ -42,12 +42,14 @@ if not os.path.exists("Vic-engine"):
 else:
     run(["git", "-C", "Vic-engine", "pull", "--ff-only"])
 os.chdir("/content/Vic-engine")
-run([sys.executable, "setup_check.py", "--fetch-assets"])
+# Blender + pip deps + settings FIRST: setup_check.py --fetch-assets exits 1
+# if anything is missing (even when assets fetched OK), so it must run last.
 if not os.path.exists("/content/blender-5.3.1-linux-x64/blender"):
     run(["bash", "-lc", "curl -fsSL -o /content/blender.tar.xz https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz && tar -xf /content/blender.tar.xz -C /content"])
 run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"])
 json.dump({{"blender": "/content/blender-5.3.1-linux-x64/blender", "renderer": "cycles-gpu"}},
           open("settings.json", "w"), indent=2)
+run([sys.executable, "setup_check.py", "--fetch-assets"])
 assert os.path.exists("/content/blender-5.3.1-linux-x64/blender"), "Blender install failed"
 assert os.path.exists("make_video.py"), "Vic Engine install incomplete"
 vicbot("RenderBot", "install verified",

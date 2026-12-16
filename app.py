@@ -986,6 +986,12 @@ def watch_gpu_job(job_id):
     def _watch():
         try:
             wait = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
+            # Once the operator actually starts the notebook, install +
+            # Cycles render routinely exceeds the queue wait (proven
+            # 2026-12-16 job #2: killed at 600s mid-render). Rendering
+            # jobs get a much longer allowance; queued jobs keep `wait`.
+            render_wait = int(os.environ.get(
+                "VICX_COLAB_RENDER_WAIT", "2700"))
             while True:
                 c = db(); job = c.execute(
                     "SELECT * FROM render_jobs WHERE id=?", (job_id,)).fetchone()
@@ -1017,9 +1023,12 @@ def watch_gpu_job(job_id):
                     finalize_cpu_job(job_id, "Colab GPU full/unavailable")
                     return
                 queued_at = job["colab_queued_at"] or job["created_at"]
-                if time.time() - queued_at > wait:
+                limit = (max(wait, render_wait)
+                         if job["status"] == "rendering_colab_gpu"
+                         else wait)
+                if time.time() - queued_at > limit:
                     finalize_cpu_job(
-                        job_id, f"Colab GPU queue wait exceeded {wait}s")
+                        job_id, f"Colab GPU queue wait exceeded {limit}s")
                     return
                 time.sleep(2)
         finally:

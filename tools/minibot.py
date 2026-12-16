@@ -66,7 +66,9 @@ NGROK_HDR = {"ngrok-skip-browser-warning": "true"}
 FAIL_LIMIT = 3                 # consecutive fails before restart fix
 RESTART_COOLDOWN = 180         # min gap between same-component restarts
 GPU_WAIT = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
-COLAB_STUCK = GPU_WAIT + 300   # queued/rendering colab past wait+grace
+RENDER_WAIT = int(os.environ.get("VICX_COLAB_RENDER_WAIT", "2700"))
+COLAB_STUCK = GPU_WAIT + 300   # queued colab past wait+grace
+COLAB_RENDER_STUCK = max(GPU_WAIT, RENDER_WAIT) + 300
 LOCAL_STUCK = 1800             # queued_local/running with no update
 CLAIM_STALE = 600              # verification claim older than this releases
 
@@ -278,7 +280,9 @@ class MiniBot:
             "('queued_colab_gpu','rendering_colab_gpu')")]
         stuck = [j for j in stuck_colab
                  if now - (j["colab_queued_at"] or j["created_at"])
-                 > COLAB_STUCK]
+                 > (COLAB_RENDER_STUCK
+                    if j["status"] == "rendering_colab_gpu"
+                    else COLAB_STUCK)]
         local = [dict(r) for r in c.execute(
             "SELECT id,status,updated_at FROM render_jobs WHERE status IN "
             "('queued_local','queued','running','running_cpu') "

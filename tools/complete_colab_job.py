@@ -16,7 +16,10 @@ if src.read_bytes()[:12][4:8] != b"ftyp":
 c = sqlite3.connect(DATA / "vicx.db"); c.row_factory = sqlite3.Row
 job = c.execute("SELECT * FROM render_jobs WHERE id=?", (jid,)).fetchone()
 if not job: sys.exit(f"no job {jid}")
-if job["status"] not in ("queued_colab_gpu", "interim_ready_gpu_pending", "rendering_colab_gpu"):
+late_gpu = (job["status"] == "done"
+            and job["backend"] == "cpu_fallback")
+if job["status"] not in ("queued_colab_gpu", "interim_ready_gpu_pending",
+                         "rendering_colab_gpu") and not late_gpu:
     sys.exit(f"job {jid} is {job['status']}, not waiting on Colab GPU")
 jdir = DATA / "jobs" / str(jid); jdir.mkdir(parents=True, exist_ok=True)
 dest = jdir / "colab-output.mp4"
@@ -46,5 +49,14 @@ _act(job, "🎬 RenderBot: render done", "Colab GPU render finished", "done")
 _act(job, "✅ CheckBot: video verified",
      f"mp4 ftyp ok · {dest.stat().st_size} bytes — video below the chat", "done")
 _act(job, "Video ready 🎬", "Rendered on Colab GPU — video below the chat", "done")
+if late_gpu:
+    try:
+        c.execute("INSERT INTO messages(chat_id,role,text,created_at) "
+                  "VALUES(?,?,?,?)",
+                  (job["chat_id"], "assistant",
+                   f"Job #{jid}: GPU render finished ✅ The GPU final "
+                   "replaced the CPU-cores version below — play, "
+                   "download, or save it.", time.time()))
+    except Exception: pass
 c.commit()
 print(f"job {jid} done via Colab GPU: {dest} ({dest.stat().st_size} bytes)")
