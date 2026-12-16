@@ -19,6 +19,7 @@ All gates are enforced server-side; per-user limit 5 videos / rolling 24h
 import base64, hashlib, hmac, json, math, os, re, secrets, smtplib, sqlite3, subprocess, traceback
 import shutil, threading, time, urllib.request
 import features
+import vicbots
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -920,6 +921,12 @@ def run_job(job_id):
                 "error" if status == "failed" else "running" if status not in ("done",) else "done",
                 job_id=job_id)
         upd("running", "writing script")
+        _eng = vicbots.engine_info(job["engine"])
+        vicbots.bot_log(log_activity, job, "main",
+                        f"plan — {_eng['label']} picked",
+                        vicbots.plan_text(job["engine"]), "done", kind="thought")
+        vicbots.bot_log(log_activity, job, "script", "writing script",
+                        "title + story script from your pick", "running")
         jdir = DATA / "jobs" / str(job_id); jdir.mkdir(parents=True, exist_ok=True)
         # AI jobs carry the real script: "TITLE: ...\nSCRIPT: ..." in prompt.
         _m = re.match(r"TITLE:\s*(.+)\nSCRIPT:\s*(.+)", job["prompt"] or "", re.S)
@@ -957,16 +964,29 @@ def run_job(job_id):
             "scene_set": scene_set,
             "cast": [x.get("username") for x in cast if isinstance(x, dict)]}, indent=2))
         log = f"Script written ({len(script.split())} words): {title}\n"
+        vicbots.bot_log(log_activity, job, "script", "script ready",
+                        f"{len(script.split())} words: {title}", "done")
+        vicbots.bot_log(log_activity, job, "kokoro", "voice queued",
+                        _eng["voice"] + " (runs in the render notebook)",
+                        "running")
         # ---- Colab GPU render (Muse-operated notebook) + CPU fallback ----
         backend_pref = os.environ.get("VICX_RENDER_BACKEND", "colab")
         if backend_pref == "colab" and os.environ.get("VICX_COLAB_RENDER", "1") != "0":
             import colab_render
+            vicbots.bot_log(log_activity, job, "render",
+                            f"installing {_eng['name']} first",
+                            "notebook step 1: " + "; ".join(_eng["install_steps"])
+                            + " — then render", "running")
             nb = colab_render.build_notebook(job_id, job["engine"], title, script, job["prompt"], jdir, character=character, scene_set=scene_set, cast=cast)
-            log_activity(job["chat_id"], job["user_id"], f"job-{job_id}", "command",
-                "Colab notebook generated", f"job #{job_id} · {job['engine']} · Cycles GPU (T4)", "done", job_id=job_id)
-            log_activity(job["chat_id"], job["user_id"], f"job-{job_id}", "command",
-                "Waiting for cloud operator to run notebook on Colab GPU",
-                "GPU full / long queue → CPU-cores fallback", "running", job_id=job_id)
+            vicbots.bot_log(log_activity, job, "render",
+                            "Colab notebook generated",
+                            f"job #{job_id} · {_eng['label']} · install step "
+                            "first, then Cycles GPU (T4) render", "done")
+            vicbots.bot_log(log_activity, job, "render",
+                            "waiting for Colab GPU",
+                            "operator runs notebook: install → voice → render; "
+                            "GPU full / long queue → CPU-cores fallback",
+                            "running")
             wait = int(os.environ.get("VICX_COLAB_GPU_WAIT", "600"))
             c.execute("""UPDATE render_jobs SET backend='colab_gpu', colab_notebook_path=?,
                          colab_status='queued',
@@ -985,6 +1005,12 @@ def run_job(job_id):
                     outcome = "gpu_full"; break
                 time.sleep(2)
             if outcome == "done":
+                vicbots.bot_log(log_activity, job, "render", "render done",
+                                "Colab GPU render finished", "done")
+                vicbots.bot_log(log_activity, job, "check",
+                                "video verified",
+                                "operator retrieved out.mp4, CheckBot "
+                                "size/format check passed", "done")
                 row = c.execute("SELECT stage FROM render_jobs WHERE id=?", (job_id,)).fetchone()
                 c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                     (job["chat_id"], "assistant",
@@ -999,6 +1025,11 @@ def run_job(job_id):
                          colab_status=? WHERE id=?""",
                       (msg, outcome, job_id)); c.commit()
             upd("running_cpu", msg + f" ({reason} — rendering on CPU cores instead)", log)
+            vicbots.bot_log(log_activity, job, "render",
+                            "GPU on queue — CPU cores render",
+                            reason + "; RenderBot renders preview on CPU cores, "
+                            "KokoroBot voice stays in the Colab notebook",
+                            "running")
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                 (job["chat_id"], "assistant",
                  f"Job #{job_id}: {msg}. Rendering on CPU cores instead — video will appear below this chat.", time.time()))
@@ -1050,6 +1081,10 @@ def run_job(job_id):
                     log += f"Kaggle render failed ({e}) — local preview fallback.\n"
                     upd("running", "Kaggle failed — local preview fallback", log)
         try:
+            vicbots.bot_log(log_activity, job, "render",
+                            f"verifying {_eng['name']} install (local)",
+                            "engine folder + sets validation before render",
+                            "running")
             if job["engine"] == "vic":
                 upd("running", "Vic Engine: creating clip + validating sets", log)
                 name = f"vicx_job_{job_id}"
@@ -1085,6 +1120,15 @@ def run_job(job_id):
                 c.execute("UPDATE render_jobs SET backend=CASE WHEN backend='colab_gpu' "
                           "THEN 'cpu_fallback' ELSE COALESCE(backend,'cpu_fallback') END, "
                           "backend_message='CPU preview render' WHERE id=? AND status<>'done'", (job_id,)); c.commit()
+            vicbots.bot_log(log_activity, job, "render",
+                            "render done" if ok else "render failed",
+                            stage, "done" if ok else "error")
+            vicbots.bot_log(log_activity, job, "check",
+                            "video verified" if ok and video else "no video",
+                            (f"{video.name} · {probe.get('width')}x{probe.get('height')} "
+                             f"· {probe.get('duration_sec')}s · probe ok")
+                            if ok and video else stage,
+                            "done" if ok and video else "error")
             upd("done" if ok else "failed", stage, log2, str(video) if video else str(jdir / "script.txt"))
             c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
                 (job["chat_id"], "assistant",
@@ -1219,9 +1263,23 @@ def analytics(c):
               "needs_redeploy": bool(tunnel_url) and tunnel_url != deployed,
               "stable_backend": bool(features.load_secrets().get("ngrok_authtoken")),
               "render_backend": os.environ.get("VICX_RENDER_BACKEND", "colab")}
+    # mini-bot watchdog status (tools/minibot.py writes this file)
+    minibot = {"running": False}
+    try:
+        mb = json.loads((DATA / "minibot-status.json").read_text())
+        age = now - float(mb.get("checked_at") or 0)
+        minibot = {"running": age < 180, "checked_at": mb.get("checked_at"),
+                   "age_sec": int(age), "all_ok": bool(mb.get("all_ok")),
+                   "checks": {k: {"ok": bool(v.get("ok")),
+                                  "detail": v.get("detail", "")}
+                              for k, v in (mb.get("checks") or {}).items()},
+                   "actions": (mb.get("actions") or [])[-10:]}
+    except Exception:
+        pass
     return {"generated_at": now, "timezone": "Asia/Seoul", "users": users,
             "videos": videos, "unlocks": unlocks, "activity": activity,
-            "top_users": top_users, "last_14_days": days, "system": system}
+            "top_users": top_users, "last_14_days": days, "system": system,
+            "minibot": minibot}
 
 # ---------- daily video limit (server-side, rolling 24h) ----------
 def _quota_rows(c, user_id, now=None):

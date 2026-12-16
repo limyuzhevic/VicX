@@ -72,6 +72,14 @@ Env: `VICX_PORT`, `VICX_HOST`, `VICX_DATA_DIR`, `VICX_VIC_ENGINE`, `VICX_VIC_LIG
   card shows backend (☁️ Colab GPU / 🖥 CPU cores), stage, and queue
   message. Kaggle path remains available with
   `VICX_RENDER_BACKEND=kaggle` (blocked on phone verification, see below).
+- **VicBots pipeline** (`vicbots.py`): every make-video job is run by
+  named mini-bots shown in the chat Thinking/Ran panel — 🤖 VicBot-Main
+  (plan; detects picked Vic Engine/Light) → 📝 ScriptBot (script) →
+  🎙️ KokoroBot (voice) → 🎬 RenderBot (**installs the picked engine
+  first** in the notebook: clone + fetch assets + deps, verified with
+  `VICBOT_INSTALL_DONE`, then renders) → ✅ CheckBot (verifies video
+  size/format/duration). Notebook prints `VICBOT <Bot> <step>` markers
+  in the same order.
 
 ### Colab operator loop (Muse)
 Muse's scheduled check runs this loop for pending jobs:
@@ -266,7 +274,20 @@ responses. Tests: `python3 tests/test_hosting.py`.
 ```bash
 tools/install_services.sh   # systemd user units if available, else watchdog
 tools/watchdog.sh           # health-checks backend+tunnel every 20s, auto-restarts
+python3 tools/minibot.py    # mini-bot: sees errors, fixes them itself
 ```
+
+**Mini-bot** (`tools/minibot.py`, started by the watchdog; mutual
+supervision — it also restarts the watchdog): every 30s checks backend,
+tunnel, live site, DB, watchdog, VicMod Discord bot, Colab render queue
+and verification outbox. Auto-fixes with cooldowns: restart
+backend/tunnel/watchdog/Discord bot, stuck Colab job → `gpu_full`
+CPU-cores fallback, stuck local job → requeue + backend restart, stale
+verification claims released, expired/duplicate codes purged. Pure
+stdlib, no Muse/AI usage. Status in `data/minibot-status.json` (Admin →
+Analytics → 🤖 Mini-bot watchdog card), log in `data/minibot.log`.
+`--once` runs one cycle, `--status` prints last status,
+`MINIBOT_DISABLE_FIXES=1` = check+log only.
 
 Units in `deploy/systemd/` (`vicx-backend`, `vicx-tunnel`,
 `vicx-watchdog`, `Restart=always`, linger for reboot). This VM has no

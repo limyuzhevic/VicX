@@ -38,6 +38,9 @@ def _act(job, title, detail, status="done"):
         c.execute("INSERT INTO ai_activity(chat_id,user_id,run_id,job_id,kind,status,title,detail,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                   (job["chat_id"], job["user_id"], f"job-{jid}", jid, "command", status, title, detail, time.time()))
     except Exception: pass
+_act(job, "🎬 RenderBot: render done", "Colab GPU render finished", "done")
+_act(job, "✅ CheckBot: video verified",
+     f"mp4 ftyp ok · {dest.stat().st_size} bytes — video below the chat", "done")
 _act(job, "Video ready 🎬", "Rendered on Colab GPU — video below the chat", "done")
 c.commit()
 print(f"job {jid} done via Colab GPU: {dest} ({dest.stat().st_size} bytes)")

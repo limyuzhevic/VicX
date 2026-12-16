@@ -1131,6 +1131,12 @@ function Admin(){
       <div className="steps">Tunnel: {an.system.tunnel_url||'—'}<br/>Vercel points at: {an.system.deployed_backend_url||'—'}<br/>
       {an.system.needs_redeploy?<b>⚠️ Tunnel changed — vercel.json updated locally, push needed to redeploy.</b>:<b>✅ Live site points at the running backend.</b>}
       <br/>{an.system.stable_backend?'ngrok authtoken saved — stable dev domain mode.':'Not stable yet: free tunnel URL changes on restart. Add a free ngrok authtoken below for a stable address.'}</div>
+      <h3>🤖 Mini-bot watchdog</h3>
+      {an.minibot&&an.minibot.running?<div className="steps">
+        {an.minibot.all_ok?<b>✅ All systems ok</b>:<b>⚠️ Fixing problems…</b>} · last check {an.minibot.age_sec}s ago<br/>
+        {Object.entries(an.minibot.checks||{}).map(([k,v])=><span key={k}>{v.ok?'🟢':'🔴'} {k} </span>)}
+        {(an.minibot.actions||[]).slice(-5).reverse().map((a,i)=><div key={i}>🔧 {new Date(a.at*1000).toLocaleTimeString()} {a.action} — {a.detail}</div>)}
+      </div>:<div className="steps">⚠️ Mini-bot not running / no recent check. It auto-starts with the watchdog.</div>}
     </div>}
     {apps&&apps.map(a=><div key={a.id} className="appcard"><b>@{a.username}</b> · {a.email} · <b>{a.status}</b>
       {a.has_proof&&<ProofImg id={a.id}/>}

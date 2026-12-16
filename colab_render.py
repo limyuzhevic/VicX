@@ -17,6 +17,8 @@ Cycles GPU preview ~1.4 s/frame, full demo 9.4 min, out.mp4 downloaded.
 import json
 from pathlib import Path
 
+import vicbots
+
 GPU_QUEUE_MESSAGE = "GPU on queue — using CPU cores"
 
 
@@ -32,9 +34,13 @@ print(gpu.stdout or gpu.stderr)
 if "GPU" not in (gpu.stdout or ""):
     print("VICX_GPU_FULL no GPU on this runtime — operator: mark gpu_full, job falls back to CPU cores")
     raise SystemExit("no GPU")
+vicbot("RenderBot", "installing Vic Engine",
+       "clone + fetch assets + Blender + pip deps (before any render)")
 os.chdir("/content")
 if not os.path.exists("Vic-engine"):
     run(["git", "clone", "--depth", "1", "https://github.com/limyuzhevic/Vic-engine"])
+else:
+    run(["git", "-C", "Vic-engine", "pull", "--ff-only"])
 os.chdir("/content/Vic-engine")
 run([sys.executable, "setup_check.py", "--fetch-assets"])
 if not os.path.exists("/content/blender-5.3.1-linux-x64/blender"):
@@ -42,14 +48,23 @@ if not os.path.exists("/content/blender-5.3.1-linux-x64/blender"):
 run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"])
 json.dump({{"blender": "/content/blender-5.3.1-linux-x64/blender", "renderer": "cycles-gpu"}},
           open("settings.json", "w"), indent=2)
-run([sys.executable, "setup_check.py", "--kokoro"])
+assert os.path.exists("/content/blender-5.3.1-linux-x64/blender"), "Blender install failed"
+assert os.path.exists("make_video.py"), "Vic Engine install incomplete"
+vicbot("RenderBot", "install verified",
+       "VICBOT_INSTALL_DONE engine=vic blender+assets+deps ok")
 name = "vicx_job_{job_id}"
 script = {script!r}
+vicbot("ScriptBot", "script ready", f"{{len(script.split())}} words: {title!r}")
 run([sys.executable, "make_video.py", "new", name, "--text", script])
+vicbot("KokoroBot", "voice", "verify Kokoro + generate narration (af_heart)")
+run([sys.executable, "setup_check.py", "--kokoro"])
 run([sys.executable, "make_video.py", "voice", name, "--target", "15"])
+vicbot("RenderBot", "rendering", "Cycles GPU preview")
 run([sys.executable, "-u", "make_video.py", "preview", name, "--renderer", "cycles-gpu"])
 out = f"/content/Vic-engine/bounce/clips/{{name}}/out.mp4"
+vicbot("CheckBot", "verifying video", out)
 assert os.path.exists(out), "out.mp4 missing after render"
+assert os.path.getsize(out) > 10000, "out.mp4 too small"
 size = os.path.getsize(out)
 dur = None
 try:
@@ -80,19 +95,33 @@ print(gpu.stdout or gpu.stderr)
 if "GPU" not in (gpu.stdout or ""):
     print("VICX_GPU_FULL no GPU on this runtime — operator: mark gpu_full, job falls back to CPU cores")
     raise SystemExit("no GPU")
+vicbot("RenderBot", "installing Vic Engine Light",
+       "clone + fetch assets + npm deps + Chrome (before any render)")
 os.chdir("/content")
 if not os.path.exists("Vic-engine-light"):
     run(["git", "clone", "--depth", "1", "https://github.com/limyuzhevic/Vic-engine-light"])
+else:
+    run(["git", "-C", "Vic-engine-light", "pull", "--ff-only"])
 os.chdir("/content/Vic-engine-light/template")
 run(["node", "setup.mjs", "--fetch-assets"])
 run(["npm", "install", "--no-audit", "--no-fund"])
 run(["npx", "puppeteer", "browsers", "install", "chrome"])
-open("/content/vicx_story.txt", "w").write({script!r} + "\\n")
+assert os.path.isdir("node_modules"), "npm install failed"
+assert os.path.exists("render.mjs"), "Light install incomplete"
+vicbot("RenderBot", "install verified",
+       "VICBOT_INSTALL_DONE engine=light assets+deps+chrome ok")
+script = {script!r}
+vicbot("ScriptBot", "script ready", f"{{len(script.split())}} words: {title!r}")
+open("/content/vicx_story.txt", "w").write(script + "\\n")
+vicbot("KokoroBot", "voice", "voice handled inside Light renderer")
 run(["node", "sets.mjs", "check"])
+vicbot("RenderBot", "rendering", "Light render.mjs video")
 run(["node", "render.mjs", "video"])
 mp4s = sorted(glob.glob("/content/Vic-engine-light/template/**/*.mp4", recursive=True),
               key=os.path.getmtime)
+vicbot("CheckBot", "verifying video", f"{{len(mp4s)}} mp4 candidate(s)")
 assert mp4s, "no mp4 produced by Light render"
+assert os.path.getsize(mp4s[-1]) > 10000, "Light mp4 too small"
 out = mp4s[-1]
 size = os.path.getsize(out)
 print("VICX_JOB_DONE " + json.dumps({{"job_id": {job_id}, "engine": "light",
@@ -108,8 +137,9 @@ except Exception as e:
 def build_notebook(job_id, engine, title, script, prompt, jdir, character=None, scene_set=None, cast=None):
     """Write vicx-job-<id>.ipynb + .py into jdir; return notebook Path."""
     jdir = Path(jdir); jdir.mkdir(parents=True, exist_ok=True)
-    code = _vic_code(job_id, title, script, prompt) if engine == "vic" \
-        else _light_code(job_id, title, script, prompt)
+    code = vicbots.notebook_header(engine) + (
+        _vic_code(job_id, title, script, prompt) if engine == "vic"
+        else _light_code(job_id, title, script, prompt))
     if character:
         # Write the imported character into the cloned engine as a real
         # set (Vic: sets/<name>.json; Light: template/sets/<name>.json
@@ -177,6 +207,8 @@ def build_notebook(job_id, engine, title, script, prompt, jdir, character=None, 
                 f"# VicX job {job_id} — {title}\n",
                 f"Engine: **{'Vic Engine (Cycles GPU)' if engine == 'vic' else 'Vic Engine Light'}**. "
                 "Runtime must be **GPU (T4)**. Run all cells. "
+                "VicBots: 🤖 VicBot-Main plan → 📝 ScriptBot → 🎙️ KokoroBot voice → "
+                "🎬 RenderBot installs the engine first, then renders → ✅ CheckBot verifies. "
                 "On success it prints `VICX_JOB_DONE {...}` and downloads `out.mp4`. "
                 "If no GPU: it prints `VICX_GPU_FULL` — operator marks the job gpu_full "
                 "and VicX falls back to CPU cores (\"GPU on queue — using CPU cores\")."]},

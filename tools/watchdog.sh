@@ -46,7 +46,18 @@ start_tunnel(){
 }
 LAST_URL=$(cat "$DATA/tunnel-url.txt" 2>/dev/null)
 BACKEND_FAILS=0; TUNNEL_FAILS=0; LAST_TUNNEL_START=0
+# mini-bot: local error-seeing/fixing watchdog (tools/minibot.py).
+# It also restarts this watchdog if it dies — mutual supervision.
+# flock in minibot.py prevents duplicates.
+ensure_minibot(){
+  if ! pgrep -f "tools/minibot.py" >/dev/null 2>&1; then
+    log "starting minibot"
+    (cd "$APP" && nohup python3 tools/minibot.py >> "$DATA/minibot.log" 2>&1 &)
+  fi
+}
+ensure_minibot
 while true; do
+  ensure_minibot
   if backend_ok; then BACKEND_FAILS=0; else
     BACKEND_FAILS=$((BACKEND_FAILS+1))
     log "backend check failed ($BACKEND_FAILS/2)"
