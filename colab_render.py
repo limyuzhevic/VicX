@@ -105,7 +105,7 @@ except Exception as e:
 '''
 
 
-def build_notebook(job_id, engine, title, script, prompt, jdir, character=None):
+def build_notebook(job_id, engine, title, script, prompt, jdir, character=None, scene_set=None, cast=None):
     """Write vicx-job-<id>.ipynb + .py into jdir; return notebook Path."""
     jdir = Path(jdir); jdir.mkdir(parents=True, exist_ok=True)
     code = _vic_code(job_id, title, script, prompt) if engine == "vic" \
@@ -151,6 +151,18 @@ def build_notebook(job_id, engine, title, script, prompt, jdir, character=None):
             code = header + code.replace(marker_light, marker_light + "_vicx_install_character()\n", 1)
         else:
             code = header + "_vicx_install_character()\n" + code
+    if scene_set or cast:
+        hub_header = (
+            f"# Hub selection: set + cast for this render\n"
+            f"VICX_SCENE_SET = {scene_set!r}\n"
+            f"VICX_CAST = {[{'username': x.get('username'), 'set': x.get('set')} for x in (cast or []) if isinstance(x, dict)]!r}\n"
+            "import json as _hjson\n"
+            "open('/content/vicx_scene_set.json','w').write(_hjson.dumps(VICX_SCENE_SET, indent=2))\n"
+            "open('/content/vicx_cast.json','w').write(_hjson.dumps(VICX_CAST, indent=2))\n"
+            "print('VICX_HUB set:', (VICX_SCENE_SET or {}).get('name'), '| cast:', [c['username'] for c in VICX_CAST])\n"
+            "if VICX_SCENE_SET: print('VICX_HUB props:', ', '.join(VICX_SCENE_SET.get('props') or []), '| layout:', VICX_SCENE_SET.get('layout'))\n"
+        )
+        code = hub_header + code
     (jdir / f"vicx-job-{job_id}.py").write_text(code)
     nb = {
         "nbformat": 4, "nbformat_minor": 0,

@@ -2,7 +2,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-16-loading-fix-1">
+<meta name="vicx-version" content="2026-12-16-hub-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>VicX beta — Chat. Pick a rule. Get a town story.</title>
 <link rel="icon" id="favicon">
@@ -296,6 +296,51 @@ body.light .swatches button.on{border-color:#111}
  .top .iconbtn,.top .adminbtn{padding:7px 10px;font-size:12.5px}
  .hero{padding-top:10px}
 }
+
+/* ===== Hub: sets / characters / videos + chat below ===== */
+.hub{flex:none;display:flex;flex-direction:column;max-height:52%;min-height:0;border-bottom:1px solid rgba(255,255,255,.09);
+ background:linear-gradient(180deg,rgba(255,255,255,.05),transparent)}
+.hubcards{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;padding:12px 16px 4px;width:min(820px,100%);margin:0 auto}
+.hubcard{text-align:left;border-radius:20px;padding:13px 15px;color:inherit;
+ background:linear-gradient(135deg,rgba(255,255,255,.13),rgba(255,255,255,.045) 45%,rgba(56,189,248,.07));
+ border:1px solid var(--edge);box-shadow:var(--spec);backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%)}
+.hubcard .hic{font-size:22px;display:block}.hubcard b{display:block;font-size:15px;margin-top:3px}
+.hubcard small{opacity:.62;font-size:12px;line-height:1.35;display:block;margin-top:2px}
+.hubcard.on{outline:2px solid #22c55e;outline-offset:-2px}
+.hubbody{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;min-height:0;
+ padding:10px 16px 14px;width:min(820px,100%);margin:0 auto;scrollbar-width:thin}
+.hubgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:10px}
+.setcard,.charcard{position:relative;text-align:left;border-radius:20px;padding:13px;color:inherit;overflow:hidden;
+ background:linear-gradient(135deg,rgba(255,255,255,.12),rgba(255,255,255,.04));
+ border:1.5px solid rgba(255,255,255,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 10px 26px rgba(0,0,0,.30);
+ backdrop-filter:blur(16px) saturate(160%);-webkit-backdrop-filter:blur(16px) saturate(160%)}
+.setcard.on,.charcard.on{border-color:#22c55e;box-shadow:0 0 0 1px rgba(34,197,94,.55),inset 0 1px 0 rgba(255,255,255,.25)}
+.setcard .semoji{font-size:30px}.setcard b,.charcard b{display:block;font-size:14.5px;margin:5px 0 3px;line-height:1.3}
+.setcard small,.charcard small{opacity:.66;font-size:12px;line-height:1.45;display:block}
+.setcard .swrow{display:flex;gap:5px;margin-top:9px}.setcard .sw{width:20px;height:20px;border-radius:7px;border:1px solid rgba(255,255,255,.35)}
+.setcard .props{margin-top:8px;font-size:11.5px;opacity:.6;line-height:1.5}
+.setcard .del,.charcard .del{position:absolute;top:7px;right:7px;width:28px;height:28px;padding:0;font-size:12px;
+ background:rgba(0,0,0,.35);color:#fff;border:1px solid rgba(255,255,255,.22);box-shadow:none;backdrop-filter:none}
+.selbadge{display:inline-block;margin-top:9px;font-size:11px;font-weight:800;color:#86efac}
+.charcard{text-align:center}.charcard img{width:74px;height:74px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.25)}
+.charcard .noimg{width:74px;height:74px;border-radius:50%;margin:0 auto;display:grid;place-items:center;font-size:32px;background:rgba(255,255,255,.09)}
+.hubsearch{margin:2px 0 11px}
+.hubhint{font-size:13px;opacity:.72;line-height:1.55;margin:2px 2px 11px}
+.selchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.selchip{display:inline-flex;gap:6px;align-items:center;background:rgba(34,197,94,.15);color:#bbf7d0;
+ border:1px solid rgba(34,197,94,.45);padding:4px 6px 4px 11px;font-size:12px;font-weight:700;border-radius:999px}
+.selchip button{background:transparent;color:inherit;border:0;box-shadow:none;padding:1px 5px;font-size:12px;backdrop-filter:none}
+.hubbtn.on{background:rgba(34,197,94,.18)!important;color:#86efac!important;border-color:rgba(34,197,94,.5)!important}
+body.light .hub{border-bottom-color:rgba(0,0,0,.09)}
+body.light .hubcard,body.light .setcard,body.light .charcard{
+ background:linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,.52));border-color:rgba(0,0,0,.10);color:#111}
+body.light .selbadge{color:#15803d}
+body.light .selchip{background:rgba(34,197,94,.16);color:#14532d}
+@media(max-width:760px){.hub{max-height:56%}.hubcards{gap:7px;padding:10px 10px 2px}
+ .hubcard{padding:10px 11px;border-radius:16px}.hubcard .hic{font-size:19px}.hubcard b{font-size:13.5px}
+ .hubcard small{display:none}.hubbody{padding:8px 10px 12px}
+ .hubgrid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px}}
+@media(prefers-reduced-transparency:reduce){.hubcard,.setcard,.charcard{backdrop-filter:none;-webkit-backdrop-filter:none;background:#101012}}
 </style></head><body>
 <script>try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');
 var _acc=localStorage.getItem('vicx-accent');if(_acc)document.body.dataset.accent=_acc;}catch(e){}</script>
@@ -575,6 +620,9 @@ function ChatApp({me,unlock}){
   const suggestSeq=useRef(0);
   const [folders,setFolders]=useState([]),[profile,setProfile]=useState(me),[panel,setPanel]=useState(null),[showProfile,setShowProfile]=useState(false),[usage,setUsage]=useState(null),[dragChat,setDragChat]=useState(null);
   const [chars,setChars]=useState([]),[charId,setCharId]=useState(null),[importLink,setImportLink]=useState(''),[showImport,setShowImport]=useState(false),[importMsg,setImportMsg]=useState('');
+  const [view,setView]=useState('chat'),[hubTab,setHubTab]=useState('sets'),[hubSets,setHubSets]=useState([]),
+        [hubVideos,setHubVideos]=useState([]),[setKey,setSetKey]=useState(null),[castIds,setCastIds]=useState([]),
+        [hubSearch,setHubSearch]=useState(''),[hubMsg,setHubMsg]=useState('');
   const msgsRef=useRef(null);
   const [dismissed,setDismissed]=useState(()=>{try{return JSON.parse(localStorage.getItem('vicx-dismissed-jobs')||'[]');}catch(e){return[];}});
   const [importBusy,setImportBusy]=useState(false);
@@ -605,7 +653,10 @@ function ChatApp({me,unlock}){
     loadJobs(id);loadSuggestions(id);loadActivity(id,true);}
   async function loadJobs(chatId){try{const id=chatId!==undefined?chatId:current;
       const d=await api(id?`/api/jobs?chat_id=${id}`:'/api/jobs');
-      setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);}catch(e){}}
+      setJobs(d.jobs);if(d.video_quota)setQuota(d.video_quota);
+      if(d.created_set){setView('hub');setHubTab('sets');}
+      if(d.selection){setSetKey(d.selection.set_key||null);setCastIds(d.selection.character_ids||[]);}
+      loadHub();}catch(e){}}
   async function loadFolders(){try{const d=await api('/api/folders');setFolders(d.folders||[]);}catch(e){}}
   async function loadSettings(){try{const d=await api('/api/settings');setProfile(d.profile);setUsage(d.usage);
     document.body.classList.toggle('light',d.profile.theme==='white');
@@ -616,7 +667,18 @@ function ChatApp({me,unlock}){
     document.body.dataset.accent=d.profile.accent||'sky';
     try{localStorage.setItem('vicx-theme',d.profile.theme);localStorage.setItem('vicx-accent',d.profile.accent||'sky');}catch(e){}}
   async function loadChars(){try{const d=await api('/api/characters');setChars(d.characters);}catch(e){}}
-  useEffect(()=>{try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');}catch(e){} loadSettings();loadFolders();loadChars();api('/api/engines').then(d=>{setEngines(d.engines);setRules(d.rules)});loadChats(true);loadJobs();loadSuggestions(null);},[]);
+  async function loadHub(){try{const d=await api('/api/hub');setHubSets(d.sets||[]);
+    setChars(d.characters||[]);setHubVideos(d.videos||[]);
+    if(d.selection){setSetKey(d.selection.set_key||null);
+      setCastIds(d.selection.character_ids||[]);
+      setCharId((d.selection.character_ids||[])[0]||null);}
+    if(d.video_quota)setQuota(d.video_quota);}catch(e){setHubMsg(e.message);}}
+  async function saveSelection(nextSet,nextCast){setSetKey(nextSet);setCastIds(nextCast);
+    setCharId(nextCast[0]||null);
+    try{await post('/api/hub/select',{set_key:nextSet,character_ids:nextCast});}catch(e){alert(e.message);loadHub();}}
+  function toggleCast(id){saveSelection(setKey,castIds.includes(id)?castIds.filter(x=>x!==id):[...castIds,id].slice(0,6));}
+  const selSet=hubSets.find(x=>x.key===setKey)||null;
+  useEffect(()=>{try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');}catch(e){} loadSettings();loadFolders();loadChars();loadHub();api('/api/engines').then(d=>{setEngines(d.engines);setRules(d.rules)});loadChats(true);loadJobs();loadSuggestions(null);},[]);
   useEffect(()=>{const el=msgsRef.current;if(!el)return;
     if(forceScrollRef.current||nearBottomRef.current){el.scrollTop=1e9;forceScrollRef.current=false;}},[msgs,jobs,activity]);
   useEffect(()=>{const ta=composerRef.current;if(!ta)return;
@@ -646,7 +708,7 @@ function ChatApp({me,unlock}){
     try{if(!id){const d=await post('/api/chats',{engine});id=d.chat_id;setCurrent(id);loadChats();}
       setMsgs(m=>[...m,{role:'user',text}]);
       poll=setInterval(()=>loadActivity(id),700);loadActivity(id);
-      const d=await post(`/api/chats/${id}/message`,{text,engine,rule:ruleArg||'',character_id:charId,run_id:runId});
+      const d=await post(`/api/chats/${id}/message`,{text,engine,rule:ruleArg||'',character_id:castIds[0]||null,character_ids:castIds,set_key:setKey,run_id:runId});
       if(d.video_quota)setQuota(d.video_quota);
       await openChat(id);loadJobs(id);loadChats();
     }catch(e){alert(e.message);
@@ -676,6 +738,8 @@ function ChatApp({me,unlock}){
       <div className="sideicons">
         <button className="alt" title="New chat" aria-label="New chat" onClick={()=>newChat()}>＋</button>
         <button className="alt" title="Create folder" aria-label="Create folder" onClick={newFolder}>📁＋</button>
+        <button className={'alt hubbtn'+(view==='hub'?' on':'')} title="Hub — sets, characters, videos" aria-label="Open Hub"
+          onClick={()=>{setView(view==='hub'?'chat':'hub');setSide(false);loadHub();}}>▦ Hub</button>
       </div>
       <div className="sidelabel">Your chats</div>
       <div className="chatlist">
@@ -723,22 +787,74 @@ function ChatApp({me,unlock}){
         <span className="quota hideSmall">{unlock&&unlock.owner_bypass?'':unlock&&unlock.seconds_left>0?'🔓 '+Math.floor(unlock.seconds_left/3600)+'h left':''}
         {quota&&!quota.exempt?' 🎬 '+quota.remaining+'/'+quota.limit:''}</span>
         {me.is_owner&&<button className="adminbtn" onClick={()=>{location.href='/admin';}}>Admin</button>}
-        <button className="iconbtn" onClick={()=>setShowImport(!showImport)}>Import</button>
+        <button className={'iconbtn hubbtn'+(view==='hub'?' on':'')} aria-label="Open Hub"
+          onClick={()=>{setView(view==='hub'?'chat':'hub');loadHub();}}>▦ Hub</button>
+        <button className="iconbtn" onClick={()=>{setView('hub');setHubTab('characters');loadHub();}}>Import</button>
 </div>
-      {showImport&&<div className="importpanel">
-        <b>Import your Roblox character</b>
-        <p className="steps">Paste your Roblox avatar/profile link (roblox.com/users/…/profile) or username. We fetch your avatar and save it to your account.</p>
-        <div className="row"><input placeholder="https://www.roblox.com/users/123/profile or username" value={importLink} onChange={e=>setImportLink(e.target.value)}/>
-        <button className="green" disabled={importBusy} onClick={async()=>{if(importBusy)return;setImportBusy(true);setImportMsg('Importing…');try{const d=await post('/api/import',{link:importLink});setImportMsg(d.message);setCharId(d.character_id);loadChars();}catch(e){setImportMsg(e.message);}finally{setImportBusy(false);}}}>{importBusy?'Importing…':'Import'}</button></div>
-        {importMsg&&<div className="msg">{importMsg}</div>}
-      </div>}
-      {(showImport&&chars.length>0)&&<div className="charrow"><span className="steps" style={{alignSelf:'center'}}>My characters:</span>
-        <button className={'char'+(!charId?' on':'')} onClick={()=>setCharId(null)}>None</button>
-        {chars.map(ch=><span key={ch.id} style={{display:'flex',gap:4,alignItems:'center'}}>
-          <button className={'char'+(charId===ch.id?' on':'')} onClick={()=>setCharId(ch.id)}>
-            {ch.thumbnail&&<img src={ch.thumbnail}/>}{ch.username}<small>{ch.items_downloaded}⬇{ch.items_pending?' '+ch.items_pending+'⏳':''}</small></button>
-          <button className="alt" style={{padding:'4px 9px',fontSize:12}} onClick={async()=>{if(confirm('Delete '+ch.username+' from your characters?')){await post(`/api/characters/${ch.id}/delete`);if(charId===ch.id)setCharId(null);loadChars();}}}>🗑</button>
-        </span>)}
+      {view==='hub'&&<div className="hub">
+        <div className="hubcards">
+          <button className={'hubcard'+(hubTab==='sets'?' on':'')} onClick={()=>setHubTab('sets')}>
+            <span className="hic">🎬</span><b>Sets</b><small>Scenes for your videos. Ask AI below to make new ones.</small></button>
+          <button className={'hubcard'+(hubTab==='characters'?' on':'')} onClick={()=>setHubTab('characters')}>
+            <span className="hic">🧍</span><b>Characters</b><small>Imported Roblox avatars. Tap to add to cast.</small></button>
+          <button className={'hubcard'+(hubTab==='videos'?' on':'')} onClick={()=>{setHubTab('videos');loadHub();}}>
+            <span className="hic">📦</span><b>My Videos</b><small>Finished videos, ready to download.</small></button>
+        </div>
+        <div className="hubbody">
+          {hubMsg&&<div className="msg">{hubMsg}</div>}
+          {hubTab==='sets'&&<div>
+            <input className="hubsearch" placeholder="🔎 Search sets…" value={hubSearch}
+              onChange={e=>setHubSearch(e.target.value)}/>
+            <p className="hubhint">Tap a set to use it in your next video. Want a new one? Tell the AI in the chat below: <b>“make a spooky school set”</b> ✨</p>
+            <div className="hubgrid">
+              {hubSets.filter(x=>!hubSearch||(x.name+' '+x.description+' '+(x.props||[]).join(' ')).toLowerCase().includes(hubSearch.toLowerCase())).map(x=>
+              <div key={x.key} className={'setcard'+(setKey===x.key?' on':'')} role="button" tabIndex="0"
+                onClick={()=>saveSelection(setKey===x.key?null:x.key,castIds)}>
+                {x.custom&&<button className="del" aria-label={'Delete set '+x.name} onClick={async e=>{e.stopPropagation();
+                  if(confirm('Delete set '+x.name+'?')){await post('/api/sets/'+x.id+'/delete');
+                    if(setKey===x.key)setSetKey(null);loadHub();}}}>🗑</button>}
+                <span className="semoji">{x.emoji||'🎬'}</span><b>{x.name}</b>
+                <small>{x.description}</small>
+                <span className="swrow">{(x.colors||[]).map((col,i)=><span key={i} className="sw" style={{background:col}}/>)}</span>
+                <span className="props">{(x.props||[]).join(' · ')}</span>
+                {setKey===x.key&&<span className="selbadge">✓ Selected for next video</span>}
+                {x.custom&&<span className="props">{x.source==='ai'?'✨ AI-made · yours':'Yours'}</span>}
+              </div>)}
+            </div>
+            {hubSets.length===0&&<p className="hubhint">Loading sets…</p>}
+          </div>}
+          {hubTab==='characters'&&<div>
+            <p className="hubhint">Import a Roblox avatar, then tap characters to add them to your cast (up to 6).</p>
+            <div className="row"><input placeholder="Roblox username or profile link" value={importLink}
+              onChange={e=>setImportLink(e.target.value)}/>
+            <button className="green" disabled={importBusy} onClick={async()=>{if(importBusy)return;setImportBusy(true);setImportMsg('Importing…');
+              try{const d=await post('/api/import',{link:importLink});setImportMsg(d.message);
+                if(!castIds.includes(d.character_id))saveSelection(setKey,[...castIds,d.character_id].slice(0,6));
+                loadHub();}catch(e){setImportMsg(e.message);}finally{setImportBusy(false);}}}>
+              {importBusy?'Importing…':'Import'}</button></div>
+            {importMsg&&<div className="msg">{importMsg}</div>}
+            <div className="hubgrid" style={{marginTop:11}}>
+              {chars.map(ch=><div key={ch.id} className={'charcard'+(castIds.includes(ch.id)?' on':'')} role="button" tabIndex="0"
+                onClick={()=>toggleCast(ch.id)}>
+                <button className="del" aria-label={'Delete '+ch.username} onClick={async e=>{e.stopPropagation();
+                  if(confirm('Delete '+ch.username+' from your characters?')){
+                    await post('/api/characters/'+ch.id+'/delete');
+                    saveSelection(setKey,castIds.filter(x=>x!==ch.id));loadHub();}}}>🗑</button>
+                {ch.thumbnail?<img src={ch.thumbnail} alt=""/>:<div className="noimg">🧍</div>}
+                <b>{ch.display_name||ch.username}</b><small>@{ch.username} · {ch.items_downloaded}⬇{ch.items_pending?' '+ch.items_pending+'⏳':''}</small>
+                {castIds.includes(ch.id)&&<span className="selbadge">✓ In cast</span>}
+              </div>)}
+            </div>
+            {chars.length===0&&<p className="hubhint">No characters yet — import your Roblox avatar above 🧍</p>}
+          </div>}
+          {hubTab==='videos'&&<div>
+            {hubVideos.filter(j=>j.status==='done'&&j.has_video).length===0&&
+              <p className="hubhint">No finished videos yet — make one in the chat below 🎬</p>}
+            {hubVideos.filter(j=>j.status==='done'&&j.has_video).map(j=><VideoCard key={j.id} job={j}/>)}
+            {hubVideos.filter(j=>j.status!=='done').slice(0,8).map(j=>
+              <div key={j.id} className="jobline">🎬 Job #{j.id} · {j.set_name||'no set'} · <b>{j.status}</b> — {j.stage}</div>)}
+          </div>}
+        </div>
       </div>}
       <div className="msgs" ref={msgsRef} onScroll={e=>{const el=e.currentTarget;
         nearBottomRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<140;}}>
@@ -753,7 +869,7 @@ function ChatApp({me,unlock}){
       </div>
       <div className="composer"><div className="inner">
         {suggestions.length>0&&<div className="tryrow"><span className="trylabel">Try:</span>{suggestions.map((s,i)=><button key={i} disabled={busy} onClick={()=>send(s)}>{s}</button>)}</div>}
-        <div className="sendrow"><textarea rows="1" ref={composerRef} placeholder="Tell VicX your town rule…"
+        <div className="sendrow"><textarea rows="1" ref={composerRef} placeholder={view==='hub'?'Ask AI: make a spooky school set… or give a town rule':'Tell VicX your town rule…'}
           value={prompt} onChange={e=>setPrompt(e.target.value)} onFocus={()=>setTimeout(()=>{if(msgsRef.current&&nearBottomRef.current)msgsRef.current.scrollTop=1e9;},300)}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}/>
           <button className="sendbtn" disabled={busy||!prompt.trim()} onClick={()=>send()}>{busy?'…':'Send'}</button></div>
@@ -762,7 +878,14 @@ function ChatApp({me,unlock}){
             <button className={engine==='vic'?'on':''} onClick={()=>setEngine('vic')}>Vic Engine · Blender</button>
             <button className={engine==='light'?'on':''} onClick={()=>setEngine('light')}>Light</button>
           </div>
-          {charId&&<span className="quota">👤 {(chars.find(c=>c.id===charId)||{}).username||''}</span>}
+          <span className="selchips">
+            {selSet&&<span className="selchip">🎬 {selSet.emoji} {selSet.name}
+              <button aria-label="Clear selected set" onClick={()=>saveSelection(null,castIds)}>✕</button></span>}
+            {castIds.map(id=>{const ch=chars.find(c=>c.id===id);return ch?<span key={id} className="selchip">🧍 {ch.username}
+              <button aria-label={'Remove '+ch.username+' from cast'} onClick={()=>toggleCast(id)}>✕</button></span>:null;})}
+            {!selSet&&castIds.length===0&&<button className="quota" style={{background:'transparent',border:0,boxShadow:'none',padding:2}}
+              onClick={()=>{setView('hub');loadHub();}}>▦ Pick a set + cast in the Hub</button>}
+          </span>
           <span className="sp"></span>
         </div>
       </div></div>

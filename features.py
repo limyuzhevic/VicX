@@ -628,6 +628,99 @@ def kilo_chat(history, engine="vic", on_event=None):
         last = "AI sent an empty reply — try again"
     raise RuntimeError(last)
 
+
+# ---------- Hub: AI scene-set generation ----------
+_SET_THEMES = [
+    (("spooky","haunted","ghost","halloween","scary"), "👻", ["#1e1b4b","#312e81","#a3e635"], ["crooked doors","flickering lanterns","cobwebs","a grandfather clock"], "spooky"),
+    (("school","classroom","teacher"), "🏫", ["#f59e0b","#38bdf8","#fef3c7"], ["rows of desks","a big chalkboard","lockers","paper planes"], "cheerful"),
+    (("beach","ocean","sea","island","pirate"), "🏖️", ["#0ea5e9","#fde68a","#fb7185"], ["striped umbrellas","a lifeguard tower","sandcastles","seagulls"], "sunny"),
+    (("space","moon","rocket","alien","planet"), "🚀", ["#111827","#7c3aed","#22d3ee"], ["a rocket ship","floating rocks","glowing stars","a moon base"], "wonder"),
+    (("candy","sweet","cake","chocolate"), "🍭", ["#ec4899","#fbbf24","#a78bfa"], ["lollipop trees","a gingerbread house","candy-cane fences","gumdrop hills"], "sweet"),
+    (("snow","winter","christmas","ice"), "❄️", ["#e0f2fe","#38bdf8","#ef4444"], ["snowy rooftops","a giant pine tree","string lights","a frozen pond"], "cozy"),
+    (("jungle","forest","tree","animal"), "🌴", ["#14532d","#22c55e","#facc15"], ["tall palm trees","a rope bridge","vines","a waterfall"], "wild"),
+    (("castle","king","queen","knight","royal"), "🏰", ["#475569","#f59e0b","#dc2626"], ["stone towers","red banners","a drawbridge","suits of armour"], "royal"),
+    (("city","street","town","shop","mall"), "🏙️", ["#334155","#38bdf8","#fbbf24"], ["blocky buildings","a crosswalk","shop signs","a town fountain"], "busy"),
+    (("farm","barn","cow"), "🚜", ["#65a30d","#f59e0b","#fef9c3"], ["a red barn","hay bales","a fence","sunflowers"], "cozy"),
+    (("underwater","mermaid","fish"), "🐠", ["#0369a1","#22d3ee","#fb7185"], ["coral towers","bubbles","a treasure chest","seaweed"], "dreamy"),
+    (("volcano","lava","fire"), "🌋", ["#450a0a","#f97316","#facc15"], ["a smoking volcano","lava rivers","black rocks","ember sparks"], "dramatic"),
+]
+def _clean_set(raw, prompt=""):
+    raw = raw if isinstance(raw, dict) else {}
+    def txt(k, default, n):
+        v = re.sub(r"\s+", " ", str(raw.get(k) or "")).strip()[:n]
+        return v or default
+    name = txt("name", "", 60)
+    if not name:
+        words = re.sub(r"^(make|create|design|build|give me|i want)\s+(me\s+)?(a|an|the)?\s*", "",
+                       (prompt or "new set").strip().lower())
+        words = re.sub(r"\bset\b.*$", "", words).strip(" .!") or "new"
+        name = (words[:48].title() + " Set")
+    colors = []
+    for col in (raw.get("colors") or []):
+        col = str(col).strip()
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", col) and col.lower() not in colors:
+            colors.append(col.lower())
+    props = []
+    for pr in (raw.get("props") or []):
+        pr = re.sub(r"\s+", " ", str(pr)).strip()[:60]
+        if pr and pr not in props: props.append(pr)
+    emoji = txt("emoji", "🎬", 4)
+    return {"name": name, "description": txt("description", f"A {name.lower()} for town-story scenes.", 240),
+            "emoji": emoji, "colors": (colors or ["#38bdf8","#22c55e","#fbbf24"])[:4],
+            "props": (props or ["blocky buildings","a town square","trees"])[:8],
+            "layout": txt("layout", "Open town-square layout with a clear centre stage for the cast.", 300),
+            "mood": txt("mood", "fun", 40)}
+
+def fallback_set(prompt):
+    low = (prompt or "").lower()
+    for keys, emoji, colors, props, mood in _SET_THEMES:
+        if any(k in low for k in keys):
+            base = _clean_set({}, prompt)
+            base.update(emoji=emoji, colors=colors, props=props, mood=mood,
+                        description=f"{base['name']}: a {mood} Roblox-style scene with " + ", ".join(props[:3]) + ".",
+                        layout="Centre stage in the middle, props around the edges, clear paths for characters to walk and meet.")
+            return base
+    return _clean_set({}, prompt)
+
+def generate_set(prompt, on_event=None):
+    """AI-generate a scene set JSON via Kilo; themed fallback if AI is
+    off/busy/unparseable. Returns (set_dict, source) source ai|fallback."""
+    prompt = re.sub(r"\s+", " ", str(prompt or "")).strip()[:300]
+    def emit(kind, title, detail="", status="done"):
+        if on_event:
+            try: on_event(kind, title, detail, status)
+            except Exception: pass
+    if os.environ.get("VICX_AI", "1") == "0":
+        return fallback_set(prompt), "fallback"
+    cfg = load_secrets(); model = cfg.get("kilo_model") or "kilo-auto/free"
+    msgs = [{"role": "system", "content":
+             "You design Roblox-style scene sets for vertical town-story videos. "
+             "Reply with ONLY one JSON object, no markdown: "
+             '{"name":"...","description":"...","emoji":"one emoji","colors":["#rrggbb","#rrggbb","#rrggbb"],'
+             '"props":["...","...","...","..."],"layout":"...","mood":"..."}'},
+            {"role": "user", "content": f"Make this set: {prompt}"}]
+    headers = {"User-Agent": "vicx", "Content-Type": "application/json", "Accept": "application/json"}
+    if cfg.get("kilo_api_key"): headers["Authorization"] = "Bearer " + cfg["kilo_api_key"]
+    emit("command", "Asking AI to design your set", prompt[:80], "running")
+    try:
+        req = urllib.request.Request(kilo_base() + "/api/gateway/chat/completions",
+            data=json.dumps({"model": model, "messages": msgs, "max_tokens": 700,
+                             "temperature": 0.8}).encode(), headers=headers)
+        with _open(req, timeout=60) as r:
+            data = json.loads(_read_bounded(r).decode("utf8", "replace"))
+        reply = _kilo_content(data)
+        m = re.search(r"\{.*\}", reply, re.S)
+        parsed = json.loads(m.group(0)) if m else None
+        if isinstance(parsed, dict) and (parsed.get("name") or parsed.get("props")):
+            out = _clean_set(parsed, prompt)
+            # keep themed emoji/colors if model gave junk defaults
+            emit("command", "AI set designed", out["name"], "done")
+            return out, "ai"
+        raise ValueError("unparseable set")
+    except Exception as e:
+        emit("command", "AI set design fell back to themed builder", type(e).__name__, "error")
+        return fallback_set(prompt), "fallback"
+
 # ---------- AI suggestion chips ("Try:" above the chat bar) ----------
 # Short tappable next messages, generated by Kilo (kilo-auto/free) from the
 # chat context, cached briefly per chat state, with context-aware fallbacks

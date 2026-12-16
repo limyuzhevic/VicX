@@ -55,6 +55,129 @@ RULES = {
     "quiet": ("The mayor says quiet", "In this town, every time the Mayor says quiet, everyone falls asleep. The Mayor opens the town meeting and says quiet please, and the whole room snores. Ben wakes up and asks what happened. The Mayor says quiet again, and Ben falls asleep face first into a cake. Zoe tapes the Mayor's mouth shut, and the town finally stays awake."),
 }
 
+
+# ---------- Hub: built-in scene sets ----------
+BUILTIN_SETS = [
+    {"key":"builtin:town-square","name":"Town Square","emoji":"🏘️","mood":"classic",
+     "description":"The classic town square with fountain, shops and houses.",
+     "colors":["#38bdf8","#22c55e","#fbbf24"],"props":["town fountain","blocky houses","shop signs","trees","benches"],
+     "layout":"Fountain in the centre, houses and shops around the square."},
+    {"key":"builtin:school","name":"School","emoji":"🏫","mood":"cheerful",
+     "description":"Bright classroom and schoolyard for school rules.",
+     "colors":["#f59e0b","#38bdf8","#fef3c7"],"props":["rows of desks","chalkboard","lockers","school bell"],
+     "layout":"Desks facing the chalkboard, door at the back for entrances."},
+    {"key":"builtin:spooky-school","name":"Spooky School","emoji":"👻","mood":"spooky",
+     "description":"Haunted school hallway with flickering lights.",
+     "colors":["#1e1b4b","#312e81","#a3e635"],"props":["crooked doors","flickering lanterns","cobwebs","grandfather clock"],
+     "layout":"Long hallway, doors on both sides, clock at the far end."},
+    {"key":"builtin:beach","name":"Beach","emoji":"🏖️","mood":"sunny",
+     "description":"Sunny beach with umbrellas and sandcastles.",
+     "colors":["#0ea5e9","#fde68a","#fb7185"],"props":["striped umbrellas","lifeguard tower","sandcastles","seagulls"],
+     "layout":"Sand in front, ocean behind, tower to one side."},
+    {"key":"builtin:snow-town","name":"Snow Town","emoji":"❄️","mood":"cozy",
+     "description":"Snowy Christmas town with lights and a giant pine.",
+     "colors":["#e0f2fe","#38bdf8","#ef4444"],"props":["snowy rooftops","giant pine tree","string lights","frozen pond"],
+     "layout":"Pine tree centre stage, snowy houses around it."},
+    {"key":"builtin:castle","name":"Castle","emoji":"🏰","mood":"royal",
+     "description":"Royal castle courtyard with banners and a drawbridge.",
+     "colors":["#475569","#f59e0b","#dc2626"],"props":["stone towers","red banners","drawbridge","suits of armour"],
+     "layout":"Courtyard centre, throne steps at the back."},
+    {"key":"builtin:space","name":"Space Base","emoji":"🚀","mood":"wonder",
+     "description":"Moon base with a rocket and floating rocks.",
+     "colors":["#111827","#7c3aed","#22d3ee"],"props":["rocket ship","floating rocks","glowing stars","moon base"],
+     "layout":"Rocket on the left, moon base dome on the right."},
+    {"key":"builtin:candy-land","name":"Candy Land","emoji":"🍭","mood":"sweet",
+     "description":"Candy world with lollipop trees and a gingerbread house.",
+     "colors":["#ec4899","#fbbf24","#a78bfa"],"props":["lollipop trees","gingerbread house","candy-cane fences","gumdrop hills"],
+     "layout":"Gingerbread house centre, candy path leading to it."},
+    {"key":"builtin:jungle","name":"Jungle","emoji":"🌴","mood":"wild",
+     "description":"Jungle clearing with a rope bridge and waterfall.",
+     "colors":["#14532d","#22c55e","#facc15"],"props":["palm trees","rope bridge","vines","waterfall"],
+     "layout":"Clearing in the middle, waterfall behind."},
+    {"key":"builtin:city-street","name":"City Street","emoji":"🏙️","mood":"busy",
+     "description":"Busy city street with shops and a crosswalk.",
+     "colors":["#334155","#38bdf8","#fbbf24"],"props":["blocky buildings","crosswalk","shop signs","street lamps"],
+     "layout":"Street running across, shops behind the cast."},
+]
+def set_public(row):
+    return {"key": f"custom:{row['id']}", "id": row["id"], "custom": True,
+            "name": row["name"], "description": row["description"],
+            "emoji": row["emoji"] or "🎬", "mood": row["mood"] or "fun",
+            "colors": json.loads(row["colors_json"] or "[]"),
+            "props": json.loads(row["props_json"] or "[]"),
+            "layout": row["layout"] or "", "source": row["source"] or "ai",
+            "created_at": row["created_at"]}
+def all_sets(c, user_id):
+    out = [dict(b, custom=False) for b in BUILTIN_SETS]
+    out += [set_public(r) for r in c.execute(
+        "SELECT * FROM custom_sets WHERE user_id=? ORDER BY id DESC", (user_id,))]
+    return out
+def resolve_set(c, user_id, set_key):
+    """Return scene-set dict or None. Raises ValueError for a bad/foreign key."""
+    if not set_key: return None
+    if not isinstance(set_key, str): raise ValueError("set_key must be text")
+    for b in BUILTIN_SETS:
+        if b["key"] == set_key: return dict(b, custom=False)
+    m = re.fullmatch(r"custom:(\d+)", set_key)
+    if m:
+        row = c.execute("SELECT * FROM custom_sets WHERE id=? AND user_id=?",
+                        (m.group(1), user_id)).fetchone()
+        if row: return set_public(row)
+    raise ValueError("that set is not in your Hub")
+def resolve_cast(c, user_id, character_ids, character_id=None):
+    """Validate selected imported characters. Returns (cast, first_id, first)
+    where cast=[{id,username,set}], first = legacy single character dict."""
+    ids = []
+    if character_ids is not None:
+        if not isinstance(character_ids, list) or len(character_ids) > 6:
+            raise ValueError("pick up to 6 characters")
+        for v in character_ids:
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise ValueError("character_ids must be numbers")
+            if v not in ids: ids.append(v)
+    if character_id is not None and character_id not in ids:
+        ids.insert(0, character_id)
+    cast = []
+    for cid in ids:
+        row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
+                        (cid, user_id)).fetchone()
+        if not row: raise ValueError("that character is not in your account")
+        try: st = json.loads(row["set_json"] or "{}")
+        except Exception: st = None
+        if not isinstance(st, dict) or not st.get("name"):
+            raise ValueError("that character is broken — re-import it")
+        cast.append({"id": cid, "username": row["username"], "set": st})
+    return cast, (cast[0]["id"] if cast else None), (cast[0]["set"] if cast else None)
+def hub_selection(c, user_id):
+    row = c.execute("SELECT * FROM hub_prefs WHERE user_id=?", (user_id,)).fetchone()
+    if not row: return {"set_key": None, "character_ids": []}
+    try: ids = json.loads(row["character_ids_json"] or "[]")
+    except Exception: ids = []
+    return {"set_key": row["set_key"], "character_ids": ids if isinstance(ids, list) else []}
+def save_hub_selection(c, user_id, set_key, character_ids):
+    c.execute("INSERT INTO hub_prefs(user_id,set_key,character_ids_json,updated_at) "
+              "VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+              "set_key=excluded.set_key, character_ids_json=excluded.character_ids_json, "
+              "updated_at=excluded.updated_at",
+              (user_id, set_key, json.dumps(character_ids or []), time.time()))
+    c.commit()
+def save_custom_set(c, user_id, st, source="ai"):
+    cur = c.execute("INSERT INTO custom_sets(user_id,name,description,emoji,colors_json,"
+                    "props_json,layout,mood,source,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (user_id, st["name"], st["description"], st["emoji"],
+                     json.dumps(st["colors"]), json.dumps(st["props"]),
+                     st["layout"], st["mood"], source, time.time()))
+    c.commit()
+    row = c.execute("SELECT * FROM custom_sets WHERE id=?", (cur.lastrowid,)).fetchone()
+    return set_public(row)
+_SET_INTENT = re.compile(
+    r"\b(make|create|design|build|generate)\b[^.!?]{0,60}\bset\b", re.I)
+def wants_set(text):
+    t = (text or "").strip()
+    if re.search(r"\b(don'?t|do not|not yet|no)\b[^.!?]{0,20}\b(make|create|design|build)\b", t, re.I):
+        return False
+    return bool(_SET_INTENT.search(t))
+
 # ---------- storage ----------
 _MIGRATED = set(); _MIGRATE_LOCK = threading.Lock()
 RESERVED_USERNAMES = {"vic", "admin", "owner", "support", "vicx"}
@@ -209,6 +332,16 @@ def _migrate(c):
     # purge plaintext codes that are no longer sendable
     c.execute("UPDATE verification_outbox SET code='' WHERE status IN "
               "('sent','superseded','expired') AND code<>''")
+    # --- Hub: custom scene sets + per-account selection ---
+    c.execute('''CREATE TABLE IF NOT EXISTS custom_sets(id INTEGER PRIMARY KEY,
+      user_id INTEGER, name TEXT, description TEXT, emoji TEXT,
+      colors_json TEXT, props_json TEXT, layout TEXT, mood TEXT,
+      source TEXT DEFAULT 'ai', created_at REAL)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS hub_prefs(user_id INTEGER PRIMARY KEY,
+      set_key TEXT, character_ids_json TEXT, updated_at REAL)''')
+    jcols=[r[1] for r in c.execute("PRAGMA table_info(render_jobs)")]
+    for col in ("set_key","set_name","set_json","cast_json"):
+        if col not in jcols: c.execute(f"ALTER TABLE render_jobs ADD COLUMN {col} TEXT")
     c.commit()
 
 def salt():
@@ -744,15 +877,30 @@ def run_job(job_id):
         if character:
             (jdir / "character.json").write_text(json.dumps(character, indent=2))
             script = script + f" Featuring {character.get('description') or character.get('name')} (imported Roblox character {character.get('name')})."
+        scene_set = None; cast = []
+        try: scene_set = json.loads(job["set_json"]) if job["set_json"] else None
+        except Exception: scene_set = None
+        try: cast = json.loads(job["cast_json"]) if job["cast_json"] else []
+        except Exception: cast = []
+        if scene_set:
+            (jdir / "scene_set.json").write_text(json.dumps(scene_set, indent=2))
+            script = script + (f" Set: {scene_set.get('name')} — {scene_set.get('description','')} "
+                               f"Props: {', '.join(scene_set.get('props') or [])}. "
+                               f"Layout: {scene_set.get('layout','')}")
+        extra_cast = [x.get("username") for x in cast[1:] if isinstance(x, dict)]
+        if extra_cast:
+            script = script + f" Also featuring imported characters: {', '.join(extra_cast)}."
         (jdir / "script.txt").write_text(script + "\n")
         (jdir / "story.json").write_text(json.dumps({"title": title, "rule": job["rule"],
-            "prompt": job["prompt"], "engine": job["engine"], "script": script}, indent=2))
+            "prompt": job["prompt"], "engine": job["engine"], "script": script,
+            "scene_set": scene_set,
+            "cast": [x.get("username") for x in cast if isinstance(x, dict)]}, indent=2))
         log = f"Script written ({len(script.split())} words): {title}\n"
         # ---- Colab GPU render (Muse-operated notebook) + CPU fallback ----
         backend_pref = os.environ.get("VICX_RENDER_BACKEND", "colab")
         if backend_pref == "colab" and os.environ.get("VICX_COLAB_RENDER", "1") != "0":
             import colab_render
-            nb = colab_render.build_notebook(job_id, job["engine"], title, script, job["prompt"], jdir, character=character)
+            nb = colab_render.build_notebook(job_id, job["engine"], title, script, job["prompt"], jdir, character=character, scene_set=scene_set, cast=cast)
             log_activity(job["chat_id"], job["user_id"], f"job-{job_id}", "command",
                 "Colab notebook generated", f"job #{job_id} · {job['engine']} · Cycles GPU (T4)", "done", job_id=job_id)
             log_activity(job["chat_id"], job["user_id"], f"job-{job_id}", "command",
@@ -1045,7 +1193,7 @@ def video_quota(c, usr):
             "window": "rolling_24h", "reset_at": reset_at}
 
 def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
-                      character=None):
+                      character=None, scene_set=None, cast=None):
     """Atomically reserve quota + insert job (queued_local until the
     worker has built the notebook). Returns job_id or None if quota out."""
     now = time.time()
@@ -1061,12 +1209,17 @@ def create_job_atomic(c, usr, chat_id, engine, rule, prompt, character_id=None,
         cur = c.execute(
             "INSERT INTO render_jobs(id,user_id,chat_id,engine,rule,prompt,status,stage,"
             "backend,backend_message,log,character_id,character_name,character_json,"
-            "created_at,updated_at) VALUES(?,?,?,?,?,?,'queued_local',"
+            "set_key,set_name,set_json,cast_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,'queued_local',"
             "'Queued — waiting for the render worker','colab_gpu',"
-            "'Queued for Colab GPU','',?,?,?,?,?)",
+            "'Queued for Colab GPU','',?,?,?,?,?,?,?,?,?)",
             (next_id, usr["id"], chat_id, engine, rule, prompt, character_id,
              character["name"] if character else None,
-             json.dumps(character) if character else None, now, now))
+             json.dumps(character) if character else None,
+             scene_set["key"] if scene_set else None,
+             scene_set["name"] if scene_set else None,
+             json.dumps(scene_set) if scene_set else None,
+             json.dumps(cast) if cast else None, now, now))
         c.execute("INSERT INTO quota_ledger(user_id,job_id,state,created_at) "
                   "VALUES(?,?,'counted',?)", (usr["id"], cur.lastrowid, now))
         c.commit(); return cur.lastrowid
@@ -1077,8 +1230,12 @@ def job_public(row):
     """Job dict safe for clients: no server paths, no log, no character JSON."""
     d = dict(row)
     d["has_video"] = bool(d.pop("video_path", None))
+    cast = []
+    try: cast = json.loads(d.pop("cast_json", None) or "[]")
+    except Exception: cast = []
+    d["cast_names"] = [x.get("username") for x in cast if isinstance(x, dict)]
     for k in ("output_path", "colab_notebook_path", "log", "character_json",
-              "kaggle_slug", "kaggle_status", "user_id"):
+              "set_json", "kaggle_slug", "kaggle_status", "user_id"):
         d.pop(k, None)
     return d
 
@@ -1453,6 +1610,19 @@ class H(BaseHTTPRequestHandler):
                 if not isinstance(d["set"], dict): d["set"] = {}
                 chars.append(d)
             return self.send_json({"characters": chars})
+        if p == "/api/hub":
+            usr = self.user()
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            chars = []
+            for r in c.execute("SELECT id,roblox_user_id,username,display_name,thumbnail,items_downloaded,items_pending,import_note,created_at FROM imported_characters WHERE user_id=? ORDER BY id DESC", (usr["id"],)):
+                chars.append(dict(r))
+            videos = [job_public(r) for r in c.execute(
+                "SELECT * FROM render_jobs WHERE user_id=? ORDER BY id DESC LIMIT 60", (usr["id"],))]
+            return self.send_json({"sets": all_sets(c, usr["id"]),
+                                   "characters": chars, "videos": videos,
+                                   "selection": hub_selection(c, usr["id"]),
+                                   "video_quota": video_quota(c, usr)})
         if p == "/api/admin/users":
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             rows = c.execute('''SELECT u.id,u.username,u.email,u.status,u.unlock_until,u.banned,
@@ -2075,6 +2245,56 @@ class H(BaseHTTPRequestHandler):
                 "message": f"Unlocked — {round((until-time.time())/3600)} hours total 🎉"})
         # logged-in area
         usr = self.user()
+        if p == "/api/hub/select":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            try:
+                scene = resolve_set(c, usr["id"], d.get("set_key"))
+                cast, _, _ = resolve_cast(c, usr["id"], d.get("character_ids"))
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 400)
+            save_hub_selection(c, usr["id"], scene["key"] if scene else None,
+                               [x["id"] for x in cast])
+            return self.send_json({"ok": True, "selection": {
+                "set_key": scene["key"] if scene else None,
+                "character_ids": [x["id"] for x in cast]}})
+        if p == "/api/sets/ai":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            prompt_in = sfield(d, "prompt", "")
+            if prompt_in is None or not prompt_in.strip():
+                return self.send_json({"error": "tell the AI what set to make"}, 400)
+            if not rate_ok(f"u{usr['id']}", "make-set", 20, 3600):
+                return self.send_json({"error": "set-making limit, wait a bit"}, 429)
+            if c.execute("SELECT COUNT(*) n FROM custom_sets WHERE user_id=?",
+                         (usr["id"],)).fetchone()["n"] >= 100:
+                return self.send_json({"error": "set library full (100) — delete some first"}, 429)
+            st, source = features.generate_set(prompt_in.strip()[:300])
+            saved = save_custom_set(c, usr["id"], st, source)
+            sel = hub_selection(c, usr["id"])
+            save_hub_selection(c, usr["id"], saved["key"], sel["character_ids"])
+            return self.send_json({"ok": True, "set": saved, "source": source,
+                "message": f"Made your set: {saved['emoji']} {saved['name']} — selected for your next video 🎬"})
+        if p == "/api/sets":
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            st = features._clean_set(d, sfield(d, "name", "") or "")
+            if c.execute("SELECT COUNT(*) n FROM custom_sets WHERE user_id=?",
+                         (usr["id"],)).fetchone()["n"] >= 100:
+                return self.send_json({"error": "set library full (100) — delete some first"}, 429)
+            saved = save_custom_set(c, usr["id"], st, "manual")
+            return self.send_json({"ok": True, "set": saved})
+        m = re.match(r"/api/sets/(\d+)/delete", p)
+        if m:
+            if not usr: return self.send_json({"error": "login required"}, 401)
+            if self.locked(): return
+            cur = c.execute("DELETE FROM custom_sets WHERE id=? AND user_id=?",
+                            (m.group(1), usr["id"])); c.commit()
+            if not cur.rowcount: return self.send_json({"error": "no such set"}, 404)
+            sel = hub_selection(c, usr["id"])
+            if sel["set_key"] == f"custom:{m.group(1)}":
+                save_hub_selection(c, usr["id"], None, sel["character_ids"])
+            return self.send_json({"ok": True})
         if p == "/api/import":
             if not usr: return self.send_json({"error": "login required"}, 401)
             if self.locked(): return
@@ -2262,18 +2482,24 @@ class H(BaseHTTPRequestHandler):
             run_in = sfield(d, "run_id", "")
             if run_in is None: return self.send_json({"error": "run_id must be text"}, 400)
             run_id = re.sub(r"[^A-Za-z0-9\-]", "", run_in)[:40] or f"run-{int(time.time()*1000)}"
-            character = None; character_id = None
-            if d.get("character_id") is not None:
-                character_id = ifield(d, "character_id")
-                if character_id is None:
-                    return self.send_json({"error": "character_id must be a number"}, 400)
-                row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
-                                (character_id, usr["id"])).fetchone()
-                if not row: return self.send_json({"error": "that character is not in your account"}, 404)
-                try: character = json.loads(row["set_json"] or "{}")
-                except Exception: character = None
-                if not isinstance(character, dict) or not character.get("name"):
-                    return self.send_json({"error": "that character is broken — re-import it"}, 400)
+            # Hub selection: payload wins, else saved selection
+            sel = hub_selection(c, usr["id"])
+            set_key_in = d.get("set_key") if "set_key" in d else sel["set_key"]
+            char_ids_in = d.get("character_ids") if "character_ids" in d else sel["character_ids"]
+            char_id_in = ifield(d, "character_id") if d.get("character_id") is not None else None
+            if d.get("character_id") is not None and char_id_in is None:
+                return self.send_json({"error": "character_id must be a number"}, 400)
+            try:
+                scene_set = resolve_set(c, usr["id"], set_key_in)
+                cast, character_id, character = resolve_cast(
+                    c, usr["id"], char_ids_in, char_id_in)
+            except ValueError as e:
+                return self.send_json({"error": str(e)},
+                    404 if "not in your account" in str(e) else 400)
+            if "set_key" in d or "character_ids" in d:
+                save_hub_selection(c, usr["id"],
+                                   scene_set["key"] if scene_set else None,
+                                   [x["id"] for x in cast])
             with _run_lock:
                 dup = c.execute("SELECT job_id FROM ai_activity WHERE chat_id=? AND run_id=? "
                                 "AND kind='thinking'", (chat["id"], run_id)).fetchone()
@@ -2297,6 +2523,40 @@ class H(BaseHTTPRequestHandler):
                 "SELECT role,text FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 20",
                 (chat["id"],)).fetchall()][::-1]
             ai, ai_model, action, ai_info = False, None, None, {}
+            created_set = None
+            if wants_set(text) and not wants_video(text, history):
+                if not rate_ok(f"u{usr['id']}", "make-set", 20, 3600):
+                    reply = "Set-making limit for this hour — wait a bit, then ask again."
+                elif c.execute("SELECT COUNT(*) n FROM custom_sets WHERE user_id=?",
+                               (usr["id"],)).fetchone()["n"] >= 100:
+                    reply = "Your set library is full (100) — delete some in the Hub first."
+                else:
+                    st, source = features.generate_set(
+                        text, on_event=lambda kind, title, detail, status:
+                            log_activity(chat["id"], usr["id"], run_id, kind, title, detail, status))
+                    created_set = save_custom_set(c, usr["id"], st, source)
+                    scene_set = created_set
+                    save_hub_selection(c, usr["id"], created_set["key"],
+                                       [x["id"] for x in cast])
+                    ai = source == "ai"
+                    reply = (f"Made your set! {created_set['emoji']} **{created_set['name']}**\n"
+                             f"{created_set['description']}\n"
+                             f"Props: {', '.join(created_set['props'])}.\n"
+                             "It's in your Hub 🎬 Sets and selected for your next video. "
+                             "Give me a town rule for it, or say \"make the video\" when a script is ready.")
+                c.execute("INSERT INTO messages(chat_id,role,text,created_at) VALUES(?,?,?,?)",
+                          (chat["id"], "assistant", reply, time.time()))
+                c.execute("UPDATE chats SET updated_at=? WHERE id=?", (time.time(), chat["id"])); c.commit()
+                log_activity(chat["id"], usr["id"], run_id, "thought", "Thought / plan",
+                             "Hub set request — designed and saved a scene set", "done")
+                log_activity(chat["id"], usr["id"], run_id, "thinking", "Done thinking",
+                             "set saved to Hub", "done")
+                return self.send_json({"ok": True, "reply": reply, "ai": ai,
+                    "ai_model": None, "engine": engine, "job_id": None,
+                    "created_set": created_set,
+                    "selection": {"set_key": scene_set["key"] if scene_set else None,
+                                  "character_ids": [x["id"] for x in cast]},
+                    "video_quota": video_quota(c, usr), "run_id": run_id})
             log_activity(chat["id"], usr["id"], run_id, "command", "Loading chat context",
                 f"{len(history)} messages · ai_skill.md persona", "done")
             if script:
@@ -2355,7 +2615,8 @@ class H(BaseHTTPRequestHandler):
                 else:
                     prompt = f"TITLE: {title or 'My town story'}\nSCRIPT: {script}"[:2200]
                     job_id = create_job_atomic(c, usr, chat["id"], engine, rule_in,
-                                               prompt, character_id, character)
+                                               prompt, character_id, character,
+                                               scene_set=scene_set, cast=cast)
                     if job_id is None:
                         reply += (f"\n\nDaily limit reached: {DAILY_VIDEO_LIMIT} videos per day — "
                                   "your next slot opens within 24h of your oldest video today.")
@@ -2382,6 +2643,9 @@ class H(BaseHTTPRequestHandler):
                 f"job #{job_id} queued" if job_id else "reply sent", "done", job_id=job_id)
             return self.send_json({"ok": True, "reply": reply, "ai": ai, "ai_model": ai_model,
                                    "engine": engine, "job_id": job_id, "video_quota": quota,
+                                   "created_set": created_set,
+                                   "selection": {"set_key": scene_set["key"] if scene_set else None,
+                                                 "character_ids": [x["id"] for x in cast]},
                                    "run_id": run_id})
         m = re.match(r"/api/jobs/(\d+)/retry", p)
         if m:
@@ -2394,9 +2658,14 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "only failed jobs can be retried"}, 400)
             try: character = json.loads(old["character_json"]) if old["character_json"] else None
             except Exception: character = None
+            try: old_set = json.loads(old["set_json"]) if old["set_json"] else None
+            except Exception: old_set = None
+            try: old_cast = json.loads(old["cast_json"]) if old["cast_json"] else []
+            except Exception: old_cast = []
             job_id = create_job_atomic(c, usr, old["chat_id"], old["engine"],
                                        old["rule"] or "", old["prompt"] or "",
-                                       old["character_id"], character)
+                                       old["character_id"], character,
+                                       scene_set=old_set, cast=old_cast)
             if job_id is None:
                 return self.send_json({"error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day.",
                                        "video_quota": video_quota(c, usr)}, 429)
@@ -2425,20 +2694,22 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "rule and prompt must be text"}, 400)
             if not prompt_in.strip() and rule_in not in RULES:
                 return self.send_json({"error": "tell VicX your town rule first — empty prompt"}, 400)
-            character = None; character_id = None
-            if d.get("character_id") is not None:
-                character_id = ifield(d, "character_id")
-                if character_id is None:
-                    return self.send_json({"error": "character_id must be a number"}, 400)
-                row = c.execute("SELECT * FROM imported_characters WHERE id=? AND user_id=?",
-                                (character_id, usr["id"])).fetchone()
-                if not row: return self.send_json({"error": "that character is not in your account"}, 404)
-                try: character = json.loads(row["set_json"] or "{}")
-                except Exception: character = None
-                if not isinstance(character, dict) or not character.get("name"):
-                    return self.send_json({"error": "that character is broken — re-import it"}, 400)
+            sel = hub_selection(c, usr["id"])
+            char_id_in = ifield(d, "character_id") if d.get("character_id") is not None else None
+            if d.get("character_id") is not None and char_id_in is None:
+                return self.send_json({"error": "character_id must be a number"}, 400)
+            try:
+                scene_set = resolve_set(c, usr["id"],
+                    d.get("set_key") if "set_key" in d else sel["set_key"])
+                cast, character_id, character = resolve_cast(c, usr["id"],
+                    d.get("character_ids") if "character_ids" in d else sel["character_ids"],
+                    char_id_in)
+            except ValueError as e:
+                return self.send_json({"error": str(e)},
+                    404 if "not in your account" in str(e) else 400)
             job_id = create_job_atomic(c, usr, chat["id"], engine, rule_in,
-                                       prompt_in[:2000], character_id, character)
+                                       prompt_in[:2000], character_id, character,
+                                       scene_set=scene_set, cast=cast)
             if job_id is None:
                 return self.send_json({"error": f"Daily limit reached: {DAILY_VIDEO_LIMIT} videos per day.",
                                        "video_quota": video_quota(c, usr)}, 429)

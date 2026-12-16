@@ -148,6 +148,27 @@ secure connector, email/admin secrets via environment variables
 in `public/index.html` as a data URI; `public/hero.png` (local only)
 is used for preview-video frames when present.
 
+## Hub (▦): Sets, Characters, My Videos + chat below
+- **Hub icon** in the sidebar and top bar opens the Hub: clickable cards on
+  top — 🎬 **Sets**, 🧍 **Characters**, 📦 **My Videos** — with the same AI
+  chat below it. Only the Hub grid / chat scroll; Liquid Glass black/white.
+- **Sets** (scenes, split neatly from characters): 10 built-in sets (Town
+  Square, School, Spooky School, Beach, Snow Town, Castle, Space Base,
+  Candy Land, Jungle, City Street) + the user's own AI-made sets, searchable
+  grid with emoji, colours and props. Tap to select for the next video.
+- **Ask AI to make a set:** type in the chat "make a spooky school set" —
+  Kilo designs set JSON (name, description, emoji, colours, props, layout,
+  mood), saved per-account (`custom_sets`), auto-selected, shown in the grid.
+  Themed fallback builder if the AI is busy/off. Also `POST /api/sets/ai`.
+- **Characters:** imported Roblox avatars in their own grid; import by
+  username/link inside the Hub, tap to add/remove from the cast (up to 6),
+  delete. **My Videos:** finished videos with Download / Save to Pictures.
+- **Selection chips** (🎬 set, 🧍 cast) sit above the chat bar, persist
+  server-side per account (`hub_prefs`), and are passed into render jobs:
+  script gets Set/props/layout + cast, notebook gets `VICX_SCENE_SET` /
+  `VICX_CAST` (+ `/content/vicx_scene_set.json`, `vicx_cast.json`).
+  Gates/quota unchanged; other accounts' sets/characters are unreachable.
+
 ## Import characters (Roblox Open Cloud) + work.ink 24h key + owner/admin
 - **Owner account `vic`**: seeded only when `VICX_SEED_OWNER_PASSWORD` env is
   set at startup (only the PBKDF2 hash is stored). No verification code, no
