@@ -268,7 +268,8 @@ function Auth({onLogin}){
   const [website,setWebsite]=useState(''); const formStart=useRef(Date.now());
   const [googleCfg,setGoogleCfg]=useState(undefined); const googleBtn=useRef(null);
   async function googleDone(resp){try{const d=await post('/api/auth/google',{credential:resp.credential});
-    if(d.pending_token){setToken(d.pending_token);setTab('signup');setStep(3);setMsg(d.message);}
+    if(d.pending_token){setToken(d.pending_token);setTab('signup');
+      setStep(d.status==='code_required'?2:3);setMsg(d.message);}
     else onLogin();}catch(err){setMsg(err.message)}}
   useEffect(()=>{api('/api/auth/google/config').then(setGoogleCfg).catch(()=>setGoogleCfg({configured:false}));},[]);
   useEffect(()=>{if(!googleCfg||!googleCfg.configured||!googleBtn.current)return;
@@ -282,11 +283,12 @@ function Auth({onLogin}){
   async function login(e){e.preventDefault();try{await post('/api/login',{identifier:id,password:pw});onLogin()}catch(err){setMsg(err.message)}}
   async function signup(e){e.preventDefault();try{const d=await post('/api/signup',{username:user,email,password:pw,website,form_age_ms:Date.now()-formStart.current});
     setToken(d.pending_token);setStep(2);setMsg(d.message)}catch(err){setMsg(err.message)}}
-  async function verify(){try{await post('/api/verify',{pending_token:token,code});setStep(3);
-    setMsg('Gmail verified ✓ Now upload your subscription-proof picture.')}catch(err){setMsg(err.message)}}
+  async function verify(){try{const d=await post('/api/verify',{pending_token:token,code});
+    if(d.status==='approved'){onLogin();return}
+    setStep(d.status==='pending'?4:3);setMsg(d.message||'Gmail verified ✓')}catch(err){setMsg(err.message)}}
   async function upload(){if(!proof)return setMsg('Pick a picture first');
     const buf=await proof.arrayBuffer();let bin='';new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
-    try{const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});setMsg(d.message)}catch(err){setMsg(err.message)}}
+    try{const d=await post('/api/proof',{pending_token:token,data_base64:btoa(bin)});setStep(4);setMsg(d.message)}catch(err){setMsg(err.message)}}
   return <section className="hero"><div className="card">
     <img className="pic" src={HERO} alt="VicX character"/>
     <h1>VicX <span>beta</span></h1>
@@ -309,7 +311,7 @@ function Auth({onLogin}){
             <input type="password" placeholder="Password (8+ characters)" value={pw} onChange={e=>setPw(e.target.value)} required/>
             <input name="website" tabIndex="-1" autoComplete="off" aria-hidden="true" style={{position:'absolute',left:'-9999px',width:1,height:1,opacity:0}} value={website} onChange={e=>setWebsite(e.target.value)}/>
             <button style={{width:'100%'}}>Create account — atlas emails my code</button></form>}
-          {step===2&&<div><p className="steps">atlas will personally email your code from <b>vicx@muse.ai</b>. It expires in 30 minutes.</p>
+          {step===2&&<div><p className="steps"><b>Verify your Gmail:</b> we emailed you a 6-digit code — check your inbox (and spam folder) 📧 It expires in 30 minutes, one code at a time. Google sign-in still needs this code once.</p>
             <input placeholder="6-digit code" inputMode="numeric" maxLength="6" value={code} onChange={e=>setCode(e.target.value)}/>
             <button style={{width:'100%'}} onClick={verify}>Verify code</button>
             <button style={{width:'100%',marginTop:8}} onClick={async()=>{try{const d=await post('/api/resend-code',{pending_token:token});setMsg(d.message)}catch(err){setMsg(err.message)}}}>Resend code (one at a time)</button></div>}
@@ -317,6 +319,7 @@ function Auth({onLogin}){
             <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setProof(e.target.files[0])}/>
             {proof&&<img src={URL.createObjectURL(proof)} style={{maxWidth:'100%',borderRadius:14}}/>}
             <button style={{width:'100%'}} onClick={upload}>Send application for approval</button></div>}
+          {step===4&&<div><p className="steps">⏳ Application sent — the owner personally checks your Gmail + subscription picture. Login unlocks after approval; sign in again once approved.</p></div>}
         </div>}
     {msg&&<div className="msg">{msg}</div>}
   </div></section>;
@@ -717,7 +720,7 @@ function Admin(){
       <input placeholder="587" onChange={e=>setForm({...form,smtp_port:e.target.value})}/>
       <input placeholder="SMTP user (your email)" onChange={e=>setForm({...form,smtp_user:e.target.value})}/>
       <input type="password" placeholder="SMTP app-password" onChange={e=>setForm({...form,smtp_password:e.target.value})}/>
-      <label className="steps" style={{fontSize:15}}><b>🔐 Google Sign-In client ID</b> — Google Cloud Console → APIs &amp; Services → Credentials → Create OAuth client ID → Web application. Authorized JavaScript origin: <b>https://vicx-pi.vercel.app</b> (add http://127.0.0.1:8765 too for local testing). Paste the client ID (…apps.googleusercontent.com) here and Save keys. New Google users still need proof picture + your approval; approved users log straight in.</label>
+      <label className="steps" style={{fontSize:15}}><b>🔐 Google Sign-In client ID</b> — Google Cloud Console → APIs &amp; Services → Credentials → Create OAuth client ID → Web application. Authorized JavaScript origin: <b>https://vicx-pi.vercel.app</b> (add http://127.0.0.1:8765 too for local testing). Paste the client ID (…apps.googleusercontent.com) here and Save keys. New Google users / first Google link still verify an emailed code once, then proof picture + your approval; already verified approved users log straight in with no code.</label>
       <input placeholder="1234567890-abc….apps.googleusercontent.com" defaultValue={sec?sec.google_client_id:''} onChange={e=>setForm({...form,google_client_id:e.target.value})}/>
       <label className="steps">Bypass usernames (skip the 24h key, comma separated)</label>
       <input placeholder="your VicX username" defaultValue={sec?sec.owner_usernames.join(','):''} onChange={e=>setForm({...form,owner_usernames:e.target.value.split(',')})}/>

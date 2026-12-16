@@ -314,10 +314,16 @@ Colab/Kaggle operator + personal-email loops — not done).
   page): the browser gets an ID token, the backend verifies it
   server-side via Google's tokeninfo endpoint (audience must equal the
   configured client ID, issuer + expiry + verified email checked).
-  Approved account with that Gmail -> logged in. New Google user ->
-  Gmail already verified, so no email code; subscription-proof picture
-  + owner approval still required before login. Pending/rejected/
-  banned/timed-out accounts stay gated exactly as with password login.
+  Google users STILL verify an email code once: a new Google account or
+  the first Google link on an existing account queues + auto-sends one
+  code (Resend direct, Muse Mail outbox fallback, one-code anti-spam
+  guard; a still-valid code is reused, never resent) and requires code
+  entry before the proof/approval flow — or before login if already
+  approved (entering it links Google and logs straight in). Already
+  code-verified + approved Google accounts log in normally, no code
+  each time. Subscription-proof picture + owner approval still required
+  for new accounts. Pending/rejected/banned/timed-out accounts stay
+  gated exactly as with password login.
   Setup: Google Cloud Console -> APIs & Services -> Credentials ->
   Create OAuth client ID -> **Web application**; Authorized JavaScript
   origin `https://vicx-pi.vercel.app` (add `http://127.0.0.1:8765` for

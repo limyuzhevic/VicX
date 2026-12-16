@@ -89,8 +89,18 @@ def db():
                     ("banned","INTEGER DEFAULT 0"),("timeout_until","REAL"),
                     ("timeout_reason","TEXT"),("priority","INTEGER DEFAULT 0"),
                     ("is_owner","INTEGER DEFAULT 0"),("last_login","REAL"),
-                    ("google_sub","TEXT")):
+                    ("google_sub","TEXT"),("email_code_verified_at","REAL"),
+                    ("pending_google_sub","TEXT")):
         if col not in ucols: c.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
+    if "email_code_verified_at" not in ucols:
+        # One-time backfill when the column first appears: accounts that
+        # already entered a code (password signup, no Google link yet) and
+        # Google accounts already approved under the old skip-code flow are
+        # code-verified. Google verified/pending accounts from that flow
+        # are NOT backfilled — they still owe a code before approval/login.
+        c.execute("UPDATE users SET email_code_verified_at=COALESCE(created_at,?) "
+                  "WHERE status IN ('verified','pending','approved') "
+                  "AND (google_sub IS NULL OR status='approved')", (time.time(),))
     c.execute("""CREATE TABLE IF NOT EXISTS ai_activity(id INTEGER PRIMARY KEY,
       chat_id INTEGER, user_id INTEGER, run_id TEXT, job_id INTEGER,
       kind TEXT, status TEXT, title TEXT, detail TEXT, created_at REAL)""")
@@ -318,6 +328,45 @@ def queue_verification(user_id, username, email, code, ip_hash=None):
         f.write(json.dumps(entry) + "\n")
     os.chmod(DATA / "verification_outbox.jsonl", 0o600)
     return cur.lastrowid
+
+def ensure_verification_code(c, usr, ip):
+    """Make sure exactly one valid code is outstanding for this account.
+    A still-valid code is reused (no resend, no strike — check your email);
+    otherwise a fresh code is queued + auto-sent (Resend direct, Muse Mail
+    outbox fallback) under the one-code anti-spam guard.
+    Returns dict: sent / existing / blocked(+retry_after, level) / outbox_id."""
+    if usr["code_hash"] and (usr["code_expires"] or 0) > time.time():
+        return {"sent": False, "existing": True, "blocked": False}
+    ok_code, retry, level = code_attempt(c, usr["email"], h(ip))
+    if not ok_code:
+        return {"sent": False, "existing": False, "blocked": True,
+                "retry_after": retry, "level": level}
+    code = f"{secrets.randbelow(900000)+100000:06d}"
+    c.execute("UPDATE users SET code_hash=?,code_expires=? WHERE id=?",
+              (h(code), time.time()+CODE_TTL_SEC, usr["id"])); c.commit()
+    outbox_id = queue_verification(usr["id"], usr["username"], usr["email"],
+                                   code, ip_hash=h(ip))
+    code_mark_sent(c, usr["email"], h(ip))
+    return {"sent": True, "existing": False, "blocked": False,
+            "outbox_id": outbox_id}
+
+def google_code_required(usr, sub):
+    """Google users still verify an email code once: new Google account or
+    first Google link (pending_google_sub / no google_sub yet), or a linked
+    account that never entered a code. Already code-verified + linked
+    accounts log in normally. Owner is exempt."""
+    if usr["is_owner"]: return False
+    if usr["pending_google_sub"]: return True
+    if not usr["google_sub"]: return True
+    return not usr["email_code_verified_at"]
+
+def code_step_active(usr):
+    """A code entry is currently owed (recorded on the account): unverified
+    signup, a first Google link waiting on its code, or a linked Google
+    account that never entered one."""
+    if usr["is_owner"]: return False
+    return bool(usr["status"] == "unverified" or usr["pending_google_sub"]
+                or (usr["google_sub"] and not usr["email_code_verified_at"]))
 
 def seed_owner():
     """Seed owner account 'vic' if VICX_SEED_OWNER_PASSWORD env is set.
@@ -1223,7 +1272,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/resend-code":
             if not rate_ok(ip, "resend", 5): return self.send_json({"error": "too many resends, wait a bit"}, 429)
             usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(d.get("pending_token", "")),)).fetchone()
-            if not usr or usr["status"] != "unverified":
+            if not usr or not code_step_active(usr):
                 return self.send_json({"error": "no unverified signup for this session"}, 401)
             ok_code, retry, level = code_attempt(c, usr["email"], h(ip))
             if not ok_code:
@@ -1234,20 +1283,45 @@ class H(BaseHTTPRequestHandler):
             outbox_id = queue_verification(usr["id"], usr["username"], usr["email"], code, ip_hash=h(ip))
             code_mark_sent(c, usr["email"], h(ip))
             return self.send_json({"ok": True, "outbox_id": outbox_id,
-                "message": "New code queued — atlas will personally email it from vicx@muse.ai. It expires in 30 minutes."})
+                "message": "New code sent — check your Gmail 📧 (and the spam folder). It expires in 30 minutes."})
         if p in ("/api/verify", "/api/proof"):
             if not rate_ok(ip, "verify", 15): return self.send_json({"error": "too many tries, wait a bit"}, 429)
             usr = c.execute("SELECT * FROM users WHERE pending_token_hash=?", (h(d.get("pending_token", "")),)).fetchone()
             if not usr: return self.send_json({"error": "signup session expired, sign up again"}, 401)
             if p == "/api/verify":
-                if usr["status"] != "unverified": return self.send_json({"error": "already verified"}, 400)
-                if time.time() > (usr["code_expires"] or 0): return self.send_json({"error": "code expired"}, 400)
+                if not code_step_active(usr): return self.send_json({"error": "already verified"}, 400)
+                blocked = user_blocked(usr)
+                if blocked: return self.send_json({"error": blocked}, 403)
+                if usr["status"] == "rejected":
+                    return self.send_json({"error": "account is rejected — login unlocks after the owner approves your application",
+                                           "status": "rejected"}, 403)
+                if time.time() > (usr["code_expires"] or 0): return self.send_json({"error": "code expired — tap Resend code"}, 400)
                 if not hmac.compare_digest(h(str(d.get("code", "")).strip()), usr["code_hash"] or ""):
                     return self.send_json({"error": "wrong code"}, 400)
-                c.execute("UPDATE users SET status='verified',code_hash=NULL WHERE id=?", (usr["id"],)); c.commit()
-                return self.send_json({"ok": True, "next": "upload subscription-proof picture"})
-            # proof
-            if usr["status"] not in ("verified", "pending"): return self.send_json({"error": "verify your Gmail code first"}, 400)
+                # Code verified once: link the pending Google identity, keep
+                # the account status (approved stays approved, pending stays
+                # pending; only a fresh signup moves unverified -> verified).
+                new_status = "verified" if usr["status"] == "unverified" else usr["status"]
+                c.execute("UPDATE users SET status=?,code_hash=NULL,code_expires=NULL,"
+                          "email_code_verified_at=?,"
+                          "google_sub=COALESCE(pending_google_sub,google_sub),"
+                          "pending_google_sub=NULL WHERE id=?",
+                          (new_status, time.time(), usr["id"])); c.commit()
+                if new_status == "approved":
+                    c.execute("UPDATE users SET last_login=? WHERE id=?", (time.time(), usr["id"])); c.commit()
+                    return self.send_json({"ok": True, "status": "approved", "username": usr["username"],
+                        "next": "login", "message": "Gmail code verified ✓ You're in."},
+                        cookie=self.new_session(usr["id"], 1 if usr["is_owner"] else 0))
+                if new_status == "pending":
+                    return self.send_json({"ok": True, "status": "pending",
+                        "next": "approval",
+                        "message": "Gmail code verified ✓ Your application is with the owner — login unlocks after approval."})
+                return self.send_json({"ok": True, "status": new_status,
+                    "next": "upload subscription-proof picture",
+                    "message": "Gmail code verified ✓ Now upload your subscription-proof picture."})
+            # proof — never before the email code step is done
+            if code_step_active(usr) or usr["status"] not in ("verified", "pending"):
+                return self.send_json({"error": "verify your Gmail code first"}, 400)
             try: raw = base64.b64decode(d.get("data_base64", ""), validate=True)
             except Exception: return self.send_json({"error": "bad picture data"}, 400)
             if len(raw) > 5*1024*1024: return self.send_json({"error": "picture max 5 MB"}, 400)
@@ -1285,49 +1359,75 @@ class H(BaseHTTPRequestHandler):
                 usr = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
                 if usr and usr["google_sub"] and usr["google_sub"] != sub:
                     return self.send_json({"error": "this Gmail is linked to a different Google account"}, 409)
+                if usr and usr["pending_google_sub"] and usr["pending_google_sub"] != sub:
+                    return self.send_json({"error": "this Gmail is linking to a different Google account"}, 409)
             if not usr:
-                # New Google account: Gmail is Google-verified, so skip the
-                # email code; proof picture + owner approval still required.
+                # New Google account: STILL verify an email code first
+                # (auto-sent), then proof picture + owner approval.
                 base = re.sub(r"[^A-Za-z0-9_]", "", (name or email.split("@")[0]).replace(" ", "_"))[:20] or "vicxuser"
                 if len(base) < 3: base = (base + "vicx")[:20]
                 username, n = base, 1
                 while c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
                     n += 1; username = f"{base[:20-len(str(n))]}{n}"
-                token = secrets.token_urlsafe(32)
                 cur = c.execute(
-                    "INSERT INTO users(username,email,pw_hash,status,ip_hash,pending_token_hash,"
-                    "created_at,google_sub,display_name) VALUES(?,?,?,?,?,?,?,?,?)",
-                    (username, email, pw_hash(secrets.token_urlsafe(32)), "verified",
-                     h(ip), h(token), time.time(), sub, name or username))
+                    "INSERT INTO users(username,email,pw_hash,status,ip_hash,"
+                    "created_at,google_sub,display_name) VALUES(?,?,?,?,?,?,?,?)",
+                    (username, email, pw_hash(secrets.token_urlsafe(32)), "unverified",
+                     h(ip), time.time(), sub, name or username))
                 c.commit()
-                return self.send_json({"ok": True, "status": "verified", "username": username,
-                    "pending_token": token, "next": "upload subscription-proof picture",
-                    "message": "Google Gmail verified ✓ Now upload your subscription-proof picture — the owner personally approves every account."})
-            # Existing account: link Google identity, keep every gate.
+                usr = c.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone()
+            # Existing account: keep every gate.
             blocked = user_blocked(usr)
             if blocked: return self.send_json({"error": blocked, "blocked": True}, 403)
             if usr["status"] == "rejected":
-                return self.send_json({"error": "account is rejected — login unlocks after the owner approves your application",
+                return self.send_json({"error": "account is rejected \u2014 login unlocks after the owner approves your application",
                                        "status": "rejected"}, 403)
-            if usr["status"] in ("unverified", "verified"):
-                # Google verified the Gmail: skip code step, go to proof.
+            if google_code_required(usr, sub):
+                # New account / first Google link / never entered a code:
+                # queue + auto-send ONE code (anti-spam guard; a still-valid
+                # code is reused, not resent) and require it before the
+                # proof/approval flow — or before login if already approved.
                 token = secrets.token_urlsafe(32)
-                c.execute("UPDATE users SET status='verified',code_hash=NULL,code_expires=NULL,"
-                          "pending_token_hash=?,google_sub=?,display_name=COALESCE(display_name,?) WHERE id=?",
+                c.execute("UPDATE users SET pending_token_hash=?,"
+                          "pending_google_sub=CASE WHEN google_sub IS NULL THEN ? ELSE pending_google_sub END,"
+                          "display_name=COALESCE(display_name,?) WHERE id=?",
                           (h(token), sub, name or None, usr["id"])); c.commit()
+                usr = c.execute("SELECT * FROM users WHERE id=?", (usr["id"],)).fetchone()
+                sent = ensure_verification_code(c, usr, ip)
+                if sent["sent"]:
+                    msg = ("Google sign-in \u2713 One more step: we emailed a 6-digit "
+                           "verification code to your Gmail \U0001f4e7 Enter it here \u2014 "
+                           "it expires in 30 minutes.")
+                elif sent["existing"]:
+                    msg = ("Google sign-in \u2713 Your verification code was already "
+                           "sent \u2014 check your email \U0001f4e7 (and the spam folder). "
+                           "Enter it here.")
+                else:
+                    msg = (f"Too many code requests \u2014 wait {_fmt_wait(sent['retry_after'])}, "
+                           "then tap Resend code to get your verification code.")
+                return self.send_json({"ok": True, "status": "code_required",
+                    "account_status": usr["status"], "username": usr["username"],
+                    "pending_token": token, "next": "enter verification code",
+                    "code_sent": sent["sent"], "code_existing": sent["existing"],
+                    "retry_after": sent.get("retry_after"), "message": msg})
+            # Already code-verified + Google-linked: normal flow, no code.
+            if usr["status"] in ("unverified", "verified"):
+                token = secrets.token_urlsafe(32)
+                c.execute("UPDATE users SET status='verified',pending_token_hash=?,"
+                          "display_name=COALESCE(display_name,?) WHERE id=?",
+                          (h(token), name or None, usr["id"])); c.commit()
                 return self.send_json({"ok": True, "status": "verified", "username": usr["username"],
                     "pending_token": token, "next": "upload subscription-proof picture",
-                    "message": "Google Gmail verified ✓ Now upload your subscription-proof picture — the owner personally approves every account."})
+                    "message": "Gmail verified \u2713 Now upload your subscription-proof picture \u2014 the owner personally approves every account."})
             if usr["status"] == "pending":
-                c.execute("UPDATE users SET google_sub=? WHERE id=?", (sub, usr["id"])); c.commit()
-                return self.send_json({"error": "account is pending — login unlocks after the owner approves your application",
+                return self.send_json({"error": "account is pending \u2014 login unlocks after the owner approves your application",
                                        "status": "pending"}, 403)
             if usr["status"] != "approved":
-                return self.send_json({"error": f"account is {usr['status']} — login unlocks after the owner approves your application",
+                return self.send_json({"error": f"account is {usr['status']} \u2014 login unlocks after the owner approves your application",
                                        "status": usr["status"]}, 403)
-            c.execute("UPDATE users SET google_sub=?,last_login=?,"
+            c.execute("UPDATE users SET last_login=?,"
                       "display_name=COALESCE(display_name,?) WHERE id=?",
-                      (sub, time.time(), name or None, usr["id"])); c.commit()
+                      (time.time(), name or None, usr["id"])); c.commit()
             return self.send_json({"ok": True, "username": usr["username"], "status": "approved",
                 "is_owner": bool(usr["is_owner"]), "priority": bool(usr["priority"])},
                 cookie=self.new_session(usr["id"], 1 if usr["is_owner"] else 0))

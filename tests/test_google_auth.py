@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Sign in with Google: mocked Google tokeninfo.
+"""Sign in with Google: mocked Google tokeninfo + mocked Resend.
 
-New Google user -> verified (code skipped) -> proof -> pending -> owner
-approve -> Google login works. Existing approved links + logs in.
-Pending/rejected/banned stay gated. Wrong audience / unverified email /
-expired token rejected. No client ID = setup-needed, button config off.
-Temp data only.
+Google users STILL verify an email code once: new Google user -> code
+auto-sent (Resend direct) -> code entry -> proof -> pending -> owner
+approve -> Google login works with NO code again. Existing approved
+account first Google link -> code -> verified -> logged in + linked;
+next Google login needs no code. Repeat Google click while a code is
+outstanding resends nothing (anti-spam one-code). Pending/rejected/
+banned stay gated. Wrong audience / unverified email / expired token
+rejected. Temp data only.
 """
-import base64, http.cookiejar, json, os, shutil, sqlite3, subprocess, sys
+import base64, http.cookiejar, json, os, re, shutil, sqlite3, subprocess, sys
 import tempfile, time, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -25,6 +28,10 @@ TOKENS = {
                      "exp": str(int(time.time()) + 3600), "sub": "g-approved-1",
                      "email": "approved@gmail.com", "email_verified": True,
                      "name": "Approved User"},
+    "tok-verified": {"aud": CLIENT_ID, "iss": "accounts.google.com",
+                     "exp": str(int(time.time()) + 3600), "sub": "g-verified-1",
+                     "email": "verified@gmail.com", "email_verified": "true",
+                     "name": "Verified User"},
     "tok-banned": {"aud": CLIENT_ID, "iss": "accounts.google.com",
                    "exp": str(int(time.time()) + 3600), "sub": "g-banned-1",
                    "email": "banned@gmail.com", "email_verified": "true",
@@ -55,14 +62,40 @@ class TokenInfo(BaseHTTPRequestHandler):
 mock = HTTPServer(("127.0.0.1", 0), TokenInfo)
 threading.Thread(target=mock.serve_forever, daemon=True).start()
 
+SENT = []  # mocked Resend deliveries: {to, subject, text}
+class Resend(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        assert self.headers.get("Authorization") == "Bearer re_test_mock"
+        SENT.append(body)
+        out = json.dumps({"id": f"mock-{len(SENT)}"}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out))); self.end_headers()
+        self.wfile.write(out)
+    def log_message(self, *a): pass
+
+resend = HTTPServer(("127.0.0.1", 0), Resend)
+threading.Thread(target=resend.serve_forever, daemon=True).start()
+
+def code_for(email):
+    """Latest 6-digit code Resend 'delivered' to this address."""
+    msgs = [m for m in SENT if email in m["to"]]
+    assert msgs, f"no code email sent to {email}"
+    return re.search(r"\b(\d{6})\b", msgs[-1]["text"]).group(1)
+
+def sent_count(email):
+    return len([m for m in SENT if email in m["to"]])
+
 tmp = tempfile.mkdtemp(prefix="vicx-google-")
 env = {**os.environ, "VICX_DATA_DIR": tmp, "VICX_PORT": "8891",
        "VICX_SEED_OWNER_PASSWORD": "owner-test-pw-123",
        "VICX_KAGGLE_RENDER": "0", "VICX_AI": "0",
        "GOOGLE_CLIENT_ID": CLIENT_ID,
-       "VICX_GOOGLE_TOKENINFO_BASE": f"http://127.0.0.1:{mock.server_address[1]}/tokeninfo"}
-# never let a real Resend key from the parent env leak into tests
-for k in ("RESEND_API_KEY", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD"):
+       "VICX_GOOGLE_TOKENINFO_BASE": f"http://127.0.0.1:{mock.server_address[1]}/tokeninfo",
+       "RESEND_API_KEY": "re_test_mock",
+       "VICX_RESEND_BASE": f"http://127.0.0.1:{resend.server_address[1]}"}
+# never let real SMTP creds from the parent env leak into tests
+for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD"):
     env.pop(k, None)
 proc = subprocess.Popen([sys.executable, str(ROOT / "app.py")], env=env,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -101,19 +134,35 @@ try:
         assert s == 401, (tok, s, d)
     print("wrong-aud/unverified/expired/invalid rejected OK")
 
-    # new Google user: code skipped, straight to proof
+    # new Google user: STILL gets an emailed code first (auto-sent Resend)
     g = opener()
     s, d = call(g, "/api/auth/google", {"credential": "tok-new"})
-    assert s == 200 and d["status"] == "verified" and d["pending_token"], d
-    assert d["username"] == "New_Googler", d
+    assert s == 200 and d["status"] == "code_required" and d["pending_token"], d
+    assert d["code_sent"] is True and d["username"] == "New_Googler", d
+    assert sent_count("newgoogler@gmail.com") == 1, SENT
     token = d["pending_token"]
     s, d = call(g, "/api/me"); assert d["user"] is None  # not logged in yet
+    # proof is blocked until the code is entered
+    s, d = call(g, "/api/proof", {"pending_token": token, "data_base64": PNG})
+    assert s == 400 and "code" in d["error"], d
+    # repeat Google click: same outstanding code, NO resend (anti-spam)
+    s, d = call(opener(), "/api/auth/google", {"credential": "tok-new"})
+    assert s == 200 and d["status"] == "code_required" and d["code_existing"] is True, d
+    assert sent_count("newgoogler@gmail.com") == 1, SENT
+    token = d["pending_token"]
+    # wrong code rejected, right code -> verified -> proof
+    s, d = call(g, "/api/verify", {"pending_token": token, "code": "000000"})
+    assert s == 400, d
+    s, d = call(g, "/api/verify", {"pending_token": token,
+                                   "code": code_for("newgoogler@gmail.com")})
+    assert s == 200 and d["status"] == "verified", d
     s, d = call(g, "/api/proof", {"pending_token": token, "data_base64": PNG})
     assert s == 200 and d["status"] == "pending", d
-    # pending gate: Google login blocked until owner approves
+    # pending gate: Google login blocked until owner approves, no new code
     s, d = call(opener(), "/api/auth/google", {"credential": "tok-new"})
     assert s == 403 and d["status"] == "pending", d
-    print("new google user -> proof -> pending gate OK")
+    assert sent_count("newgoogler@gmail.com") == 1, SENT
+    print("new google user -> code -> proof -> pending gate OK")
 
     # owner approves, then Google login works + session is real
     vic = opener()
@@ -128,7 +177,11 @@ try:
     assert s == 200 and d["status"] == "approved", d
     s, d = call(g2, "/api/me")
     assert d["user"]["email"] == "newgoogler@gmail.com", d
-    print("approved google login + session OK")
+    # already code-verified + approved: Google again = straight in, no code
+    s, d = call(opener(), "/api/auth/google", {"credential": "tok-new"})
+    assert s == 200 and d["status"] == "approved", d
+    assert sent_count("newgoogler@gmail.com") == 1, SENT
+    print("approved google login + session, no code again OK")
 
     # existing approved password account links by Gmail and logs in
     db = sqlite3.connect(Path(tmp, "vicx.db")); db.row_factory = sqlite3.Row
@@ -138,15 +191,51 @@ try:
     db.execute("INSERT INTO users(username,email,pw_hash,status,created_at,approved_at,banned)"
                " VALUES('banned','banned@gmail.com','x','approved',?,?,1)",
                (time.time(), time.time()))
+    db.execute("INSERT INTO users(username,email,pw_hash,status,created_at,email_code_verified_at)"
+               " VALUES('verified','verified@gmail.com','x','verified',?,?)",
+               (time.time(), time.time()))
     db.commit()
+    # existing approved account, FIRST Google link: code required first
+    ga = opener()
+    s, d = call(ga, "/api/auth/google", {"credential": "tok-approved"})
+    assert s == 200 and d["status"] == "code_required" and d["account_status"] == "approved", d
+    assert sent_count("approved@gmail.com") == 1, SENT
+    s, d2 = call(ga, "/api/me"); assert d2["user"] is None  # no session yet
+    row = db.execute("SELECT google_sub,pending_google_sub FROM users WHERE username='approved'").fetchone()
+    assert row["google_sub"] is None and row["pending_google_sub"] == "g-approved-1", row
+    # entering the code links Google + logs straight in (already approved)
+    s, d = call(ga, "/api/verify", {"pending_token": d["pending_token"],
+                                    "code": code_for("approved@gmail.com")})
+    assert s == 200 and d["status"] == "approved", d
+    s, d = call(ga, "/api/me"); assert d["user"]["username"] == "approved", d
+    row = db.execute("SELECT google_sub,pending_google_sub,email_code_verified_at"
+                     " FROM users WHERE username='approved'").fetchone()
+    assert row["google_sub"] == "g-approved-1" and row["pending_google_sub"] is None, row
+    assert row["email_code_verified_at"], row
+    # next Google login: no code again
     s, d = call(opener(), "/api/auth/google", {"credential": "tok-approved"})
-    assert s == 200 and d["username"] == "approved", d
-    row = db.execute("SELECT google_sub FROM users WHERE username='approved'").fetchone()
-    assert row["google_sub"] == "g-approved-1", row
-    # banned stays banned through Google
+    assert s == 200 and d["status"] == "approved", d
+    assert sent_count("approved@gmail.com") == 1, SENT
+    # existing verified (pre-proof) account, first link: code before proof
+    gv = opener()
+    s, d = call(gv, "/api/auth/google", {"credential": "tok-verified"})
+    assert s == 200 and d["status"] == "code_required", d
+    token = d["pending_token"]
+    s, d = call(gv, "/api/proof", {"pending_token": token, "data_base64": PNG})
+    assert s == 400 and "code" in d["error"], d
+    s, d = call(gv, "/api/verify", {"pending_token": token,
+                                    "code": code_for("verified@gmail.com")})
+    assert s == 200 and d["status"] == "verified", d
+    s, d = call(gv, "/api/proof", {"pending_token": token, "data_base64": PNG})
+    assert s == 200 and d["status"] == "pending", d
+    # banned stays banned through Google, and gets no code
     s, d = call(opener(), "/api/auth/google", {"credential": "tok-banned"})
     assert s == 403 and "banned" in d["error"], d
-    print("existing-account link + ban gate OK")
+    assert sent_count("banned@gmail.com") == 0, SENT
+    # outbox rows for Google codes are marked sent via Resend direct
+    rows = db.execute("SELECT status FROM verification_outbox").fetchall()
+    assert rows and all(r["status"] == "sent" for r in rows), rows
+    print("first-link code + link + ban gate OK")
 
     # admin settings: client ID visible (public), configured flag on
     s, d = call(vic, "/api/admin/secrets")
@@ -155,12 +244,12 @@ try:
     html = (ROOT / "public/index.html").read_text()
     for needle in ("accounts.google.com/gsi/client", "/api/auth/google",
                    "Google Sign-In client ID", "https://vicx-pi.vercel.app",
-                   "setup needed"):
+                   "setup needed", "code_required", "Verify your Gmail"):
         assert needle in html, needle
     assert (ROOT / "deploy-vercel/index.html").read_text() == html
     print("admin field + GIS button + setup instructions OK")
     print("ALL GOOGLE AUTH TESTS PASSED")
 finally:
     proc.terminate()
-    mock.shutdown()
+    mock.shutdown(); resend.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)
