@@ -137,7 +137,7 @@ try:
     # new Google user: STILL gets an emailed code first (auto-sent Resend)
     g = opener()
     s, d = call(g, "/api/auth/google", {"credential": "tok-new"})
-    assert s == 200 and d["status"] == "code_required" and d["pending_token"], d
+    assert s == 200 and d["status"] == "code_required" and d["step"] == 2 and d["pending_token"], d
     assert d["code_sent"] is True and d["username"] == "New_Googler", d
     assert sent_count("newgoogler@gmail.com") == 1, SENT
     token = d["pending_token"]

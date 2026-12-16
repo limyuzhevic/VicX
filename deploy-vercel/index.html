@@ -2,7 +2,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="vicx-version" content="2026-12-16-figma-ui-1">
+<meta name="vicx-version" content="2026-12-16-figma-ui-2-google-landing">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>VicX beta — Chat. Pick a rule. Get a town story.</title>
 <link rel="icon" id="favicon">
@@ -485,6 +485,62 @@ body.light .lnav a{color:#3f3a5c}body.light .landing .lsub,body.light .lhow p{co
 body.light .lhow{background:rgba(255,255,255,.55);border-color:rgba(0,0,0,.09)}
 body.light .lbtns .ghost{background:rgba(255,255,255,.7);color:#17102b;border-color:rgba(0,0,0,.14)}
 body.light .lbadge{color:#6d28d9;background:rgba(139,92,246,.12)}
+.lfeatures{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px auto 0;text-align:left}
+.lfeat{background:rgba(255,255,255,.04);border:1px solid rgba(167,139,250,.22);border-radius:20px;padding:18px}
+.lfeat .ic{font-size:24px}.lfeat h4{margin:8px 0 6px;font-size:16px}.lfeat p{margin:0;color:#a7a3b8;line-height:1.55;font-size:13.5px}
+.ldiscord{display:flex;align-items:center;justify-content:center;gap:10px;margin:18px auto 0;max-width:560px;padding:16px 20px;border-radius:16px;background:linear-gradient(135deg,#5865f2,#7c3aed);color:#fff!important;font-weight:850;text-decoration:none;font-size:16px;box-shadow:0 14px 36px rgba(88,101,242,.35)}
+.ldiscord:hover{transform:translateY(-1px)}
+.authback{background:transparent;color:#c4b5fd;border:1px solid rgba(167,139,250,.4);margin-bottom:12px}
+.gretry{margin-top:8px}
+@media(max-width:760px){.lfeatures{grid-template-columns:1fr 1fr;gap:10px}.lfeat{padding:14px}.lfeat p{font-size:12.5px}}
+@media(max-width:430px){.lfeatures{grid-template-columns:1fr}}
+body.light .lfeat{background:rgba(255,255,255,.6);border-color:rgba(0,0,0,.09)}body.light .lfeat p{color:#5b5670}
+
+/* ===== Figma purple inside logged-in app ===== */
+:root{--accent:#a78bfa;--green:#a78bfa;--vic-bg:#07050d;--vic-panel:rgba(139,92,246,.08);--vic-border:rgba(167,139,250,.24);--vic-muted:#a7a3b8}
+::selection{background:rgba(139,92,246,.55)}
+body{background:var(--vic-bg)}
+.app{background:radial-gradient(900px 560px at 50% -10%,rgba(139,92,246,.32),transparent 60%),radial-gradient(700px 500px at 90% 110%,rgba(167,139,250,.14),transparent 55%),#07050d}
+.side{background:linear-gradient(180deg,rgba(139,92,246,.14),rgba(7,5,13,.92));border-right:1px solid var(--vic-border);backdrop-filter:blur(18px)}
+.main{background:transparent}.top{background:rgba(7,5,13,.72);border-bottom:1px solid var(--vic-border);backdrop-filter:blur(18px)}
+.top b{color:#fff}.brand span,.logo span{color:var(--vic-purple)}
+.chat:hover,.chat.on{background:linear-gradient(135deg,rgba(139,92,246,.28),rgba(167,139,250,.10));border:1px solid rgba(167,139,250,.25)}
+.newchat,.sendbtn,button.green{background:linear-gradient(135deg,#a78bfa,#8b5cf6);color:#17102b;box-shadow:0 10px 28px rgba(139,92,246,.35)}
+.iconbtn,.top .adminbtn,button.alt{background:rgba(139,92,246,.12);color:#e9e4ff;border:1px solid var(--vic-border)}
+.iconbtn:hover,button.alt:hover{background:rgba(139,92,246,.22)}
+.folderhead,.sidelabel{color:#c4b5fd}.profilerow{border-top:1px solid var(--vic-border)}
+.avatar{background:linear-gradient(135deg,#a78bfa,#7c3aed);color:#fff}
+.profilemenu,.panelcard,.appcard,.card{background:linear-gradient(160deg,rgba(139,92,246,.16),rgba(13,9,24,.96));border:1px solid var(--vic-border);box-shadow:0 24px 70px rgba(0,0,0,.55)}
+.bubble.bot{background:rgba(139,92,246,.10);border:1px solid rgba(167,139,250,.20);color:#f3f0ff}
+.bubble.me{background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;border:1px solid rgba(196,181,253,.45)}
+.composer{background:linear-gradient(180deg,transparent,rgba(7,5,13,.88) 35%)}
+.sendrow{background:rgba(20,14,36,.92);border:1px solid var(--vic-border);box-shadow:0 16px 44px rgba(0,0,0,.5)}
+.sendrow textarea,.sendrow input{background:transparent;color:#fff}
+.tryrow button{background:rgba(139,92,246,.13);color:#ddd6fe;border:1px solid var(--vic-border)}
+.trylabel{color:#c4b5fd}
+.hubcard{background:rgba(139,92,246,.09);color:#e9e4ff;border:1px solid var(--vic-border)}
+.hubcard.on{background:linear-gradient(135deg,rgba(139,92,246,.42),rgba(167,139,250,.16));border-color:rgba(196,181,253,.65);color:#fff}
+.setcard,.charcard,.videocard,.jobline,.activity,.hubempty{background:linear-gradient(160deg,rgba(139,92,246,.14),rgba(13,9,24,.94));border:1px solid var(--vic-border)}
+.setcard:hover,.charcard:hover{border-color:rgba(196,181,253,.6);box-shadow:0 16px 40px rgba(139,92,246,.22)}
+.setcard .semoji{background:linear-gradient(135deg,rgba(167,139,250,.45),rgba(139,92,246,.12));border-color:rgba(196,181,253,.4)}
+.setcard .open3d,.selbadge{color:#c4b5fd}.selchip{background:rgba(139,92,246,.2);border:1px solid var(--vic-border);color:#ede9fe}
+.engineswitch{background:rgba(139,92,246,.10);border:1px solid var(--vic-border)}
+.engineswitch button.on,.engine.on{background:var(--vic-purple);color:#17102b}
+input,textarea{background:rgba(20,14,36,.85);border-color:rgba(167,139,250,.28);color:#fff}
+input:focus,textarea:focus{outline:2px solid var(--vic-purple)}
+.admin{background:radial-gradient(900px 560px at 50% -10%,rgba(139,92,246,.3),transparent 60%),#07050d}
+.discordbtn{background:linear-gradient(135deg,#5865f2,#7c3aed);color:#fff}
+a{color:#c4b5fd}
+::-webkit-scrollbar-thumb{background:rgba(139,92,246,.45);border-radius:999px}
+body.light .app{background:radial-gradient(900px 560px at 50% -10%,rgba(167,139,250,.35),transparent 60%),#f5f2ff;color:#17102b}
+body.light .side{background:linear-gradient(180deg,rgba(167,139,250,.28),rgba(245,242,255,.94));border-right-color:rgba(109,40,217,.18)}
+body.light .top{background:rgba(245,242,255,.82);border-bottom-color:rgba(109,40,217,.16)}body.light .top b{color:#17102b}
+body.light .bubble.bot{background:rgba(139,92,246,.12);color:#241a3d}
+body.light .sendrow{background:rgba(255,255,255,.92)}body.light .sendrow textarea{color:#17102b}
+body.light .setcard,body.light .charcard,body.light .appcard,body.light .panelcard{background:linear-gradient(160deg,rgba(167,139,250,.22),rgba(255,255,255,.94));color:#17102b}
+body.light input,body.light textarea{background:rgba(255,255,255,.9);color:#17102b}
+body.light .composer{background:linear-gradient(180deg,transparent,rgba(245,242,255,.92) 35%)}
+.hubbtn.on,.viewertools .alt.on{background:rgba(139,92,246,.28)!important;color:#ede9fe!important;border-color:rgba(196,181,253,.6)!important}.setcard.on,.charcard.on{border-color:#a78bfa;box-shadow:0 0 0 1px rgba(167,139,250,.55)}.top .adminbtn{background:rgba(139,92,246,.16);color:#ddd6fe;border-color:rgba(167,139,250,.4)}
 </style></head><body>
 <script>try{if(localStorage.getItem('vicx-theme')==='white')document.body.classList.add('light');
 var _acc=localStorage.getItem('vicx-accent');if(_acc)document.body.dataset.accent=_acc;}catch(e){}</script>
@@ -561,6 +617,8 @@ function ProofImg({id}){const [url,err,retry]=useApiObjectUrl(`/api/admin/proof/
 
 function Auth({onLogin}){
   const [tab,setTab]=useState('login'),[msg,setMsg]=useState(''),[step,setStep]=useState(1),[token,setToken]=useState(null);
+  const [showAuth,setShowAuth]=useState(()=>typeof location!=='undefined'&&location.hash==='#auth');
+  const [googleState,setGoogleState]=useState('idle'),[googleNonce,setGoogleNonce]=useState(0); const authRef=useRef(null),codeRef=useRef(null),googleDoneRef=useRef(null);
   const [id,setId]=useState(''),[pw,setPw]=useState(''),[user,setUser]=useState(''),[email,setEmail]=useState(''),[code,setCode]=useState(''),[proof,setProof]=useState(null);
   const [website,setWebsite]=useState(''); const formStart=useRef(Date.now());
   const [googleCfg,setGoogleCfg]=useState(undefined); const googleBtn=useRef(null);
@@ -573,25 +631,55 @@ function Auth({onLogin}){
   function guard(fn){return async(...a)=>{if(busyRef.current)return;
     busyRef.current=true;setBusy(true);
     try{await fn(...a);}finally{busyRef.current=false;setBusy(false);}};}
-  function resume(d){setToken(d.pending_token);setTab('signup');
-    setStep(d.step||(d.status==='code_required'?2:d.status==='pending'?4:3));
-    setMsg(d.message||'');}
-  const googleDone=guard(async(resp)=>{try{const d=await post('/api/auth/google',{credential:resp.credential});
-    if(d.pending_token)resume(d); else onLogin();}catch(err){setMsg(err.message)}});
+  function scrollAuth(focusCode){setTimeout(()=>{if(authRef.current)authRef.current.scrollIntoView({behavior:'smooth',block:'start'});
+      if(focusCode&&codeRef.current)codeRef.current.focus();},80);}
+  function openAuth(which){setTab(which||'login');setShowAuth(true);scrollAuth(false);}
+  function resume(d){setToken(d.pending_token);setTab('signup');setShowAuth(true);
+    const st=d.step||(d.status==='code_required'?2:d.status==='pending'?4:3);
+    setStep(st);
+    setMsg(d.message||'');
+    scrollAuth(st===2);}
+  const googleDone=guard(async(resp)=>{setShowAuth(true);
+    if(!resp||!resp.credential){setMsg('Google sign-in did not return a credential — tap Continue with Google again.');scrollAuth(false);return;}
+    setMsg('Google ✓ Checking your account…');
+    try{const d=await post('/api/auth/google',{credential:resp.credential});
+    if(d.pending_token||d.status==='code_required')resume(d); else onLogin();}
+    catch(err){setMsg(err.message||'Google sign-in failed — try again.');scrollAuth(false);}});
+  googleDoneRef.current=googleDone;
   useEffect(()=>{api('/api/auth/google/config').then(setGoogleCfg).catch(()=>setGoogleCfg({configured:false}));},[]);
-  useEffect(()=>{if(!googleCfg||!googleCfg.configured||!googleBtn.current||step!==1)return;
-    function render(){if(window.google&&window.google.accounts&&googleBtn.current){
-      window.google.accounts.id.initialize({client_id:googleCfg.client_id,callback:googleDone});
-      googleBtn.current.innerHTML='';
-      window.google.accounts.id.renderButton(googleBtn.current,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:Math.min(320,Math.max(220,window.innerWidth-110))});}}
-    if(window.google){render();return;}
-    if(document.querySelector('script[src="https://accounts.google.com/gsi/client"]')){
-      const t=setInterval(()=>{if(window.google){clearInterval(t);render();}},300);
-      setTimeout(()=>clearInterval(t),8000);return;}
-    const sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;
-    sc.onload=render;
-    sc.onerror=()=>setMsg('Google sign-in could not load — check your connection, or log in below.');
-    document.head.appendChild(sc);},[googleCfg,tab,step]);
+  useEffect(()=>{if(!showAuth||!googleCfg||!googleCfg.configured||step!==1)return;
+    let cancelled=false,timer=null,check=null;
+    function render(){if(cancelled||!googleBtn.current)return;
+      if(!(window.google&&window.google.accounts&&window.google.accounts.id))return;
+      try{
+        window.google.accounts.id.initialize({client_id:googleCfg.client_id,
+          callback:(resp)=>{if(googleDoneRef.current)googleDoneRef.current(resp);},
+          ux_mode:'popup',auto_select:false,cancel_on_tap_outside:true,itp_support:true});
+        googleBtn.current.innerHTML='';
+        window.google.accounts.id.renderButton(googleBtn.current,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:Math.min(320,Math.max(220,window.innerWidth-110))});
+        setGoogleState('ready');
+        check=setTimeout(()=>{if(!cancelled&&googleBtn.current&&!googleBtn.current.querySelector('iframe')){
+          setGoogleState('error');
+          setMsg('Google button did not load — tap Retry Google, or log in below.');}},3500);
+      }catch(e){setGoogleState('error');setMsg('Google sign-in could not start — tap Retry Google, or log in below.');}}
+    if(window.google){render();}
+    else{
+      setGoogleState('loading');
+      let sc=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+      if(!sc){sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;sc.defer=true;
+        document.head.appendChild(sc);}
+      const onLoad=()=>render();
+      const onError=()=>{if(!cancelled){setGoogleState('error');
+        setMsg('Google sign-in could not load — tap Retry Google, or log in below.');}};
+      sc.addEventListener('load',onLoad);sc.addEventListener('error',onError);
+      timer=setInterval(()=>{if(window.google){clearInterval(timer);render();}},250);
+      setTimeout(()=>{if(timer)clearInterval(timer);
+        if(!cancelled&&!window.google)onError();},10000);
+      return ()=>{cancelled=true;if(timer)clearInterval(timer);if(check)clearTimeout(check);
+        sc.removeEventListener('load',onLoad);sc.removeEventListener('error',onError);};
+    }
+    return ()=>{cancelled=true;if(check)clearTimeout(check);};
+  },[googleCfg,showAuth,step,googleNonce]);
   const login=guard(async(e)=>{e.preventDefault();
     try{const d=await post('/api/login',{identifier:id,password:pw});
       if(d.pending_token)resume(d); else onLogin();}
@@ -647,17 +735,27 @@ function Auth({onLogin}){
     catch(err){setMsg(err.message||'Could not send — check connection and press Send again. Your picture is still picked.');}});
   return <section className="hero"><div className="landing">
     <nav className="lnav"><div className="logo">⬡ vic<span>X</span></div>
-      <div className="links"><a href="#how">How it works</a><a href="#auth" onClick={()=>setTab('login')}>Sign in</a>
-      <a className="lsignup" href="#auth" onClick={()=>setTab('signup')}>Sign up →</a></div></nav>
+      <div className="links"><a href="#how">How it works</a><a href="#auth" onClick={(e)=>{e.preventDefault();openAuth('login');}}>Sign in</a>
+      <a className="lsignup" href="#auth" onClick={(e)=>{e.preventDefault();openAuth('signup');}}>Sign up →</a></div></nav>
     <img className="pic authpic" src={HERO} alt="VicX character"/>
     <div className="lbadge">The AI workspace for Roblox creators</div>
     <h2>Your own AI-powered<br/><em>Roblox maker.</em></h2>
     <p className="lsub">Dream up worlds, create assets, and bring your next Roblox experience to life, one conversation at a time.</p>
-    <div className="lbtns"><a href="#auth" onClick={()=>setTab('signup')}><button className="primary">Get started →</button></a>
+    <div className="lbtns"><a href="#auth" onClick={(e)=>{e.preventDefault();openAuth('signup');}}><button className="primary">Get started →</button></a>
       <a href="#how"><button className="ghost">How it works ⌄</button></a></div>
     <div className="lhow" id="how"><small>• How it works</small><h3>From prompt to play.</h3>
       <p>Chat with the AI, pick a story idea, say “make the video” — Vic Engine or Lite renders your Roblox-style Short with voice and captions.</p></div>
-  </div><div className="card" id="auth">
+    <div className="lfeatures">
+      <div className="lfeat"><div className="ic">🛡️</div><h4>Automated VicGuard 24/7 security</h4><p>VicGuard watches VicX around the clock — server-sided gates, anti-spam codes, and safe auto-fixes.</p></div>
+      <div className="lfeat"><div className="ic">🤖</div><h4>VicBots pipeline</h4><p>ScriptBot, KokoroBot, RenderBot and CheckBot install the real engine and build your video step by step.</p></div>
+      <div className="lfeat"><div className="ic">🎬</div><h4>Vic Engine + Lite</h4><p>Blender Vic Engine on cloud GPU for best quality, or fast C++ Lite with fullscreen captions.</p></div>
+      <div className="lfeat"><div className="ic">🧩</div><h4>Hub: sets &amp; characters</h4><p>Import your Roblox avatar, reuse sets, creatures and props — the AI creates and saves missing pieces.</p></div>
+      <div className="lfeat"><div className="ic">🎙️</div><h4>Voice + captions</h4><p>Kokoro voice, burned-in karaoke captions, and a finished Short below your chat with Download.</p></div>
+      <div className="lfeat"><div className="ic">🔐</div><h4>Protected access</h4><p>Verification code, subscription proof auto-check, owner approval and a 24h key gate for normal accounts.</p></div>
+    </div>
+    <a className="ldiscord" href="https://discord.gg/Vt2Gv4EPs" target="_blank" rel="noopener noreferrer">💬 Join our Discord — VicMod</a>
+  </div>{showAuth&&<div className="card" id="auth" ref={authRef}>
+    <button type="button" className="authback" onClick={()=>{setShowAuth(false);window.scrollTo({top:0,behavior:'smooth'});}}>← Back</button>
     <h1>VicX <span>beta</span></h1>
     <p className="sub">Chat with the AI. Get a town story video.</p>
     <div className="tabs">
@@ -667,11 +765,13 @@ function Auth({onLogin}){
     {step===1&&<div><div className="googlebox">
       <div className="glabel">Continue with Google</div>
       {googleCfg&&googleCfg.configured
-        ? <div className="gbtnwrap"><div ref={googleBtn}></div></div>
+        ? <div><div className="gbtnwrap"><div ref={googleBtn}></div></div>
+          {googleState==='loading'&&<p className="steps">Loading Google sign-in…</p>}
+          {googleState==='error'&&<button type="button" className="alt gretry" onClick={()=>{const old=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');if(old&&!window.google)old.remove();setGoogleState('idle');setMsg('');setGoogleNonce(n=>n+1);}}>Retry Google</button>}</div>
         : <p className="steps" style={{margin:'2px 0'}}>{googleCfg?'Sign in with Google: setup needed — owner adds the Google OAuth client ID in settings.':'Loading Google sign-in…'}</p>}
       <div className="gnote">Google sign-in still sends a verification code once, then proof picture + owner approval.</div>
     </div>
-    <div className="divider"><span>or log in / sign up below</span></div><a className="discordbtn" href="https://discord.gg/Vt2Gv4EPs" target="_blank" rel="noopener noreferrer">💬 Join our Discord — VicMod</a>
+    <div className="divider"><span>or log in / sign up below</span></div>
     </div>}
     {tab==='login'
       ? <form onSubmit={login}><input placeholder="Username or Gmail" autoComplete="username" value={id} onChange={e=>setId(e.target.value)} required/>
@@ -684,7 +784,7 @@ function Auth({onLogin}){
             <input name="website" tabIndex="-1" autoComplete="off" aria-hidden="true" style={{position:'absolute',left:'-9999px',width:1,height:1,opacity:0}} value={website} onChange={e=>setWebsite(e.target.value)}/>
             <button style={{width:'100%'}} disabled={busy}>{busy?'Creating…':'Create account — atlas emails my code'}</button></form>}
           {step===2&&<form onSubmit={verify}><p className="steps"><b>Verify your Gmail:</b> we emailed you a 6-digit code — check your inbox (and spam folder) 📧 It expires in 30 minutes, one code at a time. Google sign-in still needs this code once.</p>
-            <input placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength="9" value={code} onChange={e=>setCode(e.target.value.replace(/[\s-]/g,''))}/>
+            <input ref={codeRef} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength="9" value={code} onChange={e=>setCode(e.target.value.replace(/[\s-]/g,''))}/>
             <button style={{width:'100%'}} disabled={busy}>{busy?'Checking…':'Verify code'}</button>
             <button type="button" style={{width:'100%',marginTop:8}} disabled={busy} onClick={resend}>Resend code (one at a time)</button></form>}
           {step===3&&<div><p className="steps"><b>Step 3:</b> upload a picture proving you subscribed — make sure the channel name and the <b>Subscribed</b> button are visible, it gets auto-checked. Big phone photos are shrunk automatically.</p>
@@ -698,7 +798,7 @@ function Auth({onLogin}){
             <p className="steps">🤖 Auto-checking your subscription picture — clearly subscribed = accepted instantly, clearly not = declined, unsure = owner checks personally. Sign in again in a minute.</p></div>}
         </div>}
     {msg&&<div className="msg" ref={msgRef}>{msg}</div>}
-  </div></section>;
+  </div>}</section>;
 }
 
 function VideoCard({job}){

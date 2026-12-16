@@ -3020,7 +3020,7 @@ class H(BaseHTTPRequestHandler):
                 else:
                     msg = (f"Too many code requests \u2014 wait {_fmt_wait(sent['retry_after'])}, "
                            "then tap Resend code to get your verification code.")
-                return self.send_json({"ok": True, "status": "code_required",
+                return self.send_json({"ok": True, "status": "code_required", "step": 2,
                     "account_status": usr["status"], "username": usr["username"],
                     "pending_token": token, "next": "enter verification code",
                     "code_sent": sent["sent"], "code_existing": sent["existing"],
