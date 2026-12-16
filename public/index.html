@@ -674,7 +674,7 @@ function Admin(){
         work.ink link: <b>{sec.workink_configured?'✅ configured':'❌ not set'}</b> ·
         work.ink API key: <b>{sec.workink_api_key_configured?'✅ configured':'— optional'}</b> ·
         Kilo Code AI: <b>{sec.kilo_api_key_configured?'✅ key saved':'free no-key mode'}</b> ({sec.kilo_model}) ·
-        ngrok stable address: <b>{sec.ngrok_authtoken_configured?'✅ authtoken saved':'❌ not set'}</b> ·
+        ngrok stable address: <b>{sec.ngrok_authtoken_configured?'✅ authtoken saved':'❌ not set'}</b> · direct email: <b>{sec.direct_mail_configured?'✅ auto-send on':'❌ Muse Mail outbox'}</b> ·
         owner bypass: <b>{sec.owner_bypass?'ON':'OFF'}</b></p>}
       <label className="steps" style={{fontSize:15}}><b>🤖 Kilo Code API key</b> — powers the VicX AI chat (legacy gateway api.kilo.ai/api/gateway, model <b>kilo-auto/free</b>). Paste your key here and press Save keys. Leave blank to keep free no-key mode.</label>
       <input type="password" placeholder="Paste Kilo Code API key here" onChange={e=>setForm({...form,kilo_api_key:e.target.value})}/>
@@ -690,6 +690,15 @@ function Admin(){
       <input type="password" placeholder="Paste work.ink API key" onChange={e=>setForm({...form,workink_api_key:e.target.value})}/>
       <label className="steps"><b>🌐 ngrok authtoken (stable backend address)</b> — free account at ngrok.com, copy your authtoken, paste here, Save keys. Your free dev domain never changes, so the site survives restarts.</label>
       <input type="password" placeholder="Paste ngrok authtoken here" onChange={e=>setForm({...form,ngrok_authtoken:e.target.value})}/>
+      <label className="steps" style={{fontSize:15}}><b>📧 Resend API key (auto-send verification codes, no approval)</b> — free at resend.com → API Keys. Paste here, Save keys. Codes then send instantly server-side.</label>
+      <input type="password" placeholder="re_…" onChange={e=>setForm({...form,resend_api_key:e.target.value})}/>
+      <label className="steps">Mail from address (Resend: your verified domain, e.g. VicX &lt;codes@yourdomain&gt;; blank = onboarding@resend.dev test sender)</label>
+      <input placeholder="VicX <codes@yourdomain>" defaultValue={sec?sec.mail_from:''} onChange={e=>setForm({...form,mail_from:e.target.value})}/>
+      <label className="steps"><b>…or SMTP</b> host / port (587 or 465) / user / app-password (Gmail: myaccount.google.com/apppasswords)</label>
+      <input placeholder="smtp.gmail.com" defaultValue={sec?sec.smtp_host:''} onChange={e=>setForm({...form,smtp_host:e.target.value})}/>
+      <input placeholder="587" onChange={e=>setForm({...form,smtp_port:e.target.value})}/>
+      <input placeholder="SMTP user (your email)" onChange={e=>setForm({...form,smtp_user:e.target.value})}/>
+      <input type="password" placeholder="SMTP app-password" onChange={e=>setForm({...form,smtp_password:e.target.value})}/>
       <label className="steps">Bypass usernames (skip the 24h key, comma separated)</label>
       <input placeholder="your VicX username" defaultValue={sec?sec.owner_usernames.join(','):''} onChange={e=>setForm({...form,owner_usernames:e.target.value.split(',')})}/>
       <label className="steps"><input type="checkbox" style={{width:'auto'}} defaultChecked={sec?sec.owner_bypass:true} onChange={e=>setForm({...form,owner_bypass:e.target.checked})}/> Bypass the 24h key for the accounts above</label>
@@ -698,6 +707,7 @@ function Admin(){
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-roblox');setSecMsg(d.message);}}>Test Open Cloud</button>
         <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-workink');setSecMsg(d.message);}}>Test work.ink</button>
         <button className="alt" onClick={async()=>{setSecMsg('Testing Kilo AI…');const d=await post('/api/admin/secrets/test-kilo');setSecMsg(d.message);}}>Test Kilo AI</button>
+        <button className="alt" onClick={async()=>{const d=await post('/api/admin/secrets/test-mail');setSecMsg(d.message);}}>Test email</button>
       </div>
       {secMsg&&<div className="msg">{secMsg}</div>}
     </div>}

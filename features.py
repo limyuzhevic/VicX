@@ -13,14 +13,20 @@ DATA = Path(os.environ.get("VICX_DATA_DIR", ROOT / "data"))
 
 SECRET_FIELDS = ("roblox_open_cloud_api_key", "workink_api_key",
                  "workink_link_url", "workink_link_id", "kilo_api_key", "kilo_model",
-                 "ngrok_authtoken")
+                 "ngrok_authtoken", "resend_api_key", "mail_from",
+                 "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from")
 ENV_MAP = {"roblox_open_cloud_api_key": ("ROBLOX_OPEN_CLOUD_API_KEY", "ROBLOX_API_KEY"),
            "workink_api_key": ("WORKINK_API_KEY",),
            "workink_link_url": ("WORKINK_LINK_URL",),
            "workink_link_id": ("WORKINK_LINK_ID",),
            "kilo_api_key": ("KILO_API_KEY",),
            "kilo_model": ("KILO_MODEL",),
-           "ngrok_authtoken": ("NGROK_AUTHTOKEN",)}
+           "ngrok_authtoken": ("NGROK_AUTHTOKEN",),
+           "resend_api_key": ("RESEND_API_KEY",),
+           "mail_from": ("VICX_MAIL_FROM",),
+           "smtp_host": ("SMTP_HOST",), "smtp_port": ("SMTP_PORT",),
+           "smtp_user": ("SMTP_USER",), "smtp_password": ("SMTP_PASSWORD",),
+           "smtp_from": ("SMTP_FROM",)}
 
 def _secrets_path(): return DATA / "secrets.json"
 
@@ -71,6 +77,12 @@ def secrets_status():
             "kilo_model": cfg.get("kilo_model") or "kilo-auto/free",
             "kilo_ai": os.environ.get("VICX_AI", "1") != "0",
             "ngrok_authtoken_configured": bool(cfg.get("ngrok_authtoken")),
+            "resend_configured": bool(cfg.get("resend_api_key")),
+            "mail_from": cfg.get("mail_from") or "",
+            "smtp_configured": bool(cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password")),
+            "smtp_host": cfg.get("smtp_host") or "",
+            "direct_mail_configured": bool(cfg.get("resend_api_key") or
+                (cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"))),
             "owner_bypass": bool(cfg.get("owner_bypass", True)),
             "owner_usernames": cfg.get("owner_usernames") or []}
 
@@ -579,3 +591,58 @@ def test_kilo():
         return True, f"Kilo AI works ({info['model']}, key {'saved' if info['key_configured'] else 'not set — using free no-key limit'}): {reply[:60]}"
     except RuntimeError as e:
         return False, str(e)
+
+
+# ---------- direct verification email (Resend / SMTP, no approval card) ----------
+def mail_configured():
+    cfg = load_secrets()
+    return bool(cfg.get("resend_api_key") or
+                (cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password")))
+
+def send_verification_email(email, username, code):
+    """Send instantly server-side. Returns (True, method) or (False, reason).
+    Resend first (api.resend.com, Bearer key), else SMTP (STARTTLS/SSL).
+    Never logs the code or any credential."""
+    cfg = load_secrets()
+    subject = "Your VicX verification code"
+    text = (f"Hi {username}, your VicX verification code is {code}. "
+            "It expires in 30 minutes. Enter it on VicX, then upload your "
+            "subscription-proof picture — the owner personally approves every account. — atlas")
+    if cfg.get("resend_api_key"):
+        base = os.environ.get("VICX_RESEND_BASE", "https://api.resend.com").rstrip("/")
+        frm = cfg.get("mail_from") or "VicX <onboarding@resend.dev>"
+        req = urllib.request.Request(base + "/emails",
+            data=json.dumps({"from": frm, "to": [email], "subject": subject, "text": text}).encode(),
+            headers={"Authorization": "Bearer " + cfg["resend_api_key"],
+                     "Content-Type": "application/json", "User-Agent": "vicx"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                json.loads(r.read().decode("utf8", "replace") or "{}")
+            return True, "resend"
+        except Exception as e:
+            return False, f"resend failed ({type(e).__name__})"
+    if cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"):
+        import smtplib
+        from email.message import EmailMessage
+        host = cfg["smtp_host"]; port = int(cfg.get("smtp_port") or 587)
+        frm = cfg.get("smtp_from") or cfg.get("mail_from") or cfg["smtp_user"]
+        msg = EmailMessage(); msg["From"] = frm; msg["To"] = email
+        msg["Subject"] = subject; msg.set_content(text)
+        try:
+            cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+            with cls(host, port, timeout=15) as s:
+                if port != 465: s.starttls()
+                s.login(cfg["smtp_user"], cfg["smtp_password"])
+                s.send_message(msg)
+            return True, "smtp"
+        except Exception as e:
+            return False, f"smtp failed ({type(e).__name__})"
+    return False, "direct mail not configured"
+
+def test_mail():
+    cfg = load_secrets()
+    if cfg.get("resend_api_key"):
+        return True, "Resend key saved — codes will auto-send instantly (from " + (cfg.get("mail_from") or "onboarding@resend.dev") + ")"
+    if cfg.get("smtp_host") and cfg.get("smtp_user") and cfg.get("smtp_password"):
+        return True, "SMTP saved — codes will auto-send instantly via " + cfg["smtp_host"]
+    return False, "No direct mail yet — add a free Resend API key (resend.com) or SMTP app-password above; until then codes go via Muse Mail outbox"

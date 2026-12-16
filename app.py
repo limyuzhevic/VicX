@@ -284,10 +284,10 @@ def code_send_allowed(c, email, ip_hash, now=None):
     return ok,retry
 
 def queue_verification(user_id, username, email, code, ip_hash=None):
-    """Queue code for atlas to personally send via Muse Mail. Never auto-sent
-    here. ONE pending code per account/email: any older pending/claimed
-    entry is superseded in the same transaction, so the sender can never
-    email two codes for one signup."""
+    """Queue code; if direct mail (Resend/SMTP) is configured in Admin
+    settings it auto-sends instantly server-side, else atlas personally
+    sends via Muse Mail outbox. ONE pending code per account/email:
+    older pending/claimed entries are superseded in the same transaction."""
     c = db(); now = time.time()
     c.execute("BEGIN IMMEDIATE")
     c.execute("UPDATE verification_outbox SET status='superseded' "
@@ -303,6 +303,14 @@ def queue_verification(user_id, username, email, code, ip_hash=None):
              "email_text": f"Hi {username}, your VicX verification code is {code}. "
                            "It expires in 30 minutes. Enter it on VicX, then upload your "
                            "subscription-proof picture — the owner personally approves every account. — atlas"}
+    # direct auto-send (no approval card) when Resend/SMTP configured
+    if features.mail_configured():
+        ok, method = features.send_verification_email(email, username, code)
+        if ok:
+            c2 = db()
+            c2.execute("UPDATE verification_outbox SET status='sent',sent_at=? WHERE id=? AND status='pending_send'",
+                       (time.time(), cur.lastrowid)); c2.commit()
+            entry["status"] = "sent"; entry["method"] = method
     with open(DATA / "verification_outbox.jsonl", "a") as f:
         f.write(json.dumps(entry) + "\n")
     os.chmod(DATA / "verification_outbox.jsonl", 0o600)
@@ -1310,10 +1318,11 @@ class H(BaseHTTPRequestHandler):
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             return self.send_json({"ok": True, "secrets": features.save_secrets(d)})
         if p in ("/api/admin/secrets/test-roblox", "/api/admin/secrets/test-workink",
-                 "/api/admin/secrets/test-kilo"):
+                 "/api/admin/secrets/test-kilo", "/api/admin/secrets/test-mail"):
             if not self.is_admin(): return self.send_json({"error": "admin login required"}, 401)
             ok, msg = (features.test_roblox_key() if p.endswith("roblox") else
                        features.test_workink() if p.endswith("workink") else
+                       features.test_mail() if p.endswith("mail") else
                        features.test_kilo())
             return self.send_json({"ok": ok, "message": msg})
         if p == "/api/unlock/verify":
