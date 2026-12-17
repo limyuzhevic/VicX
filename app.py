@@ -2556,6 +2556,68 @@ class H(BaseHTTPRequestHandler):
     def _method_not_allowed(self):
         return self.send_json({"error": "method not allowed"}, 405)
     do_PUT = do_DELETE = do_PATCH = _method_not_allowed
+
+    def _wb_proxy(self):
+        """WorkBuddy free-model proxy bridge for the VicX-lite gateway.
+
+        POST /wb/v1/chat/completions -> 127.0.0.1:8788 (local proxy).
+        Shared-secret Bearer auth (proxy apiKey, read from its local
+        config, never logged) and a hard free-model allowlist: only
+        zero-credit models may pass, everything else is rejected here
+        before it can spend anything.
+        """
+        import urllib.error
+        cfg_path = Path(os.environ.get(
+            "VICX_WORKBUDDY_PROXY_CONFIG",
+            str(HOME / "workspace/workbuddy-proxy-audit/config.json")))
+        try:
+            key = json.loads(cfg_path.read_text()).get("apiKey") or ""
+        except Exception:
+            key = ""
+        auth = self.headers.get("Authorization") or ""
+        if not key or not hmac.compare_digest(auth, "Bearer " + key):
+            return self.send_json({"error": "unauthorized"}, 401)
+        if not rate_ok(self.client_ip(), "wb_proxy", 240, 3600):
+            return self.send_json({"error": "rate limited"}, 429)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            n = 0
+        if n <= 0 or n > 200_000:
+            return self.send_json({"error": "bad request size"}, 400)
+        raw = self.rfile.read(n)
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            return self.send_json({"error": "bad json"}, 400)
+        FREE = {"deepseek-v4.1-flash", "hy4flash-free"}
+        model = str(payload.get("model") or "").split("/")[-1]
+        if model not in FREE:
+            return self.send_json(
+                {"error": "model not allowed: free models only"}, 403)
+        payload["model"] = model
+        req = urllib.request.Request(
+            "http://127.0.0.1:8788/v1/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={"Authorization": "Bearer " + key,
+                     "Content-Type": "application/json"},
+            method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=110) as r:
+                data = r.read()
+                code = r.status
+                ctype = r.headers.get("Content-Type", "application/json")
+        except urllib.error.HTTPError as e:
+            data = e.read(); code = e.code
+            ctype = e.headers.get("Content-Type", "application/json") if e.headers else "application/json"
+        except Exception:
+            return self.send_json({"error": "workbuddy proxy unreachable"}, 502)
+        self._sent = True
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers(); self.wfile.write(data)
     def do_GET(self):
         try: self._do_GET()
         except (BrokenPipeError, ConnectionResetError): pass
@@ -2859,6 +2921,8 @@ class H(BaseHTTPRequestHandler):
                 except Exception: pass
     def _do_POST(self):
         p = urlparse(self.path).path; ip = self.client_ip(); c = db()
+        if p == "/wb/v1/chat/completions":
+            return self._wb_proxy()
         # CSRF: cookie-auth POSTs must carry a custom header (a cross-site form
         # cannot set it; cross-site fetch would need CORS preflight approval).
         if self.headers.get("X-VicX-Client") != "1":
